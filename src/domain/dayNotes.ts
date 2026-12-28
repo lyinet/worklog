@@ -52,6 +52,13 @@ export function singleLineNote(note: DayNote): string {
   return note.text.replace(/[\r\n\u2028\u2029]+/g, ' ')
 }
 
+export function canExpandDayNote(text: string): boolean {
+  const trimmed = text.trim()
+  // 390px 屏宽下预览约有 270px，14px 字号约能放 19 个汉字。
+  // 有内部换行就可展开，否则修剪后的原文即单行预览，超过 18 个 Unicode 码点视为可能截断。
+  return /[\r\n\u2028\u2029]/.test(trimmed) || [...trimmed].length > 18
+}
+
 /** 同日只保留最新版本，时间相同取先出现的。 */
 export function indexDayNotes(notes: readonly DayNote[]): Map<string, DayNote> {
   const byDay = new Map<string, DayNote>()

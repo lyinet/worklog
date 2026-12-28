@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  dayNotePresetRange, dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows,
+  canExpandDayNote, dayNotePresetRange, dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows,
   mergeDayNotes, parseDayNoteInput, singleLineNote, storedDayNote, updateDayNote,
 } from './dayNotes'
 import { groupByDay } from './grouping'
@@ -162,6 +162,30 @@ describe('每日备注导出的筛选说明', () => {
     const filters = { range: november, query: '北京' }
     expect(dayNotesMarkdown([], filters)).toBe('')
     expect(dayNotesPlainText([], filters)).toBe('')
+  })
+})
+
+describe('每日备注全文展开条件', () => {
+  it.each(['\n', '\r', '\r\n', '\u2028', '\u2029'])('短备注中间有 %j 就可展开', separator => {
+    expect(canExpandDayNote('发布' + separator + '验收')).toBe(true)
+  })
+
+  it('短单行及纯空白不可展开，长单行可展开', () => {
+    expect(canExpandDayNote('发布 验收')).toBe(false)
+    expect(canExpandDayNote(' \t\n　')).toBe(false)
+    expect(canExpandDayNote('A'.repeat(200))).toBe(true)
+  })
+
+  it.each(['字', '🚀'])('按 Unicode 码点计数，18 个「%s」不展开，第 19 个才展开', char => {
+    const limit = char.repeat(18)
+    expect(canExpandDayNote(limit)).toBe(false)
+    expect(canExpandDayNote(limit + char)).toBe(true)
+  })
+
+  it('首尾空白和换行不计入判断，保留内部换行', () => {
+    expect(canExpandDayNote('　\r\n' + '字'.repeat(18) + '\u2028\t')).toBe(false)
+    expect(canExpandDayNote('　' + '字'.repeat(19) + '  ')).toBe(true)
+    expect(canExpandDayNote('  发布\n验收　')).toBe(true)
   })
 })
 

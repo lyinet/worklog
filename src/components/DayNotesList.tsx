@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import {
-  dayNotePresetRange, dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows, parseDayNoteInput,
+  canExpandDayNote, dayNotePresetRange, dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows,
+  parseDayNoteInput,
 } from '../domain/dayNotes'
 import { dayKey, isValidDayRange } from '../domain/time'
 import type { DayGroup, DayNote, DayRange, Entry, ReviewOrder } from '../domain/types'
@@ -27,6 +28,7 @@ export type DayNotesDownloadFormat = (typeof exportFormats)[number]['format']
 
 const optionButtonClass = 'min-h-10 min-w-0 rounded-lg text-[13px] text-[#9a9aa2] focus-visible:outline-2 focus-visible:outline-[#7ee2a8] aria-pressed:bg-[#14201a] aria-pressed:text-[#7ee2a8] aria-pressed:inset-ring-1 aria-pressed:inset-ring-[#2f4a3c]'
 const exportButtonClass = 'min-h-10 min-w-0 rounded-xl px-2 py-2 text-[14px] font-medium whitespace-normal break-all focus-visible:outline-2 focus-visible:outline-[#7ee2a8] disabled:cursor-not-allowed disabled:opacity-40'
+const rowActionClass = 'h-10 shrink-0 rounded-lg px-2 text-[13px] whitespace-nowrap text-[#7ee2a8] active:bg-[#14201a] focus-visible:outline-2 focus-visible:outline-[#7ee2a8]'
 
 export interface DayNotesListOptions {
   dayNotes: readonly DayNote[]
@@ -83,13 +85,18 @@ export function useDayNotesList({
   const [query, changeQuery] = useState('')
   const [savedDay, setSavedDay] = useState<string | null>(null)
   const range = useDayNoteRange(() => setSavedDay(null))
-  const [expandedDay, setExpandedDay] = useState<string | null>(null)
+  const [hintDay, setHintDay] = useState<string | null>(null)
+  const [fullTextDay, setFullTextDay] = useState<string | null>(null)
   const [active, setActive] = useState<NoteEdit | null>(null)
   const edit = active?.kind === 'inline' ? active : null
   const adding = active?.kind === 'add' ? active : null
   const editInput = useRef<HTMLTextAreaElement>(null)
   const allRows = useMemo(() => getDayNoteRows(dayNotes, groups, order), [dayNotes, groups, order])
   const rows = useMemo(() => filterDayNoteRows(allRows, query, range.applied), [allRows, query, range.applied])
+  // 只在展开的行实际消失时收起，排序和仍能匹配的筛选保留全文。
+  if (fullTextDay !== null && !rows.some(row => row.dayKey === fullTextDay)) {
+    setFullTextDay(null)
+  }
   const savedHidden = savedDay !== null && !rows.some(row => row.dayKey === savedDay) &&
     allRows.some(row => row.dayKey === savedDay)
   const { copy, feedback } = useCopyFeedback(2000)
@@ -118,8 +125,13 @@ export function useDayNotesList({
     changeQuery(value)
   }
 
+  function toggleFullText(day: string) {
+    setFullTextDay(current => current === day ? null : day)
+  }
+
   function startEdit(row: (typeof rows)[number]) {
     setSavedDay(null)
+    if (fullTextDay === row.dayKey) setFullTextDay(null)
     setActive({ kind: 'inline', dayKey: row.dayKey, draft: row.text, error: null })
   }
 
@@ -156,6 +168,7 @@ export function useDayNotesList({
         : { ...adding, error: null, existing: result.existing })
       return
     }
+    if (fullTextDay === adding.dayKey) setFullTextDay(null)
     setSavedDay(adding.dayKey)
     setActive(null)
   }
@@ -198,7 +211,7 @@ export function useDayNotesList({
 
   function select(row: (typeof rows)[number]) {
     if (row.count === null) {
-      setExpandedDay(row.dayKey)
+      setHintDay(row.dayKey)
       return
     }
     onCloseAll()
@@ -208,21 +221,26 @@ export function useDayNotesList({
 
   return {
     order, setOrder, query, setQuery, range, rows, hasNotes: allRows.length > 0,
-    expandedDay, select, startEdit, editor, toggleAdd, addForm, savedHidden, onKeyDown, onCancel, exportActions,
+    hintDay, select, fullTextDay, toggleFullText, startEdit, editor, toggleAdd, addForm, savedHidden,
+    onKeyDown, onCancel, exportActions,
   }
 }
 
 export function DayNotesList({
-  order, setOrder, query, setQuery, range, rows, hasNotes, expandedDay, select, startEdit, editor,
-  toggleAdd, addForm, savedHidden, exportActions,
+  order, setOrder, query, setQuery, range, rows, hasNotes, hintDay, select, fullTextDay, toggleFullText,
+  startEdit, editor, toggleAdd, addForm, savedHidden, exportActions,
 }: ReturnType<typeof useDayNotesList>) {
   const { custom } = range
   const showCount = hasNotes && (range.applied !== null || query.trim() !== '')
   const input = useRef<HTMLInputElement>(null)
-  const expandedRow = useRef<HTMLLIElement>(null)
+  const hintRow = useRef<HTMLLIElement>(null)
+  const fullText = useRef<HTMLParagraphElement>(null)
   useEffect(() => {
-    expandedRow.current?.scrollIntoView({ block: 'nearest' })
-  }, [expandedDay])
+    hintRow.current?.scrollIntoView({ block: 'nearest' })
+  }, [hintDay])
+  useEffect(() => {
+    fullText.current?.scrollIntoView({ block: 'nearest' })
+  }, [fullTextDay])
 
   return (
     <>
@@ -325,13 +343,16 @@ export function DayNotesList({
       )}
       <ul className="min-h-0 min-w-0 divide-y divide-[#232326] overflow-y-auto overscroll-contain empty:hidden">
         {rows.map(row => {
-          const expanded = row.count === null && row.dayKey === expandedDay
+          const showHint = row.count === null && row.dayKey === hintDay
+          const canExpand = editor?.dayKey !== row.dayKey && canExpandDayNote(row.text)
+          const expanded = canExpand && row.dayKey === fullTextDay
+          const toggleLabel = expanded ? '收起' : '展开'
           return (
-            <li key={row.dayKey} ref={expanded ? expandedRow : undefined} className="min-w-0">
+            <li key={row.dayKey} ref={showHint ? hintRow : undefined} className="min-w-0">
               <div className="flex min-w-0 items-center gap-1">
                 <button
                   type="button"
-                  aria-expanded={row.count === null ? expanded : undefined}
+                  aria-expanded={row.count === null ? showHint : undefined}
                   onClick={() => select(row)}
                   className="block w-full min-w-0 flex-1 rounded-lg px-2 py-3 text-left active:bg-[#1b1b1f] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8]"
                 >
@@ -341,22 +362,40 @@ export function DayNotesList({
                       {row.count === null ? '当前时间线无记录' : `${row.count} 条`}
                     </span>
                   </span>
-                  <span className={`mt-1 block min-w-0 text-[14px] text-[#c9c9ce] ${expanded ? 'break-all' : 'truncate'}`}>
-                    {row.preview}
-                  </span>
+                  {!expanded && (
+                    <span className="mt-1 block min-w-0 truncate text-[14px] text-[#c9c9ce]">
+                      {row.preview}
+                    </span>
+                  )}
                 </button>
+                {canExpand && (
+                  <button
+                    type="button"
+                    aria-label={`${toggleLabel} ${row.dayKey} 的备注`}
+                    aria-expanded={expanded}
+                    onClick={() => toggleFullText(row.dayKey)}
+                    className={rowActionClass}
+                  >
+                    {toggleLabel}
+                  </button>
+                )}
                 {editor?.dayKey !== row.dayKey && (
                   <button
                     type="button"
                     aria-label={`编辑 ${row.dayKey} 的备注`}
                     onClick={() => startEdit(row)}
-                    className="h-10 shrink-0 rounded-lg px-2 text-[13px] text-[#7ee2a8] active:bg-[#14201a]"
+                    className={rowActionClass}
                   >
                     编辑
                   </button>
                 )}
               </div>
               {expanded && (
+                <p ref={fullText} className="min-w-0 px-2 pb-3 text-[14px] break-all whitespace-pre-wrap text-[#c9c9ce]">
+                  {row.text}
+                </p>
+              )}
+              {showHint && (
                 <p role="status" className="min-w-0 px-2 pb-3 text-[13px] break-all text-[#7ee2a8]">
                   这一天在当前时间线里没有记录
                 </p>

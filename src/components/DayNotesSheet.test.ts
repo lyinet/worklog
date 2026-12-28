@@ -103,6 +103,7 @@ function editDay(dayKey: string) {
   return (list: List) => list.startEdit(list.rows.find(row => row.dayKey === dayKey)!)
 }
 
+const toggleFullText = (day: string): Step => list => list.toggleFullText(day)
 const changeDraft = (value: string) => (list: List) => list.editor!.change(value)
 const save: Step = list => list.editor!.save()
 const clear: Step = list => list.editor!.clear()
@@ -153,7 +154,7 @@ describe('每日备注面板', () => {
     expect(html).not.toContain(hint)
   })
 
-  it('没有任何时间线分组时所有日期都只展开备注，即使备注已命中搜索也不预约跳转', () => {
+  it('没有任何时间线分组时所有日期都提示无记录，即使备注已命中搜索也不预约跳转', () => {
     const props = { ...sheetProps(), groups: [] }
     const schedule = vi.fn()
     vi.stubGlobal('requestAnimationFrame', schedule)
@@ -253,7 +254,7 @@ describe('每日备注面板', () => {
     expect(props.onSaveDayNote).not.toHaveBeenCalled()
   })
 
-  it('只有备注和被筛选隐藏的日期原地展开全文，再点另一行只保留新提示，不修改筛选或备注', () => {
+  it('只有备注和被筛选隐藏的日期原地提示无记录，再点另一行只保留新提示，不修改筛选或备注', () => {
     const props = sheetProps()
     const before = notes.map(note => ({ ...note }))
     const orphan = selectDay('2026-12-25')
@@ -294,6 +295,160 @@ describe('每日备注面板', () => {
     expect(html).toContain(longText)
     const open = renderList(sheetProps(), selectDay('2026-12-25'))
     expect(open).toMatch(/<p role="status"[^>]*min-w-0[^>]*>这一天在当前时间线里没有记录/)
+  })
+})
+
+describe('每日备注总览展开全文', () => {
+  it('相同的短预览只有原文换行时可展开，含 emoji 的单行从第 19 个码点起显示按钮', () => {
+    const limit = '字'.repeat(17) + '🚀'
+    const [multi, single, atLimit, overLimit] = rows(renderSheet([
+      { day: today, text: '甲\n乙', updatedAt: now },
+      { day: '2026-12-27', text: '甲 乙', updatedAt: now },
+      { day: '2026-12-26', text: limit, updatedAt: now },
+      { day: noteOnly, text: limit + '字', updatedAt: now },
+    ]))
+    for (const row of [multi, single]) expect(row).toContain('>甲 乙</span>')
+    for (const row of [multi, overLimit]) expect(row).toContain('>展开</button>')
+    for (const row of [single, atLimit]) expect(row).not.toContain('>展开</button>')
+  })
+
+  it('可见日期能原地展开和收起，只有点击日期才关闭总览并跳转', () => {
+    const props = sheetProps()
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run))
+    const before = renderList(props)
+    const [visible, hit, hidden] = rows(before)
+    expect(visible).toMatch(/aria-label="展开 2026-12-28 的备注"[^>]*aria-expanded="false"[^>]*>展开<\/button>/)
+    expect(visible).toContain('>发布 验收</span>')
+    expect(visible).not.toContain('发布\r\n验收')
+    for (const short of [hit, hidden]) expect(short).not.toMatch(/展开|收起/)
+
+    const toggle = toggleFullText(today)
+    const [open] = rows(renderList(props, toggle))
+    expect(open).toMatch(/aria-label="收起 2026-12-28 的备注"[^>]*aria-expanded="true"[^>]*>收起<\/button>/)
+    expect(open).toMatch(/<p[^>]*min-w-0[^>]*break-all[^>]*whitespace-pre-wrap[^>]*>发布\r\n验收<\/p>/)
+    expect(open).not.toContain('发布 验收')
+    expect(open).not.toContain(hint)
+    expect(renderList(props, toggle, toggle)).toBe(before)
+    expect(props.onClose).not.toHaveBeenCalled()
+    expect(props.onCloseAll).not.toHaveBeenCalled()
+    expect(props.onJumpToDay).not.toHaveBeenCalled()
+    expect(frames).toHaveLength(0)
+
+    renderList(props, toggle, selectDay(today))
+    expect(props.onCloseAll).toHaveBeenCalledTimes(1)
+    expect(frames).toHaveLength(1)
+    frames[0]!(16)
+    expect(props.onJumpToDay).toHaveBeenCalledExactlyOnceWith(today)
+  })
+
+  it('0 条记录的可见日期也能展开，原文保留连续换行、缩进和 Unicode 分隔符', () => {
+    const day = '2026-12-27'
+    const text = '联调\n\n  计划\u2028执行\u2029复盘'
+    const props = sheetProps([{ day, text, updatedAt: now }])
+    const [open] = rows(renderList(props, toggleFullText(day)))
+    expect(open).toContain('>0 条</span>')
+    expect(open).toContain('>' + text + '</p>')
+    expect(open).not.toContain(hint)
+    expect(props.onCloseAll).not.toHaveBeenCalled()
+  })
+
+  it('无记录日期的行提示与全文开关互不触发，收起全文保留已显示的提示', () => {
+    const props = sheetProps()
+    const toggle = toggleFullText(noteOnly)
+    const select = selectDay(noteOnly)
+    const raw = '>只有备注\n' + longText + '</p>'
+    const opened = renderList(props, toggle)
+    const row = rows(opened)[3]!
+    const [dateButton, noteButton] = row.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? []
+    expect(dateButton).toContain(noteOnly)
+    expect(dateButton).toContain('当前时间线无记录')
+    expect(dateButton).toContain('aria-expanded="false"')
+    expect(noteButton).toContain('aria-label="收起 2026-12-25 的备注"')
+    expect(noteButton).toContain('aria-expanded="true"')
+    expect(row).toContain(raw)
+    expect(opened).not.toContain(hint)
+    const selected = renderList(props, select)
+    expect(rows(selected)[3]).toContain(hint)
+    expect(rows(selected)[3]).toMatch(/aria-label="展开 [^"]+"[^>]*aria-expanded="false"/)
+    expect(selected).not.toContain(raw)
+    const both = renderList(props, select, toggle)
+    expect(rows(both)[3]).toContain(raw)
+    expect(rows(both)[3]).toContain(hint)
+    expect(rows(both)[3]?.match(/aria-expanded="true"/g)).toHaveLength(2)
+    expect(renderList(props, toggle, select)).toBe(both)
+    expect(renderList(props, select, toggle, toggle)).toBe(selected)
+    expect(props.onCloseAll).not.toHaveBeenCalled()
+    expect(props.onJumpToDay).not.toHaveBeenCalled()
+  })
+
+  it('一次只展开一个日期，重开总览全部收起，不读写存储', () => {
+    const storage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() }
+    vi.stubGlobal('localStorage', storage)
+    const props = sheetProps()
+    const before = renderList(props)
+    const opened = renderList(props, toggleFullText(today), toggleFullText(noteOnly))
+    expect(rows(opened)[0]).toBe(rows(before)[0])
+    expect(rows(opened)[3]).toContain('>收起</button>')
+    expect(renderList(props)).toBe(before)
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    for (const method of Object.values(storage)) expect(method).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { reason: '查找', steps: [search('只有备注')], reset: search('') },
+    { reason: '日期范围', steps: customDates(noteOnly, noteOnly), reset: chooseRange('all') },
+  ])('$reason仅收起被隐藏的行，恢复显示时不再展开，始终匹配的行不受影响', ({ steps, reset }) => {
+    const props = sheetProps()
+    const initial = rows(renderList(props))
+    const hidden = [toggleFullText(today), ...steps]
+    expect(rows(renderList(props, ...hidden))).toEqual([initial[3]])
+    expect(rows(renderList(props, ...hidden, reset))).toEqual(initial)
+
+    const matched = toggleFullText(noteOnly)
+    const expanded = rows(renderList(props, matched))
+    expect(rows(renderList(props, matched, ...steps))).toEqual([expanded[3]])
+    expect(rows(renderList(props, matched, ...steps, reset))).toEqual(expanded)
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+  })
+
+  it('自选范围未填完时保留全文，生效后与查找交集为空，再放宽范围时收起', () => {
+    const props = sheetProps()
+    const pending = [search('发布'), toggleFullText(today), chooseRange('custom'), changeDate('start', noteOnly)]
+    expect(rows(renderList(props, ...pending))[0]).toContain('>发布\r\n验收</p>')
+    const empty = [...pending, changeDate('end', noteOnly)]
+    expect(renderList(props, ...empty)).toContain('没有匹配的备注')
+    const restored = renderList(props, ...empty, changeDate('end', today))
+    expect(rows(restored)).toEqual(rows(renderList(props, search('发布'))))
+  })
+
+  it('排序后全文跟随日期，查找和导出仍使用单行预览', () => {
+    const props = sheetProps()
+    const sorted: Step = list => list.setOrder('oldest')
+    const opened = renderList(props, toggleFullText(today), sorted)
+    expect(rowDays(opened)).toEqual([...newest].reverse())
+    expect(rows(opened)[3]).toContain('>发布\r\n验收</p>')
+    const hit = renderList(props, toggleFullText(today), sorted, search('布 验'), list => {
+      for (const action of list.exportActions) action.download()
+    })
+    expect(rows(hit)).toEqual([rows(opened)[3]])
+    expect(props.onDownload.mock.calls).toEqual([
+      ['# 每日备注\n查找：布 验\n\n- 2026-12-28 发布 验收\n', 'markdown'],
+      ['每日备注\n查找：布 验\n\n2026-12-28 发布 验收\n', 'plain'],
+    ])
+  })
+
+  it('390px 下长单行可展开，日期可收缩，两个操作并排且不折行，全文在下方断行', () => {
+    const props = sheetProps([{ day: today, text: longText, updatedAt: now }])
+    const [closed] = rows(renderList(props))
+    const [open] = rows(renderList(props, toggleFullText(today)))
+    expect(closed).toMatch(/<span[^>]*truncate[^>]*>A{190}<\/span>/)
+    expect(open).toMatch(/<\/div><p[^>]*min-w-0[^>]*break-all[^>]*whitespace-pre-wrap[^>]*>A{190}<\/p><\/li>/)
+    for (const row of [closed, open]) {
+      expect(row).toMatch(/<li[^>]*min-w-0[^>]*><div[^>]*flex min-w-0[^>]*><button[^>]*min-w-0 flex-1/)
+      expect(row).toMatch(/<\/button><button[^>]*>(展开|收起)<\/button><button[^>]*>编辑<\/button>/)
+      expect(row?.match(/<button[^>]*h-10 shrink-0[^>]*whitespace-nowrap/g)).toHaveLength(2)
+    }
   })
 })
 
@@ -537,7 +692,7 @@ describe('导出当前显示的每日备注', () => {
     ])
   })
 
-  it.each(['newest', 'oldest'] as const)('按 %s 显示、复制和下载范围与查找的交集', async order => {
+  it.each(['newest', 'oldest'] as const)('按 %s 显示范围与查找的交集，展开后复制和下载仍用单行预览', async order => {
     const props = sheetProps([
       { day: '2026-12-24', text: '发布准备', updatedAt: now },
       { day: noteOnly, text: '发布计划', updatedAt: now },
@@ -551,9 +706,10 @@ describe('导出当前显示的每日备注', () => {
     })
     let actions!: List['exportActions']
     const html = renderList(props, search(' 发布 '), ...customDates(noteOnly, today),
-      list => list.setOrder(order), list => { actions = list.exportActions })
+      toggleFullText(today), list => list.setOrder(order), list => { actions = list.exportActions })
     expect(rowDays(html)).toEqual(order === 'newest' ? [today, noteOnly] : [noteOnly, today])
     expect(html).toContain('显示 2 条备注')
+    expect(html).toContain('>发布\n验收</p>')
     for (const action of actions) {
       await action.copy()
       action.download()
@@ -695,6 +851,25 @@ describe('总览新增每日备注', () => {
     expect(html).not.toContain('不保存的草稿')
     expect(props.onSaveDayNote).not.toHaveBeenCalled()
     expect(setItem).not.toHaveBeenCalled()
+  })
+
+  it('确认替换展开的备注后显示收起的新预览，取消替换保留原文展开', () => {
+    const steps = [toggleFullText(today), ...fill(today, '新版本\n第二行'), submit]
+    const cancelled = setupSession().render(...steps, cancel)
+    expect(rows(cancelled)[0]).toContain('>发布\r\n验收</p>')
+    const replaced = setupSession().render(...steps, replace)
+    expect(rows(replaced)[0]).toContain('>新版本 第二行</span>')
+    expect(rows(replaced)[0]).toContain('>展开</button>')
+  })
+
+  it('清除已展开的备注后，同日重新新增从收起状态开始', () => {
+    const { render } = setupSession()
+    const html = render(toggleFullText(today), editDay(today), clear, list => {
+      expect(list.rows.some(row => row.dayKey === today)).toBe(false)
+      expect(list.fullTextDay).toBeNull()
+    }, ...fill(today, '重新\n安排'), submit)
+    expect(rows(html)[0]).toContain('>重新 安排</span>')
+    expect(rows(html)[0]).toContain('>展开</button>')
   })
 
   it('有记录的今天保存后同步列表、时间线共用的备注、跳转预览和搜索命中', () => {
@@ -1016,6 +1191,20 @@ describe('总览新增每日备注', () => {
 })
 
 describe('总览行内编辑', () => {
+  it('开始编辑只收起该行，取消或保存后都不恢复展开', () => {
+    const { render } = setupSession()
+    const steps = [toggleFullText(today), editDay(today)]
+    const editing = rows(render(...steps))[0]
+    expect(editing).toContain('<textarea')
+    expect(editing).not.toMatch(/展开|收起|whitespace-pre-wrap/)
+    expect(render(...steps, list => list.editor!.cancel())).toBe(render())
+    const other = render(toggleFullText(today), editDay(noteOnly))
+    expect(rows(other)[0]).toContain('>发布\r\n验收</p>')
+    const saved = render(...steps, changeDraft('改后\n验收'), save)
+    expect(rows(saved)[0]).toContain('>改后 验收</span>')
+    expect(rows(saved)[0]).toContain('>展开</button>')
+  })
+
   it('只打开所选行，以最新版原文为草稿，取消不保存也不跳转', () => {
     const props = sheetProps()
     const html = renderList(props, editDay(today))
@@ -1085,7 +1274,7 @@ describe('总览行内编辑', () => {
     expect(props.onCloseAll).not.toHaveBeenCalled()
   })
 
-  it('加载期间点击正在编辑的行只展开已存全文，保留草稿且不预约跳转', () => {
+  it('加载期间点击正在编辑的行提示无记录，保留草稿且不预约跳转', () => {
     const props = { ...sheetProps(), groups: [] }
     const schedule = vi.fn()
     vi.stubGlobal('requestAnimationFrame', schedule)
