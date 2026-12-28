@@ -3,10 +3,10 @@ import { DayNotesList, useDayNotesList, type DayNotesListOptions } from './DayNo
 
 interface DayNotesSheetProps extends DayNotesListOptions {
   dayNotesUnsaved: boolean
-  onClose: () => void
 }
 
-export function DayNotesSheet({ onClose, dayNotesUnsaved, ...options }: DayNotesSheetProps) {
+export function DayNotesSheet({ dayNotesUnsaved, ...options }: DayNotesSheetProps) {
+  const { onClose } = options
   const dialog = useRef<HTMLDialogElement>(null)
   const list = useDayNotesList(options)
 
@@ -26,11 +26,7 @@ export function DayNotesSheet({ onClose, dayNotesUnsaved, ...options }: DayNotes
       aria-modal="true"
       aria-labelledby="day-notes-title"
       onKeyDown={list.onKeyDown}
-      onCancel={event => {
-        event.preventDefault()
-        if (list.editor) list.editor.cancel()
-        else onClose()
-      }}
+      onCancel={list.onCancel}
       className="fixed inset-0 m-0 h-full max-h-none w-full min-w-0 max-w-none items-end bg-transparent text-[#e6e6e8] open:flex backdrop:bg-black/60 backdrop:backdrop-blur-sm"
     >
       <button

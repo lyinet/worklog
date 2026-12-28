@@ -56,7 +56,7 @@ export interface UseEntries {
   entries: Entry[]
   dayNotes: readonly DayNote[]
   dayNotesUnsaved: boolean
-  saveDayNote: (day: string, text: string) => string | null
+  saveDayNote: ReturnType<typeof useDayNotes>['actions']['save']
   status: LoadStatus
   error: string | null
   add: (text: string, source?: NotificationEntrySource) => Promise<Entry | null>

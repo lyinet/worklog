@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   dayNotePresetRange, dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows,
-  mergeDayNotes, singleLineNote, storedDayNote, updateDayNote,
+  mergeDayNotes, parseDayNoteInput, singleLineNote, storedDayNote, updateDayNote,
 } from './dayNotes'
 import { groupByDay } from './grouping'
 import { applyFilters, matchingDayNotes, type SearchFilters } from './search'
@@ -10,6 +10,28 @@ import type { DayNote, Entry } from './types'
 
 const day = '2026-12-28'
 const local = { day, text: '出差', updatedAt: 2 }
+
+describe('新增每日备注校验', () => {
+  it.each(['', '2026-02-30', '2026-2-01', '2026-12-28T00:00'])('新增和编辑各自提示无效日期 %j', invalid => {
+    expect(parseDayNoteInput(invalid, '计划', 'add')).toEqual({ error: '请选择有效日期。' })
+    expect(updateDayNote([], invalid, '计划', 1)).toEqual({ error: '日期无效。' })
+  })
+
+  it.each(['', ' \n\t　'])('新增拒绝空白 %j，编辑仍可清除', value => {
+    expect(parseDayNoteInput(day, value, 'add')).toEqual({ error: '请输入备注。' })
+    expect(updateDayNote([local], day, value, 3)).toEqual({ notes: [] })
+  })
+
+  it.each(['1900-01-01', '2024-02-29', '2099-12-31'])('允许本地日期 %s，修剪后与写入共用码点上限', date => {
+    const text = '🚀'.repeat(200)
+    const draft = '　' + text + '\n'
+    expect(parseDayNoteInput(date, draft, 'add')).toEqual({ text })
+    expect(updateDayNote([], date, draft, 1)).toEqual({ notes: [{ day: date, text, updatedAt: 1 }] })
+    const tooLong = '字'.repeat(200) + '🚀'
+    expect(parseDayNoteInput(date, tooLong, 'add')).toEqual({ error: '备注最多 200 个字。' })
+    expect(updateDayNote([], date, tooLong, 1)).toEqual({ error: '备注最多 200 个字。' })
+  })
+})
 
 describe('每日备注', () => {
   it('新建、编辑保留内部换行，纯空白删除且不影响其他日期', () => {

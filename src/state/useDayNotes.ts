@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { updateDayNote } from '../domain/dayNotes'
+import { indexDayNotes, updateDayNote } from '../domain/dayNotes'
 import type { DayNote } from '../domain/types'
 import { loadDayNotes, saveDayNotes, tryLoadDayNotes, type DayNoteStorage } from '../storage/dayNotes'
 
@@ -23,8 +23,19 @@ export function useDayNotes() {
       publish(notes, !saveDayNotes(notes))
     }
 
-    function save(day: string, text: string): string | null {
-      const result = updateDayNote(read(), day, text, Date.now())
+    function save(day: string, text: string, expected: string | null): string | null | { existing: string }
+    function save(day: string, text: string): string | null
+    function save(day: string, text: string, expected?: string | null) {
+      const notes = read()
+      // 新增传 null，替换传用户确认的原文。另一页可能在确认期间写入同一天。
+      if (expected !== undefined) {
+        const existing = indexDayNotes(notes).get(day)?.text
+        if (existing?.trim() && existing !== expected) {
+          publish(notes, current.current.unsaved)
+          return { existing }
+        }
+      }
+      const result = updateDayNote(notes, day, text, Date.now())
       if ('error' in result) return result.error
       write(result.notes)
       return null

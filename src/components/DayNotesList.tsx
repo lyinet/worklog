@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import {
-  dayNotePresetRange, dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows,
+  dayNotePresetRange, dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows, parseDayNoteInput,
 } from '../domain/dayNotes'
-import { isValidDayRange } from '../domain/time'
+import { dayKey, isValidDayRange } from '../domain/time'
 import type { DayGroup, DayNote, DayRange, Entry, ReviewOrder } from '../domain/types'
+import type { UseEntries } from '../state/useEntries'
+import { AddDayNoteForm } from './AddDayNoteForm'
 import { useCopyFeedback } from './clipboard'
 
 const rangeOptions = [
@@ -29,19 +31,20 @@ const exportButtonClass = 'min-h-10 min-w-0 rounded-xl px-2 py-2 text-[14px] fon
 export interface DayNotesListOptions {
   dayNotes: readonly DayNote[]
   groups: readonly DayGroup<Entry>[]
-  onSaveDayNote: (day: string, text: string) => string | null
+  onSaveDayNote: UseEntries['saveDayNote']
   onDownload: (content: string, format: DayNotesDownloadFormat) => void
+  onClose: () => void
   onCloseAll: () => void
   onJumpToDay: (dayKey: string) => void
 }
 
-interface NoteEdit {
+type NoteEdit = {
   dayKey: string
   draft: string
   error: string | null
-}
+} & ({ kind: 'inline' } | { kind: 'add'; existing: string | null })
 
-function useDayNoteRange() {
+function useDayNoteRange(onChange: () => void) {
   const [range, setRange] = useState<{
     selected: RangeOption
     custom: DayRange | null
@@ -49,6 +52,7 @@ function useDayNoteRange() {
   }>({ selected: 'all', custom: null, applied: null })
 
   function select(value: RangeOption) {
+    onChange()
     if (value === 'custom') {
       setRange(current => current.custom ? current : {
         ...current, selected: value, custom: { start: '', end: '' },
@@ -59,6 +63,7 @@ function useDayNoteRange() {
   }
 
   function changeDate(field: keyof DayRange, value: string) {
+    onChange()
     setRange(current => {
       if (!current.custom) return current
       const custom = { ...current.custom, [field]: value }
@@ -72,16 +77,21 @@ function useDayNoteRange() {
 }
 
 export function useDayNotesList({
-  dayNotes, groups, onSaveDayNote, onDownload, onCloseAll, onJumpToDay,
+  dayNotes, groups, onSaveDayNote, onDownload, onClose, onCloseAll, onJumpToDay,
 }: DayNotesListOptions) {
   const [order, setOrder] = useState<ReviewOrder>('newest')
-  const [query, setQuery] = useState('')
-  const range = useDayNoteRange()
+  const [query, changeQuery] = useState('')
+  const [savedDay, setSavedDay] = useState<string | null>(null)
+  const range = useDayNoteRange(() => setSavedDay(null))
   const [expandedDay, setExpandedDay] = useState<string | null>(null)
-  const [edit, setEdit] = useState<NoteEdit | null>(null)
+  const [active, setActive] = useState<NoteEdit | null>(null)
+  const edit = active?.kind === 'inline' ? active : null
+  const adding = active?.kind === 'add' ? active : null
   const editInput = useRef<HTMLTextAreaElement>(null)
   const allRows = useMemo(() => getDayNoteRows(dayNotes, groups, order), [dayNotes, groups, order])
   const rows = useMemo(() => filterDayNoteRows(allRows, query, range.applied), [allRows, query, range.applied])
+  const savedHidden = savedDay !== null && !rows.some(row => row.dayKey === savedDay) &&
+    allRows.some(row => row.dayKey === savedDay)
   const { copy, feedback } = useCopyFeedback(2000)
   // 筛选、排序或保存改变列表后，不再显示旧列表的复制结果。
   const copyKeys = useMemo(() => ({ markdown: Symbol(), plain: Symbol() }), [rows])
@@ -102,30 +112,87 @@ export function useDayNotesList({
     editInput.current?.focus()
   }, [edit?.dayKey])
 
+  function setQuery(value: string) {
+    setSavedDay(null)
+    changeQuery(value)
+  }
+
   function startEdit(row: (typeof rows)[number]) {
-    setEdit({ dayKey: row.dayKey, draft: row.text, error: null })
+    setSavedDay(null)
+    setActive({ kind: 'inline', dayKey: row.dayKey, draft: row.text, error: null })
   }
 
   function save(text: string) {
     if (!edit) return
     const error = onSaveDayNote(edit.dayKey, text)
-    setEdit(error ? { ...edit, error } : null)
+    setActive(error ? { ...edit, error } : null)
   }
 
-  // 筛选只隐藏行。即使草稿不可见，Escape 和原生取消也应先退出编辑。
+  function toggleAdd() {
+    setSavedDay(null)
+    setActive(adding ? null : {
+      kind: 'add', dayKey: dayKey(Date.now()), draft: '', error: null, existing: null,
+    })
+  }
+
+  function saveAddition(confirmed: string | null) {
+    if (!adding) return
+    const input = parseDayNoteInput(adding.dayKey, adding.draft, 'add')
+    if ('error' in input) {
+      setActive({ ...adding, error: input.error, existing: null })
+      return
+    }
+    // allRows 已按会话取最新非空备注。替换前再次核对，避免覆盖确认后变化的原文。
+    const existing = allRows.find(row => row.dayKey === adding.dayKey)?.text
+    if (existing && existing !== confirmed) {
+      setActive({ ...adding, existing, error: null })
+      return
+    }
+    const result = onSaveDayNote(adding.dayKey, input.text, confirmed)
+    if (result) {
+      setActive(typeof result === 'string'
+        ? { ...adding, error: result, existing: null }
+        : { ...adding, error: null, existing: result.existing })
+      return
+    }
+    setSavedDay(adding.dayKey)
+    setActive(null)
+  }
+
+  function cancel() {
+    setActive(adding?.existing ? { ...adding, existing: null } : null)
+  }
+
   const editor = edit ? {
     ...edit,
     input: editInput,
-    change: (draft: string) => setEdit({ ...edit, draft, error: null }),
-    cancel: () => setEdit(null),
+    change: (draft: string) => setActive({ ...edit, draft, error: null }),
+    cancel,
     save: () => save(edit.draft),
     clear: () => save(''),
   } : null
 
-  function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
-    if (!editor || event.key !== 'Escape' || event.nativeEvent.isComposing) return
+  const addForm = adding ? {
+    ...adding,
+    changeDate: (dayKey: string) => setActive({ ...adding, dayKey, existing: null, error: null }),
+    changeDraft: (draft: string) => setActive({ ...adding, draft, existing: null, error: null }),
+    cancel,
+    save: () => saveAddition(null),
+    replace: () => {
+      if (adding.existing) saveAddition(adding.existing)
+    },
+  } : null
+
+  // 筛选只隐藏行。即使草稿不可见，Escape 和原生取消也应先退出编辑。
+  function onCancel(event: SyntheticEvent<HTMLDialogElement>) {
     event.preventDefault()
-    editor.cancel()
+    if (active) cancel()
+    else onClose()
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
+    if (!active || event.key !== 'Escape' || event.nativeEvent.isComposing) return
+    onCancel(event)
   }
 
   function select(row: (typeof rows)[number]) {
@@ -140,12 +207,13 @@ export function useDayNotesList({
 
   return {
     order, setOrder, query, setQuery, range, rows, hasNotes: allRows.length > 0,
-    expandedDay, select, startEdit, editor, onKeyDown, exportActions,
+    expandedDay, select, startEdit, editor, toggleAdd, addForm, savedHidden, onKeyDown, onCancel, exportActions,
   }
 }
 
 export function DayNotesList({
-  order, setOrder, query, setQuery, range, rows, hasNotes, expandedDay, select, startEdit, editor, exportActions,
+  order, setOrder, query, setQuery, range, rows, hasNotes, expandedDay, select, startEdit, editor,
+  toggleAdd, addForm, savedHidden, exportActions,
 }: ReturnType<typeof useDayNotesList>) {
   const { custom } = range
   const showCount = hasNotes && (range.applied !== null || query.trim() !== '')
@@ -181,7 +249,21 @@ export function DayNotesList({
             清空
           </button>
         )}
+        <button
+          type="button"
+          aria-expanded={!!addForm}
+          onClick={toggleAdd}
+          className="min-h-10 min-w-0 rounded-lg bg-[#14201a] px-3 text-[14px] break-all text-[#7ee2a8] focus-visible:outline-2 focus-visible:outline-[#7ee2a8]"
+        >
+          新增备注
+        </button>
       </div>
+      {addForm && <AddDayNoteForm {...addForm} />}
+      {savedHidden && (
+        <p role="status" className="mb-2 min-w-0 shrink-0 px-1 text-[13px] break-all text-[#7ee2a8]">
+          备注已保存，但被当前筛选隐藏。
+        </p>
+      )}
       <div role="group" aria-label="备注日期范围" className="mb-2 grid min-w-0 shrink-0 grid-cols-3 gap-1">
         {rangeOptions.map(([value, label]) => (
           <button

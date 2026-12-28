@@ -21,18 +21,30 @@ export function storedDayNote(value: unknown): DayNote | null {
   return trimmed && !tooLong(trimmed) ? { day, text: trimmed, updatedAt } : null
 }
 
+/** 新增不允许用空文本删除备注，且要在询问是否替换前完成校验。 */
+export function parseDayNoteInput(
+  day: string,
+  value: string,
+  mode: 'add' | 'edit',
+): { text: string } | { error: string } {
+  if (!isLocalDay(day)) return { error: mode === 'add' ? '请选择有效日期。' : '日期无效。' }
+  const text = value.trim()
+  if (mode === 'add' && !text) return { error: '请输入备注。' }
+  if (tooLong(text)) return { error: '备注最多 200 个字。' }
+  return { text }
+}
+
 export function updateDayNote(
   notes: readonly DayNote[],
   day: string,
   value: string,
   updatedAt: number,
 ): { notes: DayNote[] } | { error: string } {
-  if (!isLocalDay(day)) return { error: '日期无效。' }
-  const text = value.trim()
-  if (tooLong(text)) return { error: '备注最多 200 个字。' }
+  const input = parseDayNoteInput(day, value, 'edit')
+  if ('error' in input) return input
   if (!Number.isFinite(updatedAt)) return { error: '更新时间无效。' }
   const next = notes.filter(note => note.day !== day)
-  if (text) next.push({ day, text, updatedAt })
+  if (input.text) next.push({ day, text: input.text, updatedAt })
   return { notes: next }
 }
 

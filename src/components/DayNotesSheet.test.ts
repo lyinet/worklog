@@ -81,7 +81,10 @@ function setupSession(dayNotes = notes) {
     props.onSaveDayNote.mockImplementation(session.actions.save)
     return props
   }
-  return { props, setItem, render: (...steps: Step[]) => renderList(useSession, ...steps) }
+  function writeFromAnotherTab(notes: readonly DayNote[]) {
+    raw = JSON.stringify(notes)
+  }
+  return { props, setItem, writeFromAnotherTab, render: (...steps: Step[]) => renderList(useSession, ...steps) }
 }
 
 function rows(html: string) {
@@ -586,6 +589,386 @@ describe('导出当前显示的每日备注', () => {
     const buttons = exportButtons(renderList(sheetProps(), click, list => list.setOrder('oldest')))
     expect(buttons[0]).toContain('>复制 Markdown</button>')
     expect(buttons[1]).toContain('>复制纯文本</button>')
+  })
+})
+
+describe('总览新增每日备注', () => {
+  const toggle: Step = list => list.toggleAdd()
+  const setDay = (day: string): Step => list => list.addForm!.changeDate(day)
+  const setText = (text: string): Step => list => list.addForm!.changeDraft(text)
+  const fill = (day: string, text: string) => [toggle, setDay(day), setText(text)]
+  const submit: Step = list => list.addForm!.save()
+  const cancel: Step = list => list.addForm!.cancel()
+  const replace: Step = list => list.addForm!.replace()
+  const hidden = '备注已保存，但被当前筛选隐藏。'
+
+  it('空列表也能打开，默认日期在每次打开时按本地午夜切换，跨日不修改已选日期', () => {
+    const midnight = new Date(2027, 0, 1).getTime()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(midnight - 1)
+    const props = sheetProps([])
+    const closed = renderList(props)
+    expect(closed).toMatch(/aria-expanded="false"[^>]*>新增备注<\/button>/)
+    expect(closed).not.toContain('<form')
+    const open = renderList(props, toggle)
+    expect(open).toMatch(/aria-expanded="true"[^>]*>新增备注<\/button>/)
+    expect(open).toMatch(/备注日期<input[^>]*type="date"[^>]*value="2026-12-31"/)
+    expect(open).toMatch(/<textarea[^>]*><\/textarea>/)
+    expect(open).toContain('>取消</button>')
+    expect(open).toContain('>保存</button>')
+    const reopened = renderList(props, toggle, setText('临时草稿'), () => {
+      clock.mockReturnValue(midnight)
+    }, list => expect(list.addForm?.dayKey).toBe('2026-12-31'), toggle, toggle)
+    expect(reopened).toMatch(/备注日期<input[^>]*value="2027-01-01"/)
+    expect(reopened).not.toContain('临时草稿')
+    expect(renderList(props)).toEqual(closed)
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+  })
+
+  it('取消或再次点击新增都放弃日期和草稿，重开面板也不保留', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    const props = sheetProps()
+    const steps = fill(noteOnly, '临时草稿')
+    const initial = renderList(props)
+    expect(renderList(props, ...steps)).toContain('>临时草稿</textarea>')
+    expect(renderList(props)).toEqual(initial)
+    for (const close of [cancel, toggle]) {
+      expect(renderList(props, ...steps, close)).toEqual(initial)
+      expect(renderList(props, ...steps, close, toggle)).toEqual(renderList(props, toggle))
+    }
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    expect(props.onClose).not.toHaveBeenCalled()
+  })
+
+  it('行内编辑时打开新增立即丢弃行内草稿，取消新增后重新编辑仍读原文', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    const { props, render, setItem } = setupSession()
+    const html = render(editDay(noteOnly), changeDraft('不保存的草稿'), toggle, list => {
+      expect(list.editor).toBeNull()
+      expect(list.addForm).toMatchObject({ dayKey: today, draft: '', existing: null })
+    }, cancel, list => {
+      expect(list.editor).toBeNull()
+      expect(list.addForm).toBeNull()
+    }, editDay(noteOnly))
+    expect(html).toContain('>只有备注\n' + longText + '</textarea>')
+    expect(html).not.toContain('不保存的草稿')
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    expect(setItem).not.toHaveBeenCalled()
+  })
+
+  it('有记录的今天保存后同步列表、时间线共用的备注、跳转预览和搜索命中', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    const { props, render, setItem } = setupSession([])
+    const html = render(toggle, setText('  发布\n验收　'), submit)
+    expect(props.onSaveDayNote.mock.calls).toEqual([[today, '发布\n验收', null]])
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(rowDays(html)).toEqual([today])
+    expect(rows(html)[0]).toContain('>2 条</span>')
+    expect(html).toContain('>发布 验收</span>')
+    expect(html).not.toMatch(/<form|<textarea|还没有每日备注/)
+    expect(html).not.toContain(hidden)
+    expect(props.dayNotes).toEqual([{ day: today, text: '发布\n验收', updatedAt: now }])
+    expect(loadDayNotes()).toEqual(props.dayNotes)
+    const byDay = indexDayNotes(props.dayNotes)
+    expect(getDayJumpRows(getAvailableDays(props.groups), byDay, '发布')).toEqual([
+      { dayKey: today, count: 2, preview: '发布 验收' },
+    ])
+    expect(matchingDayNotes(props.dayNotes, { ...filters, query: '发布 验收' }).get(today)).toBe(byDay.get(today))
+    expect(props.onCloseAll).not.toHaveBeenCalled()
+    expect(props.onJumpToDay).not.toHaveBeenCalled()
+  })
+
+  it.each(['1900-01-01', '2099-12-31'])('无记录的 %s 可新增，行上标明无记录，再次新增从空白开始', day => {
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    const { props, render } = setupSession([])
+    const html = render(...fill(day, '只有备注'), submit, list => expect(list.addForm).toBeNull(), toggle)
+    expect(props.onSaveDayNote.mock.calls).toEqual([[day, '只有备注', null]])
+    expect(rowDays(html)).toEqual([day])
+    expect(rows(html)[0]).toContain('当前时间线无记录')
+    expect(rows(html)[0]).toContain('>只有备注</span>')
+    expect(html).toMatch(/备注日期<input[^>]*value="2026-12-28"/)
+    expect(html).toMatch(/<textarea[^>]*><\/textarea>/)
+    expect(indexDayNotes(props.dayNotes).get(day)?.text).toBe('只有备注')
+  })
+
+  it.each([
+    { day: '', text: '有内容', error: '请选择有效日期。' },
+    { day: '2026-02-30', text: '有内容', error: '请选择有效日期。' },
+    { day: today, text: '', error: '请输入备注。' },
+    { day: today, text: ' \n\t　', error: '请输入备注。' },
+    { day: today, text: '字'.repeat(200) + '🚀', error: '备注最多 200 个字。' },
+  ])('新增校验提示「$error」，不询问替换、不写入也不删除', ({ day, text, error }) => {
+    const { props, render, setItem } = setupSession()
+    const before = loadDayNotes()
+    const html = render(...fill(day, text), submit, list => {
+      expect(list.addForm).toMatchObject({ dayKey: day, draft: text, error, existing: null })
+    })
+    expect(html).toMatch(/<p role="alert"[^>]*min-w-0[^>]*break-all/)
+    expect(html).toContain('>' + error + '</p>')
+    expect(html).not.toContain('这一天已有备注')
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    expect(setItem).not.toHaveBeenCalled()
+    expect(props.dayNotes).toEqual(before)
+    expect(loadDayNotes()).toEqual(before)
+  })
+
+  it('201 个码点保留草稿，改为首尾带空白的 200 个 emoji 后可保存', () => {
+    const { props, render, setItem } = setupSession([])
+    const limit = '🚀'.repeat(200)
+    const steps = [...fill(today, limit + '字'), submit]
+    const invalid = render(...steps)
+    expect(invalid).toContain('>' + limit + '字</textarea>')
+    expect(invalid).toContain('备注最多 200 个字。')
+    expect(invalid).not.toMatch(/maxlength/i)
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    const valid = render(...steps, setText('　' + limit + '\n '),
+      list => expect(list.addForm?.error).toBeNull(), submit)
+    expect(valid).toContain('>' + limit + '</span>')
+    expect(valid).not.toMatch(/<textarea|备注最多/)
+    expect(props.onSaveDayNote.mock.calls).toEqual([[today, limit, null]])
+    expect(setItem).toHaveBeenCalledTimes(1)
+  })
+
+  it('查找隐藏的同日备注也要确认，展示最新原文，取消确认后保留日期和原草稿', () => {
+    const props = sheetProps()
+    const steps = [search('联调'), ...fill(today, ' 新\n草稿 '), submit]
+    const conflict = renderList(props, ...steps)
+    expect(rowDays(conflict)).toEqual(['2026-12-27'])
+    expect(conflict).toContain('这一天已有备注')
+    expect(conflict).toMatch(/>发布\r?\n验收<\/p>/)
+    expect(conflict).not.toContain('旧版')
+    expect(conflict).toContain('>替换</button>')
+    expect(conflict).toContain('>取消</button>')
+    expect(conflict).not.toContain('>保存</button>')
+    const back = renderList(props, ...steps, cancel)
+    expect(back).not.toMatch(/这一天已有备注|替换/)
+    expect(back).toMatch(/备注日期<input[^>]*value="2026-12-28"/)
+    expect(back).toContain('> 新\n草稿 </textarea>')
+    expect(back).toContain('>保存</button>')
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+  })
+
+  it('改日期或草稿立即撤销确认，重新保存时再次检查该日期，空白原文不冲突', () => {
+    const props = sheetProps()
+    const steps = [...fill(today, '初稿'), submit]
+    const revised = [...steps, setText('改稿')]
+    expect(renderList(props, ...revised)).not.toContain('这一天已有备注')
+    expect(renderList(props, ...revised, submit)).toContain('这一天已有备注')
+    const moved = [...steps, setDay(noteOnly)]
+    expect(renderList(props, ...moved)).not.toContain('这一天已有备注')
+    const again = renderList(props, ...moved, submit)
+    expect(again).toContain('这一天已有备注')
+    expect(again).toContain('>只有备注\n' + longText + '</p>')
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    renderList(props, ...steps, setDay('2026-12-29'), replace, list => {
+      expect(list.addForm?.existing).toBeNull()
+      expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    }, submit)
+    expect(props.onSaveDayNote.mock.calls).toEqual([['2026-12-29', '初稿', null]])
+  })
+
+  it('只有替换才写入，按替换后的预览判断是否被原查找隐藏', () => {
+    const { props, render, setItem } = setupSession()
+    const html = render(search('发布'), ...fill(today, '  复盘  '), submit, list => {
+      expect(list.addForm?.existing).toBe('发布\r\n验收')
+      expect(props.onSaveDayNote).not.toHaveBeenCalled()
+      expect(setItem).not.toHaveBeenCalled()
+    }, replace)
+    expect(props.onSaveDayNote.mock.calls).toEqual([[today, '复盘', '发布\r\n验收']])
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(indexDayNotes(props.dayNotes).get(today)?.text).toBe('复盘')
+    expect(loadDayNotes()).toEqual(props.dayNotes)
+    expect(html).not.toMatch(/<form|这一天已有备注/)
+    expect(html).toContain('value="发布"')
+    expect(html).toContain('没有匹配的备注')
+    expect(html).toContain(hidden)
+  })
+
+  it('确认期间会话原文变化，替换先展示变化后的原文', () => {
+    const props = sheetProps()
+    const html = renderList(props, ...fill(today, '初稿'), submit, () => {
+      props.dayNotes = [{ day: today, text: '更新的会话值', updatedAt: now + 1 }]
+    }, replace)
+    expect(html).toContain('这一天已有备注')
+    expect(html).toContain('>更新的会话值</p>')
+    expect(html).toContain('>初稿</textarea>')
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+  })
+
+  it.each([null, '已确认的原文'])('另一页在保存前改写同日备注（原文 %j），必须确认新内容后才写入', original => {
+    const { props, render, setItem, writeFromAnotherTab } = setupSession(
+      original ? [{ day: today, text: original, updatedAt: now }] : [],
+    )
+    const latest = { day: today, text: '另一页的\n新内容', updatedAt: now + 1 }
+    const html = render(...fill(today, '我的草稿'), ...(original ? [submit] : []), list => {
+      expect(list.addForm?.existing).toBe(original)
+      expect(props.onSaveDayNote).not.toHaveBeenCalled()
+      writeFromAnotherTab([latest])
+    }, original ? replace : submit, list => {
+      expect(setItem).not.toHaveBeenCalled()
+      expect(loadDayNotes()).toEqual([latest])
+      expect(props.dayNotes).toEqual([latest])
+      expect(list.addForm).toMatchObject({ dayKey: today, draft: '我的草稿', existing: latest.text })
+    }, replace)
+    expect(props.onSaveDayNote.mock.calls).toEqual([
+      [today, '我的草稿', original],
+      [today, '我的草稿', latest.text],
+    ])
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(loadDayNotes()[0]?.text).toBe('我的草稿')
+    expect(html).toContain('>我的草稿</span>')
+    expect(html).not.toContain('<form')
+  })
+
+  it('写入失败后替换以已确认的会话值为准，不让存储中的旧版触发二次确认', () => {
+    const { props, render, setItem } = setupSession()
+    setItem.mockImplementationOnce(() => { throw new Error('空间不足') })
+    const html = render(editDay(today), changeDraft('仅在会话'), save,
+      ...fill(today, '最终版'), submit, list => {
+        expect(props.dayNotesUnsaved).toBe(true)
+        expect(indexDayNotes(loadDayNotes()).get(today)?.text).toBe('发布\r\n验收')
+        expect(list.addForm?.existing).toBe('仅在会话')
+      }, replace)
+    expect(setItem).toHaveBeenCalledTimes(2)
+    expect(props.dayNotesUnsaved).toBe(false)
+    expect(indexDayNotes(loadDayNotes()).get(today)?.text).toBe('最终版')
+    expect(html).toContain('>最终版</span>')
+    expect(html).not.toContain('这一天已有备注')
+  })
+
+  it('自选日期未填完时按最近有效范围提示隐藏，范围外的原文仍需明确替换', () => {
+    const { props, render } = setupSession()
+    const html = render(...customDates(noteOnly, noteOnly), changeDate('end', ''),
+      ...fill(today, '新版本'), submit, submit, list => {
+        expect(list.addForm?.existing).toBe('发布\r\n验收')
+        expect(props.onSaveDayNote).not.toHaveBeenCalled()
+      }, replace)
+    expect(props.onSaveDayNote.mock.calls).toEqual([[today, '新版本', '发布\r\n验收']])
+    expect(rowDays(html)).toEqual([noteOnly])
+    expect(html).toContain('请选择有效日期，结束日期不能早于开始日期。')
+    expect(html).toContain(hidden)
+  })
+
+  it.each([
+    { reason: '查找', steps: [search('发布')], reset: search('') },
+    { reason: '范围', steps: customDates(today, today), reset: chooseRange('all') },
+  ])('新增被$reason隐藏时仍保留原列表并提示，清空筛选后不再提示', ({ steps, reset }) => {
+    const { props, render } = setupSession()
+    const actions = [...steps, ...fill('2026-12-24', '新计划'), submit]
+    const html = render(...actions)
+    expect(rowDays(html)).toEqual([today])
+    expect(html).toContain('显示 1 条备注')
+    expect(html).toContain(hidden)
+    expect(html).toMatch(/<p role="status"[^>]*min-w-0[^>]*break-all[^>]*>备注已保存，但被当前筛选隐藏。/)
+    expect(html).not.toMatch(/新计划|<textarea/)
+    expect(indexDayNotes(props.dayNotes).get('2026-12-24')?.text).toBe('新计划')
+    const cleared = setupSession().render(...actions, reset, ...steps)
+    expect(rowDays(cleared)).toEqual([today])
+    expect(cleared).not.toContain(hidden)
+  })
+
+  it('按单行预览通过查找和日期范围时以当前排序插入，不提示隐藏，也不改变导出范围', () => {
+    const { props, render } = setupSession([
+      { day: today, text: 'LOG 验收结束', updatedAt: now },
+      { day: noteOnly, text: 'LOG 验收开始', updatedAt: now },
+    ])
+    const html = render(search(' log 验收 '), ...customDates(noteOnly, today),
+      list => list.setOrder('oldest'), ...fill('2026-12-26', 'WorkLog\n验收'), submit,
+      list => list.exportActions[1]!.download())
+    expect(rowDays(html)).toEqual([noteOnly, '2026-12-26', today])
+    expect(html).toContain('显示 3 条备注')
+    expect(html).not.toContain(hidden)
+    expect(props.onDownload).toHaveBeenCalledExactlyOnceWith(
+      '每日备注\n\n2026-12-25 LOG 验收开始\n2026-12-26 WorkLog 验收\n2026-12-28 LOG 验收结束\n', 'plain',
+    )
+  })
+
+  it('写入失败保留会话值并沿用顶部提示，再新增同日备注仍需确认', () => {
+    const { props, render, setItem } = setupSession([])
+    setItem.mockImplementationOnce(() => { throw new Error('空间不足') })
+    const html = render(...fill(today, '仅在会话'), submit, list => {
+      expect(list.addForm).toBeNull()
+      expect(list.rows[0]?.text).toBe('仅在会话')
+    }, ...fill(today, '另一条'), submit)
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(loadDayNotes()).toEqual([])
+    expect(html).toContain('这一天已有备注')
+    expect(html).toContain('>仅在会话</p>')
+    expect(props.dayNotesUnsaved).toBe(true)
+    const panel = renderToStaticMarkup(createElement(DayNotesSheet, props))
+    expect(panel).toContain('每日备注写入失败，改动仅在本次会话有效。')
+    expect(panel).toContain('>仅在会话</span>')
+    expect(panel).not.toContain('<form')
+  })
+
+  it('保存函数返回错误时保留表单和草稿，不误报保存成功', () => {
+    const props = sheetProps([])
+    props.onSaveDayNote.mockReturnValue('无法保存')
+    const html = renderList(props, search('无匹配'), ...fill(noteOnly, '未保存'), submit)
+    expect(html).toMatch(/<p role="alert"[^>]*>无法保存<\/p>/)
+    expect(html).toContain('>未保存</textarea>')
+    expect(html).toMatch(/备注日期<input[^>]*value="2026-12-25"/)
+    expect(html).not.toContain(hidden)
+  })
+
+  it.each(['Escape', 'cancel'])('%s 逐层退出确认、新增、行内编辑，最后才关闭面板', source => {
+    const props = sheetProps()
+    const preventDefault = vi.fn()
+    const pressEscape = (isComposing = false): Step => list => {
+      list.onKeyDown({
+        key: 'Escape', nativeEvent: { isComposing }, preventDefault: () => preventDefault(),
+      } as Parameters<List['onKeyDown']>[0])
+    }
+    const nativeCancel: Step = list => {
+      list.onCancel({ preventDefault: () => preventDefault() } as Parameters<List['onCancel']>[0])
+    }
+    const dismiss = source === 'Escape' ? pressEscape() : nativeCancel
+    const html = renderList(props,
+      editDay(today), changeDraft('行内草稿'), search('无匹配'),
+      ...fill(today, '新增草稿'), submit, pressEscape(true), list => {
+        expect(list.editor).toBeNull()
+        expect(list.addForm?.existing).toBe('发布\r\n验收')
+        expect(preventDefault).not.toHaveBeenCalled()
+      },
+      dismiss, pressEscape(true), list => {
+        expect(list.addForm).toMatchObject({ dayKey: today, draft: '新增草稿', existing: null })
+        expect(preventDefault).toHaveBeenCalledTimes(1)
+      },
+      dismiss, list => {
+        expect(list.addForm).toBeNull()
+        expect(list.editor).toBeNull()
+        expect(preventDefault).toHaveBeenCalledTimes(2)
+      },
+      search(''), editDay(noteOnly), changeDraft('另一份草稿'), dismiss, list => {
+        expect(list.editor).toBeNull()
+        expect(props.onClose).not.toHaveBeenCalled()
+        expect(preventDefault).toHaveBeenCalledTimes(3)
+        // 无草稿时 Escape 交还浏览器，由 dialog 的 cancel 事件关闭。
+        if (source === 'Escape') pressEscape()(list)
+        expect(preventDefault).toHaveBeenCalledTimes(3)
+      }, nativeCancel,
+    )
+    expect(html).toEqual(renderList(props))
+    expect(preventDefault).toHaveBeenCalledTimes(4)
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+    expect(props.onCloseAll).not.toHaveBeenCalled()
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+  })
+
+  it('390px 下新增按钮、表单和确认操作可收缩，日期无范围限制，长原文可换行', () => {
+    const html = renderList(sheetProps(), search(longText), ...fill(noteOnly, longText))
+    expect(html).toMatch(/<button[^>]*min-w-0[^>]*>新增备注<\/button>/)
+    const form = html.match(/<form\b[^>]*>[\s\S]*?<\/form>/)?.[0]
+    expect(form).toMatch(/<form[^>]*grid min-w-0[^>]*grid-cols-1/)
+    expect(form).toMatch(/<label[^>]*min-w-0[^>]*>备注日期<input[^>]*type="date"[^>]*w-full min-w-0/)
+    expect(form).not.toMatch(/\s(?:min|max)=/)
+    expect(form).toMatch(/<textarea[^>]*w-full min-w-0[^>]*break-all/)
+    expect(form).toMatch(/<div[^>]*flex min-w-0 flex-wrap/)
+    expect(form).toMatch(/<button[^>]*min-w-0[^>]*>取消<\/button>/)
+    expect(form).toMatch(/<button[^>]*min-w-0[^>]*>保存<\/button>/)
+    const confirm = renderList(sheetProps(), ...fill(noteOnly, longText), submit)
+    expect(confirm).toMatch(/<div role="alert"[^>]*min-w-0[^>]*break-all/)
+    expect(confirm).toMatch(/<p[^>]*min-w-0[^>]*break-all[^>]*whitespace-pre-wrap[^>]*>只有备注/)
+    expect(confirm).toMatch(/<button[^>]*min-w-0[^>]*>替换<\/button>/)
   })
 })
 
