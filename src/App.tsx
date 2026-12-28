@@ -9,6 +9,7 @@ import { UndoBar } from './components/UndoBar'
 import { groupByDay } from './domain/grouping'
 import { applyFilters, hasActiveFilters, type SearchDateRange } from './domain/search'
 import { computeStats, summarize } from './domain/stats'
+import { activeTagAfterRename } from './domain/tagManage'
 import { useEntries } from './state/useEntries'
 import { useNotificationReplies } from './state/useNotificationReplies'
 import { createStore } from './storage/idb'
@@ -44,6 +45,7 @@ export default function App() {
     add,
     update,
     togglePin,
+    renameTag,
     remove,
     undoRemove,
     pendingRemoval,
@@ -184,6 +186,11 @@ export default function App() {
         onClose={() => setMenuOpen(false)}
         onClearAll={clearAll}
         onImportBackup={importBackup}
+        onRenameTag={async (source, target) => {
+          const result = await renameTag(source, target)
+          setActiveTag((tag) => activeTagAfterRename(tag, result))
+          return result
+        }}
         onOpenStats={() => setStatsOpen(true)}
       />
 

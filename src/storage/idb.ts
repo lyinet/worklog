@@ -36,6 +36,21 @@ export class IndexedDBStore implements EntryStore {
     await (await db()).put('entries', entry)
   }
 
+  async putMany(entries: Entry[]): Promise<void> {
+    if (!entries.length) return
+    const tx = (await db()).transaction('entries', 'readwrite')
+    const writes: Promise<string>[] = []
+    try {
+      for (const entry of entries) writes.push(tx.store.put(entry))
+    } catch (cause) {
+      // 例如结构化克隆同步抛错时，先前排入的请求不会自动回滚。
+      tx.abort()
+      await Promise.allSettled([...writes, tx.done])
+      throw cause
+    }
+    await Promise.all([...writes, tx.done])
+  }
+
   async delete(id: string): Promise<void> {
     await (await db()).delete('entries', id)
   }

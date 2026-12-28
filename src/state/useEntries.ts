@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Entry } from '../domain/types'
 import { createEntry, editEntry, sortNewestFirst, toggleEntryPin } from '../domain/entries'
 import type { ImportSummary } from '../domain/import'
+import { renameTagInEntries, type TagRenamePreview } from '../domain/tagManage'
 import {
   commitRemoval,
   hideRemoval,
@@ -26,6 +27,7 @@ export interface UseEntries {
   add: (text: string, source?: NotificationEntrySource) => Promise<Entry | null>
   update: (id: string, text: string) => Promise<void>
   togglePin: (id: string) => Promise<void>
+  renameTag: (sourceTag: string, targetTag: string) => Promise<TagRenamePreview>
   /** 删除：先隐藏 + 写墓碑，5 秒内可撤销，不立刻落库删除。 */
   remove: (id: string) => Promise<void>
   /** 撤销上一条待删除记录，原样恢复。 */
@@ -73,18 +75,13 @@ export function useEntries(store: EntryStore): UseEntries {
     if (mounted.current) setError(messageOf(cause))
   }
 
-  /** 重新扫库：补提交过期墓碑、恢复没过期的撤销窗口。 */
-  const reload = useCallback(async () => {
+  /** 在当前写任务中重读并发布，避免后续改写读到导入前的记录。 */
+  const refreshFromStore = useCallback(async () => {
     try {
-      const next = await writer.run(async () => {
-        const all = await store.all()
-        const transition = reconcileRemovals(all, tombstonesFrom(all), Date.now())
-        await applyTransition(store, transition)
-        // reconcile 的 entries 已经去掉了所有墓碑；补删只发生在墓碑上，
-        // 可见列表不会因此多出或少了谁。
-        return transition.state
-      })
-      publish(next)
+      const all = await store.all()
+      const transition = reconcileRemovals(all, tombstonesFrom(all), Date.now())
+      await applyTransition(store, transition)
+      publish(transition.state)
       if (mounted.current) {
         setStatus('ready')
         setError(null)
@@ -93,7 +90,9 @@ export function useEntries(store: EntryStore): UseEntries {
       fail(cause)
       if (mounted.current) setStatus('error')
     }
-  }, [store, writer])
+  }, [store])
+
+  const reload = useCallback(() => writer.run(refreshFromStore), [writer, refreshFromStore])
 
   useEffect(() => {
     void reload()
@@ -152,20 +151,19 @@ export function useEntries(store: EntryStore): UseEntries {
       }
       if (!text.trim()) return null
       const entry = createEntry({ text })
-      // Optimistic: the entry is on screen before the disk write resolves.
-      const optimistic = sortNewestFirst([entry, ...state.current.entries])
-      state.current = { ...state.current, entries: optimistic }
-      setEntries(optimistic)
-      try {
-        await writer.run(() => store.put(entry))
-        return entry
-      } catch (cause) {
-        const rolledBack = optimistic.filter((e) => e.id !== entry.id)
-        state.current = { ...state.current, entries: rolledBack }
-        setEntries(rolledBack)
-        fail(cause)
-        return null
-      }
+      // 快照和乐观更新也要排队，避免与批量修改互相覆盖回滚状态。
+      return writer.run(async () => {
+        const current = state.current
+        publish({ ...current, entries: sortNewestFirst([entry, ...current.entries]) })
+        try {
+          await store.put(entry)
+          return entry
+        } catch (cause) {
+          publish(current)
+          fail(cause)
+          return null
+        }
+      })
     },
     [store, writer],
   )
@@ -204,6 +202,25 @@ export function useEntries(store: EntryStore): UseEntries {
     [changeEntry],
   )
 
+  const renameTag = useCallback(
+    (sourceTag: string, targetTag: string) =>
+      writer.run(async () => {
+        const current = state.current
+        const result = renameTagInEntries(current.entries, sourceTag, targetTag)
+        publish({ ...current, entries: result.entries })
+        try {
+          await store.putMany(result.changed)
+          if (mounted.current) setError(null)
+          return result.preview
+        } catch (cause) {
+          publish(current)
+          fail(cause)
+          throw cause
+        }
+      }),
+    [store, writer],
+  )
+
   const remove = useCallback(
     async (id: string) => {
       try {
@@ -233,29 +250,28 @@ export function useEntries(store: EntryStore): UseEntries {
     }
   }, [store, writer])
 
-  const clearAll = useCallback(async () => {
-    const snapshot = entries
-    state.current = { entries: [], pending: null }
-    setPendingRemoval(null)
-    setEntries([])
-    try {
-      await writer.run(() => store.clear())
-    } catch (cause) {
-      setEntries(snapshot)
-      fail(cause)
-    }
-  }, [store, writer, entries])
+  const clearAll = useCallback(
+    () => writer.run(async () => {
+      const current = state.current
+      publish({ entries: [], pending: null })
+      try {
+        await store.clear()
+      } catch (cause) {
+        publish(current)
+        fail(cause)
+      }
+    }),
+    [store, writer],
+  )
 
   const importBackup = useCallback(
-    async (text: string): Promise<ImportSummary> => {
-      const summary = await writer.run(() =>
-        applyBackup(store, text, state.current.pending?.entry.id ?? null),
-      )
-      // 从库里重读，顺带补提交过期墓碑；界面和磁盘保持一致。
-      await reload()
-      return summary
-    },
-    [store, writer, reload],
+    (text: string) =>
+      writer.run(async () => {
+        const summary = await applyBackup(store, text, state.current.pending?.entry.id ?? null)
+        await refreshFromStore()
+        return summary
+      }),
+    [store, writer, refreshFromStore],
   )
 
   return useMemo(
@@ -266,6 +282,7 @@ export function useEntries(store: EntryStore): UseEntries {
       add,
       update,
       togglePin,
+      renameTag,
       remove,
       undoRemove,
       pendingRemoval,
@@ -280,6 +297,7 @@ export function useEntries(store: EntryStore): UseEntries {
       add,
       update,
       togglePin,
+      renameTag,
       remove,
       undoRemove,
       pendingRemoval,

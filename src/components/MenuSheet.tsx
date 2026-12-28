@@ -4,6 +4,7 @@ import type { ImportSummary } from '../domain/import'
 import { toJSON, toMarkdown } from '../domain/export'
 import { CaptureNotificationSetting } from './CaptureNotificationSetting'
 import { SummarySheet } from './SummarySheet'
+import { TagManagerSheet, type TagManagerSheetProps } from './TagManagerSheet'
 
 interface MenuSheetProps {
   open: boolean
@@ -12,6 +13,7 @@ interface MenuSheetProps {
   onClearAll: () => Promise<void>
   onOpenStats: () => void
   onImportBackup: (text: string) => Promise<ImportSummary>
+  onRenameTag: TagManagerSheetProps['onRenameTag']
 }
 
 type ImportResult = { kind: 'ok'; summary: ImportSummary } | { kind: 'error'; message: string }
@@ -43,23 +45,39 @@ export function MenuSheet({
   onClearAll,
   onOpenStats,
   onImportBackup,
+  onRenameTag,
 }: MenuSheetProps) {
   const [confirming, setConfirming] = useState(false)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [importing, setImporting] = useState(false)
-  const [summaryOpen, setSummaryOpen] = useState(false)
+  const [sheet, setSheet] = useState<'summary' | 'tags' | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const tagManagerButton = useRef<HTMLButtonElement>(null)
 
   if (!open) return null
 
-  if (summaryOpen) {
+  if (sheet === 'tags') {
+    return (
+      <TagManagerSheet
+        entries={entries}
+        onClose={() => {
+          setSheet(null)
+          // 菜单随子面板切换而重新挂载，原生 dialog 无法自动还原到旧按钮。
+          requestAnimationFrame(() => tagManagerButton.current?.focus())
+        }}
+        onRenameTag={onRenameTag}
+      />
+    )
+  }
+
+  if (sheet === 'summary') {
     return (
       <SummarySheet
         entries={entries}
-        onClose={() => setSummaryOpen(false)}
+        onClose={() => setSheet(null)}
         onDownload={(markdown) => {
           downloadFile('工作周报-' + minuteStamp() + '.md', markdown, 'text/markdown')
-          setSummaryOpen(false)
+          setSheet(null)
           onClose()
         }}
       />
@@ -107,6 +125,16 @@ export function MenuSheet({
           </button>
 
           <button
+            type="button"
+            ref={tagManagerButton}
+            onClick={() => setSheet('tags')}
+            className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+          >
+            标签管理
+            <span className="text-[12px] text-[#5d5d64]">重命名 · 合并</span>
+          </button>
+
+          <button
             onClick={() => {
               downloadFile(`工作记录-${minuteStamp()}.md`, toMarkdown(entries), 'text/markdown')
               onClose()
@@ -118,7 +146,7 @@ export function MenuSheet({
           </button>
 
           <button
-            onClick={() => setSummaryOpen(true)}
+            onClick={() => setSheet('summary')}
             className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
           >
             导出周报
