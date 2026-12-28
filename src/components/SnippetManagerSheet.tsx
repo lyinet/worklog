@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { filterSnippets, normalizeSnippetQuery } from '../domain/snippets'
 import type { Snippet, SnippetDraft, SnippetMoveDirection, SnippetMutationResult } from '../domain/snippets'
 
 export interface SnippetManagerSheetProps {
@@ -43,11 +44,15 @@ export function SnippetManagerSheet({
   onMove,
 }: SnippetManagerSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const queryInput = useRef<HTMLInputElement>(null)
+  const [query, setQuery] = useState('')
   const [newDraft, setNewDraft] = useState<SnippetDraft>({ label: '', body: '' })
   const [editing, setEditing] = useState<EditState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const visibleSnippets = filterSnippets(snippets, query)
+  const hasQuery = snippets.length > 0 && normalizeSnippetQuery(query) !== ''
 
   useEffect(() => {
     const panel = dialog.current
@@ -57,6 +62,11 @@ export function SnippetManagerSheet({
       if (panel.open) panel.close()
     }
   }, [])
+
+  function clearQuery() {
+    setQuery('')
+    queryInput.current?.focus()
+  }
 
   function showResult(result: SnippetMutationResult, successMessage: string): boolean {
     if (!result.ok) {
@@ -109,7 +119,7 @@ export function SnippetManagerSheet({
   }
 
   function move(id: string, direction: SnippetMoveDirection) {
-    if (busy) return
+    if (busy || hasQuery) return
     try {
       showResult(onMove(id, direction), '已调整顺序')
     } catch {
@@ -146,7 +156,9 @@ export function SnippetManagerSheet({
         <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-[#2f2f34]" />
         <div className="mb-3 flex items-center justify-between px-1">
           <h2 id="snippet-manager-title" className="text-[15px] font-semibold text-[#f2f2f4]">常用片段</h2>
-          <span className="text-[13px] text-[#a1a1a8]">共 {snippets.length} 个</span>
+          <span aria-live="polite" className="text-[13px] text-[#a1a1a8]">
+            {hasQuery ? `匹配 ${visibleSnippets.length} / ${snippets.length} 个片段` : `共 ${snippets.length} 个`}
+          </span>
         </div>
 
         {error && <p role="alert" className="sticky top-0 z-10 mb-3 rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">{error}</p>}
@@ -174,14 +186,55 @@ export function SnippetManagerSheet({
           <button type="submit" disabled={busy} className={`mt-2 w-full ${primary}`}>添加片段</button>
         </form>
 
+        {snippets.length > 0 && (
+          <div className="relative mt-3">
+            <input
+              ref={queryInput}
+              type="text"
+              aria-label="查找片段"
+              value={query}
+              placeholder="查找片段"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              onChange={(event) => setQuery(event.target.value)}
+              className="w-full rounded-xl border border-[#2f2f34] bg-[#1b1b1f] py-2.5 pr-16 pl-3 text-[16px] text-[#f2f2f4] outline-none placeholder:text-[#8b8b90] focus:border-[#7ee2a8]"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="清除查找"
+                onClick={clearQuery}
+                className="absolute inset-y-0 right-1 px-2 text-[13px] text-[#c9c9ce]"
+              >
+                清除
+              </button>
+            )}
+          </div>
+        )}
+        {hasQuery && (
+          <p className="mt-2 px-1 text-[13px] text-[#a1a1a8]">查找时不能调整顺序，清除查找后可上移或下移</p>
+        )}
+
         {snippets.length === 0 ? (
           <div className="py-10 text-center">
             <p className="text-[15px]">还没有常用片段</p>
             <p className="mt-1 text-[13px] text-[#a1a1a8]">保存一句常用话，之后点一下就能插入</p>
           </div>
+        ) : visibleSnippets.length === 0 ? (
+          <div className="mt-3 rounded-xl border border-[#232326] py-10 text-center">
+            <p className="text-[15px]">没有匹配的片段</p>
+            <button
+              type="button"
+              onClick={clearQuery}
+              className="mt-3 rounded-lg bg-[#1b1b1f] px-3 py-2 text-[13px] text-[#c9c9ce]"
+            >
+              清除查找
+            </button>
+          </div>
         ) : (
           <ul className="mt-3 divide-y divide-[#232326] rounded-xl border border-[#232326]">
-            {snippets.map((snippet, index) => {
+            {visibleSnippets.map((snippet, index) => {
               const currentEdit = editing?.id === snippet.id ? editing : null
               return (
                 <li key={snippet.id} role="group" aria-label={`片段：${snippet.label}`} className="p-3">
@@ -219,7 +272,7 @@ export function SnippetManagerSheet({
                       <div className="mt-2 grid grid-cols-4 gap-2 text-[13px] text-[#c9c9ce]">
                         <button
                           type="button"
-                          disabled={busy || index === 0}
+                          disabled={busy || hasQuery || index === 0}
                           aria-label={`上移片段：${snippet.label}`}
                           onClick={() => move(snippet.id, 'up')}
                           className={rowAction}
@@ -228,7 +281,7 @@ export function SnippetManagerSheet({
                         </button>
                         <button
                           type="button"
-                          disabled={busy || index === snippets.length - 1}
+                          disabled={busy || hasQuery || index === snippets.length - 1}
                           aria-label={`下移片段：${snippet.label}`}
                           onClick={() => move(snippet.id, 'down')}
                           className={rowAction}

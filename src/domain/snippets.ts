@@ -38,6 +38,18 @@ export const MAX_SNIPPETS = 30
 export const MAX_SNIPPET_LABEL_LENGTH = 48
 export const MAX_SNIPPET_BODY_LENGTH = 500
 
+export function normalizeSnippetQuery(query: string): string {
+  return query.trim().toLowerCase()
+}
+
+export function filterSnippets(snippets: readonly Snippet[], query: string): Snippet[] {
+  const normalizedQuery = normalizeSnippetQuery(query)
+  if (!normalizedQuery) return [...snippets]
+  return snippets.filter(({ label, body }) =>
+    label.toLowerCase().includes(normalizedQuery) || body.toLowerCase().includes(normalizedQuery),
+  )
+}
+
 function defaultId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }

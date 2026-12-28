@@ -5,12 +5,14 @@ import {
   addSnippet,
   canInsertSnippet,
   deleteSnippet,
+  filterSnippets,
   insertSnippetAtCursor,
   MAX_SNIPPETS,
   MAX_SNIPPET_BODY_LENGTH,
   MAX_SNIPPET_LABEL_LENGTH,
   mergeSnippets,
   moveSnippet,
+  normalizeSnippetQuery,
   parseSnippets,
   serializeSnippets,
   tryParseSnippets,
@@ -22,6 +24,34 @@ import {
 function snippet(id: string, body = id, changes: Partial<Snippet> = {}): Snippet {
   return { id, label: body, body, createdAt: 1, updatedAt: 1, ...changes }
 }
+
+describe('查找片段', () => {
+  const byLabel = Object.freeze(snippet('z', '同步进度', { label: '每日 API 站会' }))
+  const other = Object.freeze(snippet('a', '明天做什么？', { label: '计划' }))
+  const byBody = Object.freeze(snippet('b', '检查\nOpenAPI 文档', { label: '复盘' }))
+  const snippets = Object.freeze([byLabel, other, byBody])
+
+  it('去掉首尾空白并转小写，保留中间空格', () => {
+    expect(normalizeSnippetQuery('  API  站会\t')).toBe('api  站会')
+  })
+
+  it('名称或正文包含查询就命中，忽略大小写和首尾空白，保留手动顺序且不修改输入', () => {
+    expect(filterSnippets(snippets, '  aPi\t')).toEqual([byLabel, byBody])
+    expect(filterSnippets(snippets, '站会')).toEqual([byLabel])
+    expect(filterSnippets(snippets, '文档')).toEqual([byBody])
+  })
+
+  it('名称和正文均未命中时返回空数组', () => {
+    expect(filterSnippets(snippets, '周报')).toEqual([])
+  })
+
+  it.each(['', ' \t\n '])('查询 %j 为空时按原顺序返回浅拷贝', (query) => {
+    const result = filterSnippets(snippets, query)
+    expect(result).not.toBe(snippets)
+    expect(result).toEqual(snippets)
+    result.forEach((item, index) => expect(item).toBe(snippets[index]))
+  })
+})
 
 describe('snippets', () => {
   it('新增时去首尾空白，空名称回退到第一行并截断名称', () => {
