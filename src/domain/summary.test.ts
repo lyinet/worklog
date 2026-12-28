@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { applyFilters } from './search'
+import { applyFilters, type SearchFilters } from './search'
 import type { DayGroup, Entry } from './types'
 import {
   collectSummaryTags,
   createSummary,
   dayToMarkdown,
   formatSearchResultsMarkdown,
+  formatSearchResultsPlainText,
   formatSelectedEntriesMarkdown,
   isSummaryRangeValid,
   reconcileSummaryTags,
@@ -737,6 +738,84 @@ describe('formatSearchResultsMarkdown', () => {
   it('空列表返回空字符串，即使有筛选条件也不输出说明', () => {
     expect(formatSearchResultsMarkdown([])).toBe('')
     expect(formatSearchResultsMarkdown([], { query: '未命中', tag: null })).toBe('')
+  })
+})
+
+describe('formatSearchResultsPlainText', () => {
+  it.each([
+    ['关键词', { query: ' 联调 ', tag: null }, '筛选：关键词 "联调" · 共 1 条'],
+    ['单标签', { query: '', tag: 'api' }, '筛选：#api · 共 1 条'],
+    ['多标签满足任意', { query: '', tag: 'api', tags: ['api', '发布'], tagMatchMode: 'any' }, '筛选：#api / #发布（满足任意） · 共 1 条'],
+    ['多标签满足全部', { query: '', tag: 'api', tags: ['api', '发布'], tagMatchMode: 'all' }, '筛选：#api + #发布（满足全部） · 共 1 条'],
+    ['今天', { query: '', tag: null, dateRange: 'today' }, '筛选：今天 · 共 1 条'],
+    ['最近 7 天', { query: '', tag: null, dateRange: 'recent7' }, '筛选：最近 7 天 · 共 1 条'],
+    ['精确日', { query: '', tag: null, dayKey: '2026-12-03' }, '筛选：2026-12-03 · 共 1 条'],
+    ['仅看置顶', { query: '', tag: null, pinnedOnly: true }, '筛选：仅看置顶 · 共 1 条'],
+    ['无标签', { query: '', tag: null, untaggedOnly: true }, '筛选：无标签 · 共 1 条'],
+    ['组合条件', {
+      query: ' 联调 ', tag: 'api', tags: ['api', '发布'], tagMatchMode: 'all',
+      dateRange: 'recent7', dayKey: '2026-12-03', pinnedOnly: true,
+    }, '筛选：关键词 "联调" · #api + #发布（满足全部） · 最近 7 天 · 2026-12-03 · 仅看置顶 · 共 1 条'],
+  ] as const)('筛选说明 %s 与 Markdown 首行完全相同', (_name, filters, expected) => {
+    const entries = [entry('联调', '2026-12-03T09:15:00')]
+    const markdownFirstLine = formatSearchResultsMarkdown(entries, filters as SearchFilters).split('\n')[0]
+    const plainFirstLine = formatSearchResultsPlainText(entries, filters as SearchFilters).split('\n')[0]
+    expect(markdownFirstLine).toBe(expected)
+    expect(plainFirstLine).toBe(markdownFirstLine)
+  })
+
+  it('沿用 Markdown 的分组和倒序，去掉标题、列表符号和续行缩进', () => {
+    const entries = [
+      entry('早', '2026-12-27T09:05:00'),
+      entry('前一天', '2026-12-26T18:00:00'),
+      entry('晚', '2026-12-27T17:30:00', [], '晚 #标签\n- 第二行\n  * 第三行'),
+    ]
+    const original = entries.map((item) => item.id)
+    expect(formatSearchResultsPlainText(entries)).toBe([
+      '2026-12-27',
+      '17:30 晚 #标签\n- 第二行\n  * 第三行',
+      '09:05 早', '',
+      '2026-12-26',
+      '18:00 前一天', '',
+    ].join('\n'))
+    expect(entries.map((item) => item.id)).toEqual(original)
+  })
+
+  it('保留与 Markdown 相同的筛选说明和空白正文提示', () => {
+    const filters = { query: ' 联调 ', tag: null, pinnedOnly: true }
+    expect(formatSearchResultsPlainText([
+      entry('空白', '2026-12-03T09:15:00', [], ' \t '),
+    ], filters)).toBe([
+      '筛选：关键词 "联调" · 仅看置顶 · 共 1 条', '',
+      '2026-12-03',
+      '09:15  \t （无正文）', '',
+    ].join('\n'))
+  })
+
+  it('保留 CRLF、单独 CR 和正文自带缩进，纯文本不添加 Markdown 续行缩进', () => {
+    const text = '首行\r\n  - 第二行\r第三行\n\t第四行'
+    const entries = [entry('多行', '2026-12-27T08:00:00', [], text)]
+    expect(formatSearchResultsMarkdown(entries)).toBe(
+      '## 2026-12-27\n\n- 08:00 首行\r\n    - 第二行\r  第三行\n  \t第四行\n',
+    )
+    expect(formatSearchResultsPlainText(entries)).toBe(
+      '2026-12-27\n08:00 ' + text + '\n',
+    )
+  })
+
+  it.each([
+    ['', '（无正文）'],
+    ['\n', '\n（无正文）'],
+    ['\r\n\r\n', '\r\n\r\n（无正文）'],
+    [' \t\n \r\n', ' \t\n \r\n（无正文）'],
+  ])('纯空白正文 %j 保留原换行并显示提示', (text, body) => {
+    const entries = [entry('空白', '2026-12-27T08:05:00', [], text)]
+    expect(formatSearchResultsPlainText(entries)).toBe('2026-12-27\n08:05 ' + body + '\n')
+  })
+
+  it('空列表返回空字符串，即使有筛选条件也不输出说明', () => {
+    expect(formatSearchResultsPlainText([])).toBe('')
+    expect(formatSearchResultsPlainText([], { query: '未命中', tag: null })).toBe('')
   })
 })
 

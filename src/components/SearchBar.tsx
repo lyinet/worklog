@@ -6,7 +6,7 @@ import {
   type FilterPresetMutationResult,
 } from '../domain/filterPresets'
 import { selectedSearchTags, toggleSearchTag, type SearchFilters } from '../domain/search'
-import { formatSearchResultsMarkdown } from '../domain/summary'
+import { formatSearchResultsMarkdown, formatSearchResultsPlainText } from '../domain/summary'
 import type { Entry } from '../domain/types'
 import { useCopyFeedback, type CopyFeedback } from './clipboard'
 
@@ -50,6 +50,11 @@ export function handlePresetNameKeyDown(
 export function searchCopyLabel(feedback: CopyFeedback | null, key: symbol): string {
   if (feedback?.key !== key) return '复制结果'
   return feedback.ok ? '已复制' : '复制失败'
+}
+
+export function plainSearchCopyLabel(feedback: CopyFeedback | null, key: symbol): string {
+  if (feedback?.key !== key) return '复制纯文本'
+  return feedback.ok ? '已复制纯文本' : '复制失败'
 }
 
 interface SearchBarProps {
@@ -107,8 +112,15 @@ export function SearchBar({
   }
   const { copy, feedback } = useCopyFeedback(1800)
   // 切回相同条件也不复用之前的反馈，包括迟到的剪贴板写入结果。
-  const copyKey = useMemo(() => Symbol(), [entries, filters])
+  const copyKey = useMemo(() => Symbol('markdown'), [entries, filters])
+  const plainCopyKey = useMemo(() => Symbol('plain'), [entries, filters])
   const copyLabel = searchCopyLabel(feedback, copyKey)
+  const plainCopyLabel = plainSearchCopyLabel(feedback, plainCopyKey)
+  const copyAnnouncement = feedback?.key === copyKey
+    ? copyLabel
+    : feedback?.key === plainCopyKey
+      ? plainCopyLabel
+      : ''
   const matchCount = entries.length
   const [savingPreset, setSavingPreset] = useState(false)
   const [presetName, setPresetName] = useState('')
@@ -145,7 +157,7 @@ export function SearchBar({
 
   return (
     <div className="px-4 pb-2">
-      <div className="flex items-center gap-2 rounded-xl border border-[#232326] bg-[#131315] pr-1 pl-3 focus-within:border-[#3a3a40]">
+      <div className="flex items-center gap-1 rounded-xl border border-[#232326] bg-[#131315] pr-1 pl-3 focus-within:border-[#3a3a40]">
         <input
           ref={inputRef}
           type="text"
@@ -183,8 +195,19 @@ export function SearchBar({
         >
           {copyLabel}
         </button>
+        <button
+          type="button"
+          aria-label="复制结果为纯文本"
+          disabled={matchCount === 0}
+          onClick={() => void copy(formatSearchResultsPlainText(entries, filters), plainCopyKey)}
+          className={`h-9 min-w-[5.75rem] shrink-0 rounded-lg px-1.5 whitespace-nowrap text-[13px] active:bg-[#14201a] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8] disabled:opacity-40 ${
+            plainCopyLabel === '复制失败' ? 'text-[#e8b4b4]' : 'text-[#7ee2a8]'
+          }`}
+        >
+          {plainCopyLabel}
+        </button>
         <span className="sr-only" aria-live="polite" aria-atomic="true">
-          {copyLabel === '复制结果' ? '' : copyLabel}
+          {copyAnnouncement === '复制结果' || copyAnnouncement === '复制纯文本' ? '' : copyAnnouncement}
         </span>
       </div>
       <div className="mt-2 max-w-sm">

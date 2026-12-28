@@ -246,13 +246,17 @@ export function describeSearchFilters(filters: SearchFilters, count: number): st
   return conditions.length ? `筛选：${conditions.join(' · ')} · 共 ${count} 条` : null
 }
 
+type SearchResultsFormat = 'markdown' | 'plain'
+
 /** 由调用方提供可见结果，筛选条件仅用于说明。 */
-export function formatSearchResultsMarkdown(
+function formatSearchResults(
   entries: readonly Entry[],
   filters?: SearchFilters,
+  format: SearchResultsFormat = 'markdown',
 ): string {
   if (!entries.length) return ''
 
+  const markdown = format === 'markdown'
   const lines: string[] = []
   if (filters) {
     const description = describeSearchFilters(filters, entries.length)
@@ -260,11 +264,31 @@ export function formatSearchResultsMarkdown(
   }
 
   for (const group of groupByDay(entries)) {
-    lines.push('## ' + group.key, '')
-    for (const entry of group.entries) lines.push('- ' + timedBody(entry))
+    lines.push(markdown ? '## ' + group.key : group.key)
+    if (markdown) lines.push('')
+    for (const entry of group.entries) {
+      const timed = markdown
+        ? timedBody(entry)
+        : formatClock(entry.createdAt) + ' ' + summaryBody(entry.text)
+      lines.push(markdown ? '- ' + timed : timed)
+    }
     lines.push('')
   }
   return lines.join('\n')
+}
+
+export function formatSearchResultsMarkdown(
+  entries: readonly Entry[],
+  filters?: SearchFilters,
+): string {
+  return formatSearchResults(entries, filters)
+}
+
+export function formatSearchResultsPlainText(
+  entries: readonly Entry[],
+  filters?: SearchFilters,
+): string {
+  return formatSearchResults(entries, filters, 'plain')
 }
 
 export function formatSelectedEntriesMarkdown(entries: readonly Entry[]): string {
