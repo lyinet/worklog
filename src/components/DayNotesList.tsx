@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import {
-  canExpandDayNote, dayNotePresetRange, dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows,
-  parseDayNoteInput,
+  canExpandDayNote, dayNotePresetRange, dayNoteRowPlainText, dayNotesMarkdown, dayNotesPlainText,
+  filterDayNoteRows, getDayNoteRows, parseDayNoteInput,
 } from '../domain/dayNotes'
 import { dayKey, isValidDayRange } from '../domain/time'
 import type { DayGroup, DayNote, DayRange, Entry, ReviewOrder } from '../domain/types'
@@ -115,6 +115,20 @@ export function useDayNotesList({
     }
   })
 
+  // 单条复制按日期反馈，和列表导出各自计时。
+  const { copy: copyNote, feedback: rowFeedback } = useCopyFeedback(2000)
+  const [copyTarget, setCopyTarget] = useState<(typeof rows)[number] | null>(null)
+  // 从点击起跟踪原文。进入编辑、隐藏或替换后，迟到的结果也不能重新显示。
+  if (copyTarget && (edit?.dayKey === copyTarget.dayKey ||
+    !rows.some(row => row.dayKey === copyTarget.dayKey && row.text === copyTarget.text))) {
+    setCopyTarget(null)
+  }
+
+  function copyRow(row: (typeof rows)[number]) {
+    setCopyTarget(row)
+    return copyNote(dayNoteRowPlainText(row), row.dayKey)
+  }
+
   // 只在打开编辑时聚焦，查找让同一行重新出现时不抢焦点。
   useEffect(() => {
     editInput.current?.focus()
@@ -222,13 +236,13 @@ export function useDayNotesList({
   return {
     order, setOrder, query, setQuery, range, rows, hasNotes: allRows.length > 0,
     hintDay, select, fullTextDay, toggleFullText, startEdit, editor, toggleAdd, addForm, savedHidden,
-    onKeyDown, onCancel, exportActions,
+    onKeyDown, onCancel, exportActions, copyRow, rowFeedback: copyTarget && rowFeedback,
   }
 }
 
 export function DayNotesList({
   order, setOrder, query, setQuery, range, rows, hasNotes, hintDay, select, fullTextDay, toggleFullText,
-  startEdit, editor, toggleAdd, addForm, savedHidden, exportActions,
+  startEdit, editor, toggleAdd, addForm, savedHidden, exportActions, copyRow, rowFeedback,
 }: ReturnType<typeof useDayNotesList>) {
   const { custom } = range
   const showCount = hasNotes && (range.applied !== null || query.trim() !== '')
@@ -344,6 +358,7 @@ export function DayNotesList({
       <ul className="min-h-0 min-w-0 divide-y divide-[#232326] overflow-y-auto overscroll-contain empty:hidden">
         {rows.map(row => {
           const showHint = row.count === null && row.dayKey === hintDay
+          const copied = rowFeedback?.key === row.dayKey ? rowFeedback.ok : null
           const canExpand = editor?.dayKey !== row.dayKey && canExpandDayNote(row.text)
           const expanded = canExpand && row.dayKey === fullTextDay
           const toggleLabel = expanded ? '收起' : '展开'
@@ -400,7 +415,7 @@ export function DayNotesList({
                   这一天在当前时间线里没有记录
                 </p>
               )}
-              {editor?.dayKey === row.dayKey && (
+              {editor?.dayKey === row.dayKey ? (
                 <div className="min-w-0 px-2 pb-3">
                   <textarea
                     ref={editor.input}
@@ -418,6 +433,23 @@ export function DayNotesList({
                     <button type="button" onClick={editor.cancel} className="h-9 px-3 text-[#a1a1a8]">取消</button>
                     <button type="button" onClick={editor.save} className="h-9 rounded-lg bg-[#14201a] px-3 text-[#7ee2a8]">保存</button>
                   </div>
+                </div>
+              ) : (
+                <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 pb-1 pl-2">
+                  <span
+                    role="status"
+                    className={`min-w-0 text-[13px] break-all ${copied === false ? 'text-[#e8b4b4]' : 'text-[#7ee2a8]'}`}
+                  >
+                    {copied === null ? null : copied ? '已复制' : '复制失败，请重试'}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`复制这条备注（${row.dayKey}）`}
+                    onClick={() => void copyRow(row)}
+                    className={rowActionClass}
+                  >
+                    复制这条
+                  </button>
                 </div>
               )}
             </li>

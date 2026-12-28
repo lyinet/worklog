@@ -148,6 +148,10 @@ export function dayNotesPlainText(rows: readonly DayNotePreview[], filters?: Day
   return formatDayNoteRows(rows, '每日备注', '', filters)
 }
 
+export function dayNoteRowPlainText(row: { dayKey: string; text: string }): string {
+  return `${row.dayKey}\n${row.text}`
+}
+
 export function mergeDayNotes(local: readonly DayNote[], incoming: readonly DayNote[]) {
   const byDay = indexDayNotes(local)
   const latest = indexDayNotes(incoming)

@@ -103,6 +103,24 @@ function editDay(dayKey: string) {
   return (list: List) => list.startEdit(list.rows.find(row => row.dayKey === dayKey)!)
 }
 
+function copyDay(dayKey: string): Step {
+  return list => { void list.copyRow(list.rows.find(row => row.dayKey === dayKey)!) }
+}
+
+// 静态渲染不会等剪贴板返回。默认同步发布，也可指定返回时机，两个 hook 的反馈各自独立。
+function mockCopyFeedback(
+  succeeds: (key: clipboard.CopyFeedback['key']) => boolean,
+  schedule: (publish: () => void) => void = publish => publish(),
+) {
+  vi.spyOn(clipboard, 'useCopyFeedback').mockImplementation(function useTestCopyFeedback() {
+    const [feedback, setFeedback] = useState<clipboard.CopyFeedback | null>(null)
+    async function copy(text: string, key: clipboard.CopyFeedback['key'] = text) {
+      schedule(() => setFeedback({ key, ok: succeeds(key) }))
+    }
+    return { feedback, copy }
+  })
+}
+
 const toggleFullText = (day: string): Step => list => list.toggleFullText(day)
 const changeDraft = (value: string) => (list: List) => list.editor!.change(value)
 const save: Step = list => list.editor!.save()
@@ -438,16 +456,19 @@ describe('每日备注总览展开全文', () => {
     ])
   })
 
-  it('390px 下长单行可展开，日期可收缩，两个操作并排且不折行，全文在下方断行', () => {
+  it('390px 下日期可收缩，展开和编辑并排，全文在下方断行，复制单独占一行', () => {
     const props = sheetProps([{ day: today, text: longText, updatedAt: now }])
     const [closed] = rows(renderList(props))
     const [open] = rows(renderList(props, toggleFullText(today)))
     expect(closed).toMatch(/<span[^>]*truncate[^>]*>A{190}<\/span>/)
-    expect(open).toMatch(/<\/div><p[^>]*min-w-0[^>]*break-all[^>]*whitespace-pre-wrap[^>]*>A{190}<\/p><\/li>/)
+    expect(open).toMatch(/<\/div><p[^>]*min-w-0[^>]*break-all[^>]*whitespace-pre-wrap[^>]*>A{190}<\/p><div/)
     for (const row of [closed, open]) {
-      expect(row).toMatch(/<li[^>]*min-w-0[^>]*><div[^>]*flex min-w-0[^>]*><button[^>]*min-w-0 flex-1/)
-      expect(row).toMatch(/<\/button><button[^>]*>(展开|收起)<\/button><button[^>]*>编辑<\/button>/)
-      expect(row?.match(/<button[^>]*h-10 shrink-0[^>]*whitespace-nowrap/g)).toHaveLength(2)
+      const header = row?.split('</div>')[0]
+      expect(header).toMatch(/<li[^>]*min-w-0[^>]*><div[^>]*flex min-w-0[^>]*><button[^>]*min-w-0 flex-1/)
+      expect(header).toMatch(/<\/button><button[^>]*>(展开|收起)<\/button><button[^>]*>编辑<\/button>$/)
+      expect(header?.match(/<button[^>]*h-10 shrink-0[^>]*whitespace-nowrap/g)).toHaveLength(2)
+      expect(row).toMatch(/<div[^>]*flex min-w-0 flex-wrap[^>]*><span role="status"[^>]*min-w-0[^>]*break-all/)
+      expect(row).toMatch(/<\/span><button[^>]*h-10 shrink-0[^>]*whitespace-nowrap[^>]*>复制这条<\/button><\/div><\/li>/)
     }
   })
 })
@@ -606,11 +627,146 @@ describe('每日备注总览日期范围', () => {
   })
 })
 
+describe('每日备注总览复制单条', () => {
+  it('每行都有一个带日期的复制按钮，包括 0 条和只有备注的日期，编辑时只隐藏当前行的复制', () => {
+    const initial = rows(renderSheet())
+    expect(initial).toHaveLength(newest.length)
+    for (const [index, row] of initial.entries()) {
+      expect(row.match(/>复制这条<\/button>/g)).toHaveLength(1)
+      expect(row).toContain(`aria-label="复制这条备注（${newest[index]}）"`)
+    }
+    const editing = rows(renderList(sheetProps(), editDay(today)))
+    expect(editing[0]).not.toContain('复制这条')
+    expect(editing[0]).toMatch(/<div[^>]*flex min-w-0 flex-wrap[^>]*><button[^>]*>清除<\/button>/)
+    expect(editing.slice(1)).toEqual(initial.slice(1))
+  })
+
+  it('编辑当前行后取消或保存都恢复复制按钮，不恢复旧反馈，重新复制仍可反馈', () => {
+    mockCopyFeedback(() => true)
+    const { render } = setupSession()
+    const copy = copyDay(today)
+    const cancel: Step = list => list.editor!.cancel()
+    const editing = [copy, editDay(today), changeDraft('新内容')]
+    expect(rows(render(...editing))[0]).not.toMatch(/复制这条|已复制/)
+    expect(render(...editing, cancel)).toBe(render())
+    expect(rows(render(...editing, cancel, copy))[0]).toContain('已复制')
+    const saved = rows(render(...editing, save))[0]
+    expect(saved).toContain('新内容')
+    expect(saved).toContain('>复制这条</button>')
+    expect(saved).not.toContain('已复制')
+    expect(rows(render(copy, editDay(noteOnly)))[0]).toContain('已复制')
+  })
+
+  it('剪贴板在取消编辑后才返回时，忽略编辑前的复制结果', () => {
+    let finish!: () => void
+    mockCopyFeedback(() => true, publish => { finish = publish })
+    const props = sheetProps()
+    const copy = copyDay(today)
+    const complete: Step = () => finish()
+    expect(rows(renderList(props, copy, complete))[0]).toContain('已复制')
+    const cancelled = renderList(props, copy, editDay(today), list => list.editor!.cancel(), complete)
+    expect(rows(cancelled)).toEqual(rows(renderList(props)))
+  })
+
+  it.each([
+    { reason: '查找', steps: [search('只有备注')], reset: search('') },
+    { reason: '日期范围', steps: customDates(noteOnly, noteOnly), reset: chooseRange('all') },
+  ])('$reason隐藏后恢复的行不再显示旧反馈，始终可见的行保留反馈', ({ steps, reset }) => {
+    mockCopyFeedback(() => false)
+    const props = sheetProps()
+    const restored = renderList(props, copyDay(today), ...steps, reset)
+    expect(rows(restored)).toEqual(rows(renderList(props)))
+    const visible = renderList(props, copyDay(noteOnly), ...steps)
+    expect(rowDays(visible)).toEqual([noteOnly])
+    expect(rows(visible)[0]).toContain('复制失败，请重试')
+    expect(visible).not.toContain(hint)
+  })
+
+  it.each([
+    { day: today, other: noteOnly, expected: '2026-12-28\n发布\r\n验收' },
+    { day: noteOnly, other: today, expected: '2026-12-25\n发布\n计划' },
+  ])('复制 $day 的原文，保留查找、范围、排序、全文、另一行的草稿及存储', async ({ day, other, expected }) => {
+    const { render, props, setItem } = setupSession([
+      { day: today, text: '发布\r\n验收', updatedAt: now },
+      { day: '2026-12-27', text: '联调', updatedAt: now },
+      { day: noteOnly, text: '发布\n计划', updatedAt: now },
+      { day: '2026-12-24', text: '发布准备', updatedAt: now },
+    ])
+    const saved = loadDayNotes()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    const schedule = vi.fn()
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    vi.stubGlobal('window', { setTimeout: schedule, clearTimeout: vi.fn() })
+    vi.stubGlobal('requestAnimationFrame', vi.fn())
+    const steps: Step[] = [
+      search(' 发布 '), ...customDates(noteOnly, today), list => list.setOrder('oldest'),
+      toggleFullText(day), editDay(other), changeDraft('尚未保存'),
+    ]
+    const before = render(...steps)
+    let pending!: Promise<void>
+    const html = render(...steps, list => {
+      pending = list.copyRow(list.rows.find(row => row.dayKey === day)!)
+    })
+    await pending
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(expected)
+    expect(schedule).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 2000)
+    expect(rowDays(html)).toEqual([noteOnly, today])
+    expect(html).toContain(`aria-label="收起 ${day} 的备注"`)
+    expect(html).toContain('尚未保存')
+    expect(html).not.toContain(hint)
+    expect(html).toBe(before)
+    expect(requestAnimationFrame).not.toHaveBeenCalled()
+    expect(props.onJumpToDay).not.toHaveBeenCalled()
+    expect(props.onClose).not.toHaveBeenCalled()
+    expect(props.onCloseAll).not.toHaveBeenCalled()
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    expect(props.onDownload).not.toHaveBeenCalled()
+    expect(setItem).not.toHaveBeenCalled()
+    expect(props.dayNotes).toEqual(saved)
+    expect(loadDayNotes()).toEqual(saved)
+  })
+
+  it('成功和失败只反馈在最后点击的行，排序后跟随日期，长提示可以换行', () => {
+    mockCopyFeedback(key => key === today)
+    const props = sheetProps()
+    const first = renderList(props, copyDay(today))
+    expect(rows(first)[0]).toMatch(/<span role="status"[^>]*>已复制<\/span>/)
+    expect(first.match(/已复制|复制失败/g)).toHaveLength(1)
+
+    const next = renderList(props, copyDay(today), copyDay(noteOnly))
+    expect(rows(next)[3]).toMatch(/<span role="status"[^>]*min-w-0[^>]*break-all[^>]*>复制失败，请重试<\/span>/)
+    expect(next.match(/已复制|复制失败/g)).toHaveLength(1)
+    expect(next).not.toContain(hint)
+    const sorted = renderList(props, copyDay(noteOnly), list => list.setOrder('oldest'))
+    expect(rows(sorted)).toEqual(rows(next).reverse())
+  })
+})
+
 describe('导出当前显示的每日备注', () => {
   function exportButtons(html: string) {
     const group = html.match(/<div[^>]*aria-label="复制或下载当前显示的备注"[^>]*>[\s\S]*?<\/div>/)?.[0]
     return group?.match(/<button\b[^>]*>[^<]*<\/button>/g) ?? []
   }
+
+  it('单条复制和列表复制互不显示对方的反馈，交替点击也各自保留结果', () => {
+    mockCopyFeedback(key => typeof key === 'symbol')
+    const props = sheetProps()
+    const copyMarkdown: Step = list => { void list.exportActions[0]!.copy() }
+    const copyNote = copyDay(noteOnly)
+    const initial = renderList(props)
+    const exported = renderList(props, copyMarkdown)
+    expect(exportButtons(exported)[0]).toContain('>已复制</button>')
+    expect(rows(exported)).toEqual(rows(initial))
+    const copied = renderList(props, copyNote)
+    expect(rows(copied)[3]).toContain('复制失败，请重试')
+    expect(exportButtons(copied)).toEqual(exportButtons(initial))
+
+    for (const steps of [[copyMarkdown, copyNote], [copyNote, copyMarkdown]]) {
+      const both = renderList(props, ...steps)
+      expect(rows(both)).toEqual(rows(copied))
+      expect(exportButtons(both)).toEqual(exportButtons(exported))
+    }
+  })
 
   it('390px 窄屏下四个按钮分两列，按钮可收缩，文案可换行', () => {
     const html = renderSheet()
@@ -723,27 +879,33 @@ describe('导出当前显示的每日备注', () => {
     expect(props.onDownload.mock.calls).toEqual([[markdown, 'markdown'], [plain, 'plain']])
   })
 
-  it('复制和下载使用查找、排序后的同一份预览，不写入草稿，也不关闭面板', async () => {
+  it('复制收起的原文后，列表复制和下载仍用查找、排序后的预览，不写入草稿或关闭面板', async () => {
     const props = sheetProps([
       { day: today, text: '发布\r\n验收', updatedAt: now },
       { day: '2026-12-27', text: '联调', updatedAt: now },
-      { day: noteOnly, text: '发布计划', updatedAt: now },
+      { day: noteOnly, text: '发布\n计划', updatedAt: now },
     ])
     const writeText = vi.fn().mockResolvedValue(undefined)
+    const schedule = vi.fn().mockReturnValueOnce(1).mockReturnValueOnce(2)
+    const cancelTimer = vi.fn()
     vi.stubGlobal('navigator', { clipboard: { writeText } })
-    vi.stubGlobal('window', { setTimeout: vi.fn(), clearTimeout: vi.fn() })
-    let actions!: List['exportActions']
+    vi.stubGlobal('window', { setTimeout: schedule, clearTimeout: cancelTimer })
+    let list!: List
     const html = renderList(props, search('发布'), list => list.setOrder('oldest'),
-      editDay(today), changeDraft('未保存的草稿'), list => { actions = list.exportActions })
+      editDay(today), changeDraft('未保存的草稿'), current => { list = current })
     expect(rowDays(html)).toEqual([noteOnly, today])
-    for (const action of actions) {
+    await list.copyRow(list.rows[0]!)
+    for (const action of list.exportActions) {
       await action.copy()
       action.download()
     }
-    const markdown = '# 每日备注\n查找：发布\n\n- 2026-12-25 发布计划\n- 2026-12-28 发布 验收\n'
-    const plain = '每日备注\n查找：发布\n\n2026-12-25 发布计划\n2026-12-28 发布 验收\n'
-    expect(writeText.mock.calls).toEqual([[markdown], [plain]])
+    const markdown = '# 每日备注\n查找：发布\n\n- 2026-12-25 发布 计划\n- 2026-12-28 发布 验收\n'
+    const plain = '每日备注\n查找：发布\n\n2026-12-25 发布 计划\n2026-12-28 发布 验收\n'
+    expect(writeText.mock.calls).toEqual([['2026-12-25\n发布\n计划'], [markdown], [plain]])
     expect(props.onDownload.mock.calls).toEqual([[markdown, 'markdown'], [plain, 'plain']])
+    // 第二次导出只清理上次导出的计时器，单条的反馈仍然有效。
+    expect(cancelTimer).toHaveBeenCalledWith(2)
+    expect(cancelTimer).not.toHaveBeenCalledWith(1)
     expect(props.onSaveDayNote).not.toHaveBeenCalled()
     expect(props.onClose).not.toHaveBeenCalled()
     expect(props.onCloseAll).not.toHaveBeenCalled()
@@ -771,11 +933,7 @@ describe('导出当前显示的每日备注', () => {
     { index: 0, ok: true, labels: ['已复制', '复制纯文本'] },
     { index: 1, ok: false, labels: ['复制 Markdown', '复制失败，请重试'] },
   ])('只在点击的按钮上反馈复制结果（成功为 $ok），切换排序后恢复', ({ index, ok, labels }) => {
-    let feedback: clipboard.CopyFeedback | null = null
-    vi.spyOn(clipboard, 'useCopyFeedback').mockImplementation(() => ({
-      feedback,
-      copy: async (text, key = text) => { feedback = { key, ok } },
-    }))
+    mockCopyFeedback(() => ok)
     const click: Step = list => { void list.exportActions[index]!.copy() }
     const clicked = exportButtons(renderList(sheetProps(), click))
     for (const [i, label] of labels.entries()) {
@@ -853,13 +1011,16 @@ describe('总览新增每日备注', () => {
     expect(setItem).not.toHaveBeenCalled()
   })
 
-  it('确认替换展开的备注后显示收起的新预览，取消替换保留原文展开', () => {
-    const steps = [toggleFullText(today), ...fill(today, '新版本\n第二行'), submit]
+  it('确认替换后收起新预览并清掉旧复制反馈，取消替换保留原文展开和反馈', () => {
+    mockCopyFeedback(() => true)
+    const steps = [toggleFullText(today), copyDay(today), ...fill(today, '新版本\n第二行'), submit]
     const cancelled = setupSession().render(...steps, cancel)
     expect(rows(cancelled)[0]).toContain('>发布\r\n验收</p>')
+    expect(rows(cancelled)[0]).toContain('已复制')
     const replaced = setupSession().render(...steps, replace)
     expect(rows(replaced)[0]).toContain('>新版本 第二行</span>')
     expect(rows(replaced)[0]).toContain('>展开</button>')
+    expect(rows(replaced)[0]).not.toContain('已复制')
   })
 
   it('清除已展开的备注后，同日重新新增从收起状态开始', () => {

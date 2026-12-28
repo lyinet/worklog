@@ -13,10 +13,10 @@ vi.mock('react', async (importOriginal) => ({
   useEffect: (setup: () => () => void) => { unmount = setup() },
 }))
 
-function renderCopy() {
+function renderCopy(duration = 1800) {
   let copy!: ReturnType<typeof useCopyFeedback>['copy']
   function Probe() {
-    copy = useCopyFeedback(1800).copy
+    copy = useCopyFeedback(duration).copy
     return null
   }
   renderToStaticMarkup(createElement(Probe))
@@ -127,6 +127,18 @@ describe('useCopyFeedback', () => {
 
     expect(publish.mock.calls).toEqual([[null], [null], [{ key: plain, ok: false }]])
     expect(vi.getTimerCount()).toBe(1)
+  })
+
+  it('连续复制两条每日备注，上一条到期不影响下一条的反馈，满 2000ms 后清除', async () => {
+    const copy = renderCopy(2000)
+    await copy('2026-12-28\n发布', '2026-12-28')
+    vi.advanceTimersByTime(1000)
+    await copy('2026-12-25\n复盘', '2026-12-25')
+    vi.advanceTimersByTime(1999)
+    expect(publish).toHaveBeenLastCalledWith({ key: '2026-12-25', ok: true })
+    vi.advanceTimersByTime(1)
+    expect(publish).toHaveBeenLastCalledWith(null)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('时间线沿用日期键，周报默认用正文作键，重复复制和卸载都会清理计时器', async () => {

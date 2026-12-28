@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  canExpandDayNote, dayNotePresetRange, dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows,
-  mergeDayNotes, parseDayNoteInput, singleLineNote, storedDayNote, updateDayNote,
+  canExpandDayNote, dayNotePresetRange, dayNoteRowPlainText, dayNotesMarkdown, dayNotesPlainText,
+  filterDayNoteRows, getDayNoteRows, mergeDayNotes, parseDayNoteInput, singleLineNote, storedDayNote, updateDayNote,
 } from './dayNotes'
 import { groupByDay } from './grouping'
 import { applyFilters, matchingDayNotes, type SearchFilters } from './search'
@@ -261,6 +261,21 @@ describe('每日备注总览', () => {
     expect(getDayNoteRows(notes, groups, 'oldest')).toEqual([...newest].reverse())
     expect(groups.map(group => group.key)).toEqual(['2026-12-31', '2027-01-01', '2027-01-02'])
     expect(getDayNoteRows([], groups)).toEqual([])
+  })
+
+  it('复制单条只拼接日期、换行和原文，只有备注的日期也保留换行、空行和缩进', () => {
+    const now = new Date(2026, 11, 28, 12).getTime()
+    const rows = getDayNoteRows([
+      { ...local, text: '发布\n验收' },
+      { ...local, day: '2026-12-27', text: '计划\r\n\r\n  复盘' },
+      { ...local, day: '2026-12-26', text: '出差' },
+    ], groupByDay([entry('发布', now)], now))
+    expect(rows.map(row => row.count)).toEqual([1, null, null])
+    expect(rows.map(dayNoteRowPlainText)).toEqual([
+      '2026-12-28\n发布\n验收',
+      '2026-12-27\n计划\r\n\r\n  复盘',
+      '2026-12-26\n出差',
+    ])
   })
 
   it('默认从新到旧导出最新单行预览，包含只有备注的日期，不附加条数和提示', () => {
