@@ -69,6 +69,7 @@ export default function App() {
     batchUpdateTag,
     batchSetPinned,
     remove,
+    removeMany,
     undoRemove,
     pendingRemoval,
     clearAll,
@@ -111,6 +112,7 @@ export default function App() {
   const [keptEntryIds, setKeptEntryIds] = useState<string[] | null>(null)
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [deleteSelection, setDeleteSelection] = useState<readonly string[] | null>(null)
   const [batchTagInput, setBatchTagInput] = useState('')
   const [batchFeedback, setBatchFeedback] = useState<{ message: string; error: boolean } | null>(null)
   const [batchBusy, setBatchBusy] = useState(false)
@@ -151,6 +153,7 @@ export default function App() {
   function closeSelection() {
     setSelectionMode(false)
     setSelectedIds([])
+    setDeleteSelection(null)
     setBatchFeedback(null)
   }
 
@@ -167,7 +170,7 @@ export default function App() {
   }
 
   async function runBatch(
-    action: () => Promise<string | null>,
+    action: () => Promise<string | null | undefined>,
     failureMessage = '批量操作失败，数据未修改。请重试。',
   ) {
     if (batchBusyRef.current) return
@@ -176,10 +179,12 @@ export default function App() {
       return
     }
     batchBusyRef.current = true
+    setDeleteSelection(null)
     setBatchBusy(true)
     setBatchFeedback(null)
     try {
       const message = await action()
+      if (message === undefined) return
       setBatchFeedback({ message: message ?? failureMessage, error: message === null })
     } catch {
       setBatchFeedback({ message: failureMessage, error: true })
@@ -223,6 +228,14 @@ export default function App() {
       const copied = await copyTextToClipboard(markdown)
       return copied ? `已复制 ${selected.length} 条记录` : null
     }, '复制失败，请重试。')
+  }
+
+  function handleDeleteSelected() {
+    return runBatch(async () => {
+      const removed = await removeMany(selectedIds)
+      if (removed === 0) return null
+      closeSelection()
+    }, '未能删除所选记录，请重试。')
   }
 
   async function handleDuplicate(id: string) {
@@ -411,7 +424,8 @@ export default function App() {
 
       {selectionMode ? (
         <BatchTagBar
-          selectedCount={selectedIds.length}
+          selectedIds={selectedIds}
+          deleteSelection={deleteSelection}
           visibleCount={filtered.length}
           tags={editableTags}
           tagInput={batchTagInput}
@@ -427,6 +441,8 @@ export default function App() {
           onPin={() => void handleBatchPin(true)}
           onUnpin={() => void handleBatchPin(false)}
           onCopySelected={() => void handleCopySelected()}
+          onRequestDelete={() => setDeleteSelection(selectedIds)}
+          onDeleteSelected={() => void handleDeleteSelected()}
           onDone={closeSelection}
         />
       ) : (
@@ -487,7 +503,7 @@ export default function App() {
         <KeptEntriesSheet
           keptEntryIds={keptEntryIds}
           entries={entries}
-          pendingId={pendingRemoval?.entry.id}
+          pendingId={pendingRemoval?.entries.map(entry => entry.id)}
           onJump={jumpToKept}
           onClose={() => setKeptEntryIds(null)}
         />

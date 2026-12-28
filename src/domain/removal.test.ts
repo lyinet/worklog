@@ -4,6 +4,7 @@ import {
   REMOVAL_WINDOW_MS,
   commitRemoval,
   hideRemoval,
+  hideRemovals,
   initialRemovalState,
   reconcileRemovals,
   tombstonesFrom,
@@ -107,6 +108,78 @@ describe('hideRemoval / undoRemoval', () => {
     expect(done.effects.commitIds).toEqual(['a'])
     expect(done.committedTombstones).toHaveLength(1)
     expect(done.committedTombstones[0]?.deadline).toBe(0)
+  })
+})
+
+describe('批量删除窗口', () => {
+  it('重复和未知 id 不增加命中数，只命中一条时与单条删除一致', () => {
+    const state = seed(['a', 'b'])
+    expect(hideRemovals(state, ['b', '未知', 'b'], T0)).toStrictEqual(hideRemoval(state, 'b', T0))
+  })
+
+  it('空选择或全部未命中时保留原窗口，不产生写入', () => {
+    const { state } = hideRemovals(seed(['a', 'b', 'c']), ['a', 'b'], T0)
+    for (const ids of [[], ['未知', 'a']]) {
+      const miss = hideRemovals(state, ids, T0 + 1)
+      expect(miss.state).toBe(state)
+      expect(miss.effects).toEqual({ commitIds: [], markEntries: [], restoreEntries: [] })
+      expect(miss.committedTombstones).toEqual([])
+    }
+  })
+
+  it('多条共享截止时间，撤销按时间排序并保留原记录和元数据', () => {
+    const a = { ...entry('a'), pinned: true, createdAt: T0 - 90_000 }
+    const b = entry('b')
+    const c = { ...entry('c', '验收 #UI'), tags: ['ui'], createdAt: T0 - 40_000 }
+    const hidden = hideRemovals(initialRemovalState([a, b, c]), ['a', 'c', 'a', '未知'], T0)
+    const deadline = T0 + REMOVAL_WINDOW_MS
+    expect(hidden.state.entries).toEqual([b])
+    expect(hidden.state.pending?.entries).toStrictEqual([c, a])
+    expect(hidden.state.pending?.deadline).toBe(deadline)
+    expect(hidden.effects.markEntries).toStrictEqual([c, a].map(e => ({ ...e, deleteAfter: deadline })))
+    const undone = undoRemoval(hidden.state, T0 + 1000)
+    expect(undone.state).toStrictEqual({ entries: [c, b, a], pending: null })
+    expect(undone.effects.restoreEntries[0]).toBe(c)
+    expect(undone.effects.restoreEntries[1]).toBe(a)
+  })
+
+  it('单条和批量删除接替时都提交整个旧窗口', () => {
+    const first = hideRemovals(seed(['a', 'b', 'c', 'd']), ['a', 'b'], T0)
+    for (const next of [
+      hideRemoval(first.state, 'c', T0 + 1),
+      hideRemovals(first.state, ['c', 'd'], T0 + 1),
+    ]) {
+      expect(next.effects.commitIds).toEqual(['a', 'b'])
+      expect(next.committedTombstones).toEqual(first.state.pending?.entries.map(entry => ({ entry, deadline: 0 })))
+      expect(undoRemoval(next.state, T0 + 2).state.entries.map(e => e.id).sort()).toEqual(['c', 'd'])
+    }
+  })
+
+  it('定时提交和超时撤销都提交全部记录', () => {
+    const { state } = hideRemovals(seed(['a', 'b']), ['a', 'b'], T0)
+    for (const done of [commitRemoval(state), undoRemoval(state, T0 + REMOVAL_WINDOW_MS)]) {
+      expect(done.state).toEqual({ entries: [], pending: null })
+      expect(done.effects.commitIds).toEqual(['a', 'b'])
+      expect(done.effects.restoreEntries).toEqual([])
+      expect(done.committedTombstones.map(t => t.deadline)).toEqual([0, 0])
+    }
+  })
+
+  it('重开时保留最新截止时间的全部墓碑，补删过期和较早的窗口', () => {
+    const deadline = T0 + 4000
+    const all = [
+      { ...entry('a'), deleteAfter: deadline },
+      { ...entry('b'), deleteAfter: T0 + 1000 },
+      { ...entry('c'), deleteAfter: deadline },
+      { ...entry('d'), deleteAfter: 0 },
+      entry('e'),
+    ]
+    const reopened = reconcileRemovals(all, tombstonesFrom(all), T0)
+    expect(reopened.state.entries).toEqual([entry('e')])
+    expect(reopened.state.pending?.deadline).toBe(deadline)
+    expect(reopened.effects.commitIds).toEqual(['d', 'b'])
+    expect(reopened.committedTombstones.map(t => t.entry.id)).toEqual(['d', 'b'])
+    expect(undoRemoval(reopened.state, T0 + 1).effects.restoreEntries).toStrictEqual([entry('a'), entry('c')])
   })
 })
 

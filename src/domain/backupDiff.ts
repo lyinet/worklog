@@ -1,12 +1,12 @@
 import { importSummary, latestEntriesById, mergeEntries, type ParsedBackup } from './import'
+import { pendingIdSet, type PendingIds } from './removal'
 import type { BackupDiff, Entry } from './types'
 
 const SAMPLE_LIMIT = 3
 
 /** 预览和确认共用同一套合并、排除和计数规则。确认时用最新的全量记录重新计算。 */
-export function planBackup(existing: readonly Entry[], parsed: ParsedBackup, pendingId: string | null) {
-  const hidden = new Set<string>()
-  if (pendingId !== null) hidden.add(pendingId)
+export function planBackup(existing: readonly Entry[], parsed: ParsedBackup, pendingIds: PendingIds) {
+  const hidden = pendingIdSet(pendingIds)
   for (const entry of existing) {
     if (entry.deleteAfter !== undefined) hidden.add(entry.id)
   }
@@ -21,9 +21,9 @@ export function planBackup(existing: readonly Entry[], parsed: ParsedBackup, pen
 export function backupDiff(
   existing: readonly Entry[],
   parsed: ParsedBackup,
-  pendingId: string | null,
+  pendingIds: PendingIds,
 ): BackupDiff {
-  const { writes, hidden, summary } = planBackup(existing, parsed, pendingId)
+  const { writes, hidden, summary } = planBackup(existing, parsed, pendingIds)
   const localById = latestEntriesById(existing)
   const backupIds = new Set(parsed.entries.map((entry) => entry.id))
 

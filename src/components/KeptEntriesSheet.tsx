@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react'
+import { pendingIdSet, type PendingIds } from '../domain/removal'
 import { dayKey, formatClock } from '../domain/time'
 import type { Entry } from '../domain/types'
 
 interface KeptEntriesSheetProps {
   keptEntryIds: readonly string[]
   entries: readonly Entry[]
-  pendingId?: string
+  pendingId?: PendingIds
   onJump: (id: string) => void
   onClose: () => void
 }
@@ -25,9 +26,10 @@ export function KeptEntriesSheet({ keptEntryIds, entries, pendingId, onJump, onC
     return () => panel.close()
   }, [])
 
+  const pending = pendingIdSet(pendingId ?? null)
   const available = new Map<string, Entry>()
   for (const entry of entries) {
-    if (entry.id !== pendingId && entry.deleteAfter === undefined) available.set(entry.id, entry)
+    if (!pending.has(entry.id) && entry.deleteAfter === undefined) available.set(entry.id, entry)
   }
 
   return (

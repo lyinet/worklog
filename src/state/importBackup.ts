@@ -9,6 +9,7 @@ import {
   type ImportUndoResult,
   type ImportUndoSnapshot,
 } from '../domain/importUndo'
+import type { PendingIds } from '../domain/removal'
 import { mergeSnippets, snippetFields } from '../domain/snippets'
 import type { Entry, FilterPresetDiff, SnippetDiff } from '../domain/types'
 import {
@@ -101,12 +102,12 @@ function planFilterPresets(parsed: ParsedBackup, storage?: FilterPresetStorage) 
 export async function previewBackup(
   store: Pick<EntryStore, 'all'>,
   text: string,
-  pendingId: string | null,
+  pendingIds: PendingIds,
   snippetStorage?: SnippetStorage,
   filterPresetStorage?: FilterPresetStorage,
 ) {
   const parsed = parseBackup(text)
-  const diff = backupDiff(await store.all(), parsed, pendingId)
+  const diff = backupDiff(await store.all(), parsed, pendingIds)
   const snippets = planSnippets(parsed, snippetStorage)
   if (snippets) diff.snippets = snippets.diff
   const filterPresets = planFilterPresets(parsed, filterPresetStorage)
@@ -118,12 +119,12 @@ export async function previewBackup(
 export async function applyParsedBackup(
   store: EntryStore,
   parsed: ParsedBackup,
-  pendingId: string | null,
+  pendingIds: PendingIds,
   snippetStorage?: SnippetStorage,
   filterPresetStorage?: FilterPresetStorage,
 ): Promise<BackupImportSummary> {
   const { summary, snapshot } = await applyEntryChanges(store, (existing) => {
-    const { writes, summary } = planBackup(existing, parsed, pendingId)
+    const { writes, summary } = planBackup(existing, parsed, pendingIds)
     return { writes, summary, snapshot: writes.length ? snapshotImport(existing, writes) : undefined }
   })
   const result: BackupImportSummary = { ...summary }
@@ -171,7 +172,7 @@ export async function applyParsedBackup(
 export async function undoBackup(
   store: EntryStore,
   undo: ImportUndoToken | undefined,
-  pendingId: string | null = null,
+  pendingIds: PendingIds = null,
   snippetStorage?: SnippetStorage,
   filterPresetStorage?: FilterPresetStorage,
 ): Promise<ImportUndoResult | null> {
@@ -184,7 +185,7 @@ export async function undoBackup(
 
   const result: ImportUndoResult = { removed: 0, restored: 0, skippedModified: 0, keptEntryIds: [] }
   if (undo.added.length || undo.updated.length) {
-    const plan = await applyEntryChanges(store, (current) => planImportUndo(current, undo, pendingId))
+    const plan = await applyEntryChanges(store, (current) => planImportUndo(current, undo, pendingIds))
     result.removed = plan.deletes.length
     result.restored = plan.writes.length
     result.skippedModified = plan.skippedModified
@@ -210,9 +211,9 @@ export async function undoBackup(
 export async function applyBackup(
   store: EntryStore,
   text: string,
-  pendingId: string | null,
+  pendingIds: PendingIds,
   snippetStorage?: SnippetStorage,
   filterPresetStorage?: FilterPresetStorage,
 ): Promise<BackupImportSummary> {
-  return applyParsedBackup(store, parseBackup(text), pendingId, snippetStorage, filterPresetStorage)
+  return applyParsedBackup(store, parseBackup(text), pendingIds, snippetStorage, filterPresetStorage)
 }

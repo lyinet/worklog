@@ -12,13 +12,14 @@ import {
 } from '../domain/tagManage'
 import {
   commitRemoval,
-  hideRemoval,
+  hideRemovals,
   isExpired,
   reconcileRemovals,
   tombstonesFrom,
   undoRemoval,
-  type PendingRemoval,
   type RemovalState,
+  type RemovalTransition,
+  type RemovalWindow,
 } from '../domain/removal'
 import type { EntryStore } from '../storage/types'
 import { applyParsedBackup, previewBackup as readBackupPreview, undoBackup, type ImportUndoToken } from './importBackup'
@@ -45,10 +46,12 @@ export interface UseEntries {
   batchSetPinned: (ids: readonly string[], pinned: boolean) => Promise<BatchCounts>
   /** 删除：先隐藏 + 写墓碑，5 秒内可撤销，不立刻落库删除。 */
   remove: (id: string) => Promise<void>
-  /** 撤销上一条待删除记录，原样恢复。 */
+  /** 返回实际隐藏的记录数，未命中或写入失败时返回 0。 */
+  removeMany: (ids: readonly string[]) => Promise<number>
+  /** 撤销当前窗口内的全部记录，原样恢复。 */
   undoRemove: () => Promise<void>
   /** 当前可撤销的窗口，null 表示没有。 */
-  pendingRemoval: PendingRemoval | null
+  pendingRemoval: RemovalWindow | null
   clearAll: () => Promise<void>
   /** 只读预览，解析或结构错误交给菜单显示。 */
   previewBackup: (text: string) => ReturnType<typeof readBackupPreview>
@@ -66,7 +69,7 @@ export function useEntries(store: EntryStore): UseEntries {
   const [entries, setEntries] = useState<Entry[]>([])
   const [status, setStatus] = useState<LoadStatus>('loading')
   const [error, setError] = useState<string | null>(null)
-  const [pendingRemoval, setPendingRemoval] = useState<PendingRemoval | null>(null)
+  const [pendingRemoval, setPendingRemoval] = useState<RemovalWindow | null>(null)
 
   // 状态机镜像在 ref 里：纯函数要读「当前状态」，但不能让每次渲染都重建回调。
   const state = useRef<RemovalState>({ entries: [], pending: null })
@@ -113,39 +116,38 @@ export function useEntries(store: EntryStore): UseEntries {
     void reload()
   }, [reload])
 
-  /** 倒计时到点：把当前窗口真正从 IndexedDB 删掉。 */
-  const commitExpired = useCallback(
-    async (expectedId: string) => {
-      try {
-        await writer.run(async () => {
-          const current = state.current
-          if (!current.pending || current.pending.entry.id !== expectedId) return
-          if (!isExpired(current.pending, Date.now())) return
-          const transition = commitRemoval(current)
+  // 删除、撤销和到期提交共用写队列。出错时在当前任务内重读，后续写入才能看到真实状态。
+  const runRemoval = useCallback(
+    (change: (current: RemovalState) => RemovalTransition | null) =>
+      writer.run(async () => {
+        const transition = change(state.current)
+        if (!transition || transition.state === state.current) return 0
+        try {
           await applyTransition(store, transition)
           publish(transition.state)
-        })
-      } catch (cause) {
-        // 删除失败时窗口保留，用户还能再点撤销；错误会显示出来。
-        fail(cause)
-      }
-    },
-    [store, writer],
+          if (mounted.current) setError(null)
+          return transition.effects.markEntries.length
+        } catch (cause) {
+          await refreshFromStore()
+          fail(cause)
+          return 0
+        }
+      }),
+    [writer, store, refreshFromStore],
   )
 
-  // 每个窗口配一个定时器；窗口变化或卸载时立刻作废，避免旧定时器误提交新窗口。
+  // 排到队首时再核对窗口，避免旧定时器提交新一批。
   useEffect(() => {
     if (!pendingRemoval) return
-    let active = true
     const delay = Math.max(0, pendingRemoval.deadline - Date.now())
     const timer = window.setTimeout(() => {
-      if (active) void commitExpired(pendingRemoval.entry.id)
+      void runRemoval(current => {
+        if (current.pending !== pendingRemoval || !isExpired(pendingRemoval, Date.now())) return null
+        return commitRemoval(current)
+      })
     }, delay)
-    return () => {
-      active = false
-      window.clearTimeout(timer)
-    }
-  }, [pendingRemoval, commitExpired])
+    return () => window.clearTimeout(timer)
+  }, [pendingRemoval, runRemoval])
 
   // 读取源记录、快照和乐观更新都排队，避免与其他写入互相覆盖。
   const insert = useCallback(
@@ -289,34 +291,18 @@ export function useEntries(store: EntryStore): UseEntries {
     [changeBatch],
   )
 
-  const remove = useCallback(
-    async (id: string) => {
-      try {
-        await writer.run(async () => {
-          const transition = hideRemoval(state.current, id, Date.now())
-          // 二次删除：上一条在这里真正落库删除；新的一条写墓碑。
-          await applyTransition(store, transition)
-          publish(transition.state)
-        })
-      } catch (cause) {
-        fail(cause)
-        await reload()
-      }
-    },
-    [store, writer, reload],
+  const removeMany = useCallback(
+    (ids: readonly string[]) => runRemoval(current => hideRemovals(current, ids, Date.now())),
+    [runRemoval],
   )
 
+  const remove = useCallback(async (id: string) => {
+    await removeMany([id])
+  }, [removeMany])
+
   const undoRemove = useCallback(async () => {
-    try {
-      await writer.run(async () => {
-        const transition = undoRemoval(state.current, Date.now())
-        await applyTransition(store, transition)
-        publish(transition.state)
-      })
-    } catch (cause) {
-      fail(cause)
-    }
-  }, [store, writer])
+    await runRemoval(current => undoRemoval(current, Date.now()))
+  }, [runRemoval])
 
   const clearAll = useCallback(
     () => writer.run(async () => {
@@ -333,16 +319,20 @@ export function useEntries(store: EntryStore): UseEntries {
   )
 
   // 菜单里的 entries 不含墓碑。预览也排在先前的写任务之后，读取最新的撤销窗口。
+  function pendingIds() {
+    return state.current.pending?.entries.map(entry => entry.id) ?? null
+  }
+
   const previewBackup = useCallback(
     (text: string) =>
-      writer.run(() => readBackupPreview(store, text, state.current.pending?.entry.id ?? null)),
+      writer.run(() => readBackupPreview(store, text, pendingIds())),
     [store, writer],
   )
 
   const importBackup = useCallback(
     (parsed: ParsedBackup) =>
       writer.run(async () => {
-        const summary = await applyParsedBackup(store, parsed, state.current.pending?.entry.id ?? null)
+        const summary = await applyParsedBackup(store, parsed, pendingIds())
         await refreshFromStore()
         return summary
       }),
@@ -352,7 +342,7 @@ export function useEntries(store: EntryStore): UseEntries {
   const undoImport = useCallback(
     (token: ImportUndoToken) =>
       writer.run(async () => {
-        const result = await undoBackup(store, token, state.current.pending?.entry.id ?? null)
+        const result = await undoBackup(store, token, pendingIds())
         if (result) await refreshFromStore()
         return result
       }),
@@ -372,6 +362,7 @@ export function useEntries(store: EntryStore): UseEntries {
       batchUpdateTag,
       batchSetPinned,
       remove,
+      removeMany,
       undoRemove,
       pendingRemoval,
       clearAll,
@@ -392,6 +383,7 @@ export function useEntries(store: EntryStore): UseEntries {
       batchUpdateTag,
       batchSetPinned,
       remove,
+      removeMany,
       undoRemove,
       pendingRemoval,
       clearAll,

@@ -2,7 +2,8 @@ import type { Ref } from 'react'
 import type { TagCount } from '../domain/stats'
 
 interface BatchTagBarProps {
-  selectedCount: number
+  selectedIds: readonly string[]
+  deleteSelection: readonly string[] | null
   visibleCount: number
   tags: readonly TagCount[]
   tagInput: string
@@ -19,12 +20,16 @@ interface BatchTagBarProps {
   onPin: () => void
   onUnpin: () => void
   onCopySelected: () => void
+  onRequestDelete: () => void
+  onDeleteSelected: () => void
   onDone: () => void
 }
 
 const chip = 'shrink-0 rounded-full border border-[#2a2a2e] px-2.5 py-1 text-[12px] text-[#c9c9ce] active:bg-[#232326]'
-const action = 'min-h-10 rounded-xl px-3 text-[13px] font-medium disabled:opacity-35'
-const selectionAction = `${action} border border-[#2a2a2e] bg-[#17171a] text-[#c9c9ce] active:bg-[#232326]`
+const baseAction = 'min-h-10 rounded-xl text-[13px] font-medium disabled:opacity-35'
+const action = `${baseAction} px-3`
+const selectionButton = `${baseAction} min-w-0 flex-auto border px-1`
+const selectionAction = `${selectionButton} border-[#2a2a2e] bg-[#17171a] text-[#c9c9ce] active:bg-[#232326]`
 
 export function formatBatchPinFeedback(pinned: boolean, updatedCount: number, skippedCount: number): string {
   if (updatedCount === 0 && skippedCount === 0) return '没有可操作的记录'
@@ -35,7 +40,8 @@ export function formatBatchPinFeedback(pinned: boolean, updatedCount: number, sk
 }
 
 export function BatchTagBar({
-  selectedCount,
+  selectedIds,
+  deleteSelection,
   visibleCount,
   tags,
   tagInput,
@@ -52,9 +58,15 @@ export function BatchTagBar({
   onPin,
   onUnpin,
   onCopySelected,
+  onRequestDelete,
+  onDeleteSelected,
   onDone,
 }: BatchTagBarProps) {
+  const selectedCount = selectedIds.length
   const selectionDisabled = selectedCount === 0 || busy
+  // App 每次更改选择都会创建新数组。即使条数相同，换选后也要重新确认。
+  const confirmingDelete = !selectionDisabled && deleteSelection === selectedIds
+  const deleteLabel = confirmingDelete ? `确认删除 ${selectedCount} 条` : '删除所选'
   return (
     <div className="safe-bottom border-t border-[#232326] bg-[#0e0e10]/98 px-3 pt-2.5 pb-2 backdrop-blur">
       <div className="flex items-center gap-2 text-[13px]">
@@ -69,7 +81,7 @@ export function BatchTagBar({
           完成
         </button>
       </div>
-      <div className="mt-1 grid grid-cols-3 gap-2">
+      <div className="mt-1 flex gap-1.5">
         <button type="button" onClick={onPin} disabled={selectionDisabled} className={selectionAction}>
           置顶
         </button>
@@ -78,6 +90,15 @@ export function BatchTagBar({
         </button>
         <button type="button" onClick={onCopySelected} disabled={selectionDisabled} className={selectionAction}>
           复制所选
+        </button>
+        <button
+          type="button"
+          onClick={confirmingDelete ? onDeleteSelected : onRequestDelete}
+          disabled={selectionDisabled}
+          aria-label={confirmingDelete ? deleteLabel : '删除所选记录'}
+          className={`${selectionButton} border-[#3a2626] text-[#c98b8b] active:bg-[#3a2626] ${confirmingDelete ? 'bg-[#3a2626]' : ''}`}
+        >
+          {deleteLabel}
         </button>
       </div>
       <div className="mt-2 rounded-xl border border-[#2a2a2e] bg-[#17171a] px-3 focus-within:border-[#7ee2a8]">

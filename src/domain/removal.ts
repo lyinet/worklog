@@ -6,15 +6,27 @@ export const REMOVAL_WINDOW_MS = 5000
 
 export interface PendingRemoval {
   /** 原样保留整条记录：撤销时 id、时间戳、标签都不重新生成。 */
-  entry: Entry & { deleteAfter?: number }
+  entry: Entry
   /** 窗口截止的绝对时间（epoch ms）。 */
   deadline: number
 }
 
+/** 一个窗口内的记录共用截止时间，entry 保留首条供原单条接口使用。 */
+export interface RemovalWindow extends PendingRemoval {
+  entries: readonly Entry[]
+}
+
+/** 导入与撤回也接受旧的单个待删除 id。 */
+export type PendingIds = string | readonly string[] | null
+
+export function pendingIdSet(ids: PendingIds): Set<string> {
+  return new Set(typeof ids === 'string' ? [ids] : ids)
+}
+
 export interface RemovalState {
-  /** 当前可见条目，待删除的那条已经从里面摘掉。 */
+  /** 当前可见条目，不含待删除记录。 */
   entries: Entry[]
-  pending: PendingRemoval | null
+  pending: RemovalWindow | null
 }
 
 /** 需要对持久层执行的操作。纯逻辑只产出指令，由 useEntries 落地。 */
@@ -34,13 +46,13 @@ export interface RemovalTransition {
   committedTombstones: PendingRemoval[]
 }
 
-function noEffects(): RemovalEffects {
-  return { commitIds: [], restoreEntries: [], markEntries: [] }
-}
-
-/** 已确认删除的墓碑，deadline 放到过去，重开时一律补删。 */
-function expired(p: PendingRemoval): PendingRemoval {
-  return { entry: p.entry, deadline: 0 }
+/** 每个提交的 id 都有一条过期墓碑，重开时可补删。 */
+function transition(state: RemovalState, committed: readonly Entry[] = []): RemovalTransition {
+  return {
+    state,
+    effects: { commitIds: committed.map(e => e.id), restoreEntries: [], markEntries: [] },
+    committedTombstones: committed.map(entry => ({ entry, deadline: 0 })),
+  }
 }
 
 export function initialRemovalState(entries: readonly Entry[]): RemovalState {
@@ -79,87 +91,57 @@ export function isExpired(pending: PendingRemoval, now: number): boolean {
   return now >= pending.deadline
 }
 
-/**
- * 条目从列表消失，开始 5 秒窗口。若上一条还在窗口里，先把它提交掉
- * （「再删下一条时才真正删除」）。此时不删 IndexedDB：只在同一事务里
- * 覆写一条带 `deleteAfter` 的副本，库里仍有完整数据。
- */
 export function hideRemoval(state: RemovalState, id: string, now: number): RemovalTransition {
-  const effects = noEffects()
-  const entry = state.entries.find((e) => e.id === id)
-  // id 不在列表里（重复点击 / 已消失）：整次调用作废，别把上一条的撤销机会吞掉。
-  if (!entry) return { state, effects, committedTombstones: [] }
-  const committedTombstones: PendingRemoval[] = []
-  if (state.pending) {
-    effects.commitIds.push(state.pending.entry.id)
-    committedTombstones.push(expired(state.pending))
-  }
-  const pending: PendingRemoval = { entry, deadline: now + REMOVAL_WINDOW_MS }
-  effects.markEntries.push({ ...entry, deleteAfter: pending.deadline })
-  return {
-    state: { entries: state.entries.filter((e) => e.id !== id), pending },
-    effects,
-    committedTombstones,
-  }
+  return hideRemovals(state, [id], now)
 }
 
-/** 点「撤销」：把原始对象放回列表并写回库里。窗口已过则不再允许撤销。 */
+/** 只隐藏命中的可见记录。空操作保留上一窗口的撤销机会。 */
+export function hideRemovals(state: RemovalState, ids: readonly string[], now: number): RemovalTransition {
+  const selected = new Set(ids)
+  const entries = state.entries.filter(e => selected.has(e.id))
+  const first = entries[0]
+  if (!first) return transition(state)
+
+  const deadline = now + REMOVAL_WINDOW_MS
+  const next = transition({
+    entries: state.entries.filter(e => !selected.has(e.id)),
+    pending: { entry: first, entries, deadline },
+  }, state.pending?.entries)
+  next.effects.markEntries = entries.map(entry => ({ ...entry, deleteAfter: deadline }))
+  return next
+}
+
+/** 窗口内整批原样恢复，超时则整批提交。 */
 export function undoRemoval(state: RemovalState, now: number): RemovalTransition {
-  const p = state.pending
-  if (!p) return { state, effects: noEffects(), committedTombstones: [] }
-  if (isExpired(p, now)) {
-    return {
-      state: { ...state, pending: null },
-      effects: { ...noEffects(), commitIds: [p.entry.id] },
-      committedTombstones: [expired(p)],
-    }
-  }
-  return {
-    state: { entries: sortNewestFirst([...state.entries, unmark(p.entry)]), pending: null },
-    effects: { ...noEffects(), restoreEntries: [unmark(p.entry)] },
-    committedTombstones: [],
-  }
+  const pending = state.pending
+  if (!pending || isExpired(pending, now)) return commitRemoval(state)
+
+  const restored = pending.entries.map(unmark)
+  const next = transition({ entries: sortNewestFirst([...state.entries, ...restored]), pending: null })
+  next.effects.restoreEntries = restored
+  return next
 }
 
-/** 倒计时到点：真正落库删除。 */
 export function commitRemoval(state: RemovalState): RemovalTransition {
-  const p = state.pending
-  if (!p) return { state, effects: noEffects(), committedTombstones: [] }
-  return {
-    state: { ...state, pending: null },
-    effects: { ...noEffects(), commitIds: [p.entry.id] },
-    committedTombstones: [expired(p)],
-  }
+  if (!state.pending) return transition(state)
+  return transition({ ...state, pending: null }, state.pending.entries)
 }
 
-/**
- * 重开页面时读回上一会话留下的墓碑。过期的直接提交；未过期的只保留
- * 最后一条继续可撤销，其余一并提交。这样关掉网页既不会丢记录，
- * 也不会把用户已经确认过的删除偷偷回滚。
- */
+/** 同一批的墓碑共享 deadline。只保留最晚的未过期窗口，其他记录全部补删。 */
 export function reconcileRemovals(
   all: readonly Entry[],
   tombstones: readonly PendingRemoval[],
   now: number,
 ): RemovalTransition {
-  const effects = noEffects()
-  const alive = tombstones
-    .filter((t) => {
-      if (isExpired(t, now)) {
-        effects.commitIds.push(t.entry.id)
-        return false
-      }
-      return true
-    })
-    .sort((a, b) => a.deadline - b.deadline)
+  let deadline = now
+  for (const t of tombstones) deadline = Math.max(deadline, t.deadline)
 
-  for (const t of alive.slice(0, -1)) effects.commitIds.push(t.entry.id)
-  const pending = alive.at(-1) ?? null
-  const hidden = new Set(tombstones.map((t) => t.entry.id))
-  return {
-    state: { entries: visibleEntriesOf(all), pending },
-    effects,
-    committedTombstones: tombstones.filter((t) => hidden.has(t.entry.id) && t !== pending)
-      .map(expired),
+  const kept: Entry[] = []
+  const committed: Entry[] = []
+  for (const t of tombstones) {
+    if (deadline > now && t.deadline === deadline) kept.push(t.entry)
+    else committed.push(t.entry)
   }
+  const pending = kept[0] ? { entry: kept[0], entries: kept, deadline } : null
+  return transition({ entries: visibleEntriesOf(all), pending }, committed)
 }

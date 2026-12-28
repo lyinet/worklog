@@ -1,6 +1,7 @@
 import type { FilterPreset } from './filterPresets'
 import { latestEntriesById } from './import'
 import type { Snippet } from './snippets'
+import { pendingIdSet, type PendingIds } from './removal'
 import type { Entry } from './types'
 
 export interface ImportUndoSnapshot {
@@ -44,12 +45,13 @@ function sameEntry(a: Entry, b: Entry): boolean {
 export function planImportUndo(
   current: readonly Entry[],
   snapshot: ImportUndoSnapshot,
-  pendingId: string | null = null,
+  pendingIds: PendingIds = null,
 ) {
   const byId = latestEntriesById(current)
+  const pending = pendingIdSet(pendingIds)
   function unchanged(after: Entry): boolean {
     const entry = byId.get(after.id)
-    return !!entry && entry.id !== pendingId && entry.deleteAfter === undefined && sameEntry(entry, after)
+    return !!entry && !pending.has(entry.id) && entry.deleteAfter === undefined && sameEntry(entry, after)
   }
 
   const deletes: string[] = []

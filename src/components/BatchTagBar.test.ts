@@ -5,7 +5,8 @@ import { BatchTagBar, formatBatchPinFeedback } from './BatchTagBar'
 
 function renderBar(selectedCount: number, options: Partial<ComponentProps<typeof BatchTagBar>> = {}) {
   return renderToStaticMarkup(createElement(BatchTagBar, {
-    selectedCount,
+    selectedIds: Array.from({ length: selectedCount }, (_, i) => String(i)),
+    deleteSelection: null,
     visibleCount: 3,
     tags: [{ tag: 'api', count: 4 }],
     tagInput: '',
@@ -18,6 +19,8 @@ function renderBar(selectedCount: number, options: Partial<ComponentProps<typeof
     onPin: vi.fn(),
     onUnpin: vi.fn(),
     onCopySelected: vi.fn(),
+    onRequestDelete: vi.fn(),
+    onDeleteSelected: vi.fn(),
     onDone: vi.fn(),
     ...options,
   }))
@@ -39,6 +42,15 @@ describe('formatBatchPinFeedback', () => {
 })
 
 describe('BatchTagBar', () => {
+  it('只对首次点击时的选择显示确认文案，换选相同条数也要重新确认', () => {
+    const selectedIds = ['a', 'b']
+    const confirmed = renderBar(2, { selectedIds, deleteSelection: selectedIds })
+    expect(confirmed).toMatch(/<button[^>]*aria-label="确认删除 2 条"[^>]*>确认删除 2 条<\/button>/)
+    const changed = renderBar(2, { selectedIds: ['a', 'c'], deleteSelection: selectedIds })
+    expect(changed).toContain('>删除所选</button>')
+    expect(changed).not.toContain('确认删除')
+  })
+
   it('显示选择计数、批量操作按钮和已有标签 chips', () => {
     const html = renderBar(2)
     expect(html).toContain('已选 2 条')
@@ -49,6 +61,7 @@ describe('BatchTagBar', () => {
     expect(html).toContain('完成')
     expect(html).toContain('#api')
     expect(html).toContain('aria-label="批量标签"')
+    expect(html).toContain('aria-label="删除所选记录"')
   })
 
   it.each([
@@ -56,9 +69,9 @@ describe('BatchTagBar', () => {
     { selectedCount: 0, busy: false, disabled: true },
     { selectedCount: 2, busy: true, disabled: true },
     { selectedCount: 0, busy: true, disabled: true },
-  ])('置顶、取消置顶和复制所选的禁用状态（已选 $selectedCount，忙碌 $busy）', ({ selectedCount, busy, disabled }) => {
+  ])('置顶、取消置顶、复制所选和删除所选的禁用状态（已选 $selectedCount，忙碌 $busy）', ({ selectedCount, busy, disabled }) => {
     const html = renderBar(selectedCount, { busy })
-    for (const label of ['置顶', '取消置顶', '复制所选']) {
+    for (const label of ['置顶', '取消置顶', '复制所选', '删除所选']) {
       const button = html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0]
       expect(button).toBeDefined()
       expect(button?.includes(' disabled=""')).toBe(disabled)

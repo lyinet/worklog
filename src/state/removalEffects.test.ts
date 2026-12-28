@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Entry } from '../domain/types'
 import {
   REMOVAL_WINDOW_MS,
   commitRemoval,
   hideRemoval,
+  hideRemovals,
   reconcileRemovals,
   tombstonesFrom,
   undoRemoval,
@@ -54,6 +55,47 @@ async function reboot(store: MemoryStore, now: number): Promise<RemovalState> {
 }
 
 describe('删除落库（MemoryStore）', () => {
+  it('批量删除一次写入全部墓碑，重开后一次撤销写回全部原文', async () => {
+    const a = { ...entry('a', 1000), pinned: true }
+    const b = entry('b', 2000)
+    const store = await seed(a, b)
+    const putMany = vi.spyOn(store, 'putMany')
+    const hidden = hideRemovals({ entries: [b, a], pending: null }, ['a', 'b'], T0)
+    await run(store, hidden)
+    expect(putMany).toHaveBeenCalledTimes(1)
+    expect(await store.all()).toStrictEqual([a, b].map(e => ({ ...e, deleteAfter: T0 + REMOVAL_WINDOW_MS })))
+    const reopened = await reboot(store, T0 + 100)
+    const undone = await run(store, undoRemoval(reopened, T0 + 200))
+    expect(putMany).toHaveBeenCalledTimes(2)
+    expect(undone.entries).toStrictEqual([b, a])
+    expect(await store.all()).toStrictEqual([a, b])
+  })
+
+  it.each(['定时提交', '过期后重开'])('%s 时彻底删除整批墓碑，保留其他记录', async (mode) => {
+    const entries = [entry('a'), entry('b'), entry('c')]
+    const store = await seed(...entries)
+    const state = await run(store, hideRemovals({ entries, pending: null }, ['a', 'b'], T0))
+    const done = mode === '定时提交'
+      ? await run(store, commitRemoval(state))
+      : await reboot(store, T0 + REMOVAL_WINDOW_MS)
+    expect(done).toStrictEqual({ entries: [entries[2]], pending: null })
+    expect(await store.all()).toStrictEqual([entries[2]])
+  })
+
+  it('提交上一批时删除中断，重开补删全部过期墓碑，下一批原文仍可见', async () => {
+    const entries = [entry('a'), entry('b'), entry('c'), entry('d')]
+    const store = await seed(...entries)
+    await run(store, hideRemovals({ entries, pending: null }, ['a', 'b'], T0))
+    const reopened = await reboot(store, T0 + 1)
+    vi.spyOn(store, 'delete').mockRejectedValueOnce(new Error('删除中断'))
+    await expect(run(store, hideRemovals(reopened, ['c', 'd'], T0 + 2))).rejects.toThrow('删除中断')
+    expect(await store.all()).toStrictEqual([
+      { ...entries[0], deleteAfter: 0 }, { ...entries[1], deleteAfter: 0 }, ...entries.slice(2),
+    ])
+    expect(await reboot(store, T0 + 3)).toStrictEqual({ entries: entries.slice(2), pending: null })
+    expect(await store.all()).toStrictEqual(entries.slice(2))
+  })
+
   it('删除后条目从列表消失，但原文仍在库里；撤销完整恢复', async () => {
     const a = entry('a', 1000)
     const b = entry('b', 2000)

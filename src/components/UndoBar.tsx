@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { REMOVAL_WINDOW_MS, type PendingRemoval } from '../domain/removal'
+import { REMOVAL_WINDOW_MS, type RemovalWindow } from '../domain/removal'
 
 interface UndoBarProps {
-  pending: PendingRemoval | null
+  pending: RemovalWindow | null
   onUndo: () => void
 }
 
@@ -26,6 +26,7 @@ export function UndoBar({ pending, onUndo }: UndoBarProps) {
   const remain = Math.max(0, pending.deadline - nowTick)
   const ratio = Math.min(1, remain / REMOVAL_WINDOW_MS)
   const seconds = Math.ceil(remain / 1000)
+  const count = pending.entries.length
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(env(safe-area-inset-bottom,0px)+88px)]">
@@ -51,7 +52,7 @@ export function UndoBar({ pending, onUndo }: UndoBarProps) {
         </span>
 
         <span className="min-w-0 flex-1 text-[13px] text-[#c9c9ce]">
-          已删除 <span className="mx-1 text-[#5d5d64]">·</span> 可撤销
+          {count > 1 ? `已删除 ${count} 条` : '已删除'} <span className="mx-1 text-[#5d5d64]">·</span> 可撤销
         </span>
 
         <button

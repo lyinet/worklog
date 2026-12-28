@@ -25,6 +25,23 @@ async function run(store: MemoryStore, text: string, pendingId: string | null = 
 }
 
 describe('previewBackup / applyParsedBackup', () => {
+  it('预览、导入和撤回都保护批量窗口中的所有 id，即使库中没有墓碑', async () => {
+    const store = new MemoryStore()
+    const ids = ['a', 'b']
+    const records = ids.map(id => makeEntry(id, '待删除'))
+    const text = backup(records)
+    const { parsed, diff } = await previewBackup(store, text, ids)
+    expect(diff).toMatchObject({ added: 0, blocked: 2 })
+    expect(await applyParsedBackup(store, parsed, ids)).toEqual({ added: 0, updated: 0, skipped: 2 })
+    expect(await store.all()).toEqual([])
+
+    const { undo } = await applyParsedBackup(store, parsed, null)
+    expect(await undoBackup(store, undo, ids)).toEqual({
+      removed: 0, restored: 0, skippedModified: 2, keptEntryIds: ids,
+    })
+    expect(await store.all()).toStrictEqual(records)
+  })
+
   it('预览只读，包含墓碑，取消时无需回滚', async () => {
     const store = new MemoryStore()
     const old = makeEntry('a', '本机')
