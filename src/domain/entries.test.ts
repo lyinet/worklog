@@ -141,6 +141,25 @@ describe('batchSetPinnedInEntries', () => {
 })
 
 describe('editEntry', () => {
+  it('修改记录时间保留其他字段，时钟回拨时版本仍递增', () => {
+    const entry = { ...original, pinned: true, deleteAfter: 400 }
+    expect(editEntry(entry, entry.text, 90, 50)).toStrictEqual({
+      ...entry, createdAt: 50, updatedAt: 121,
+    })
+    expect(entry.createdAt).toBe(100)
+  })
+
+  it('未指定时间时保留原始毫秒值', () => {
+    const entry = { ...original, createdAt: 1_780_000_012_345 }
+    expect(editEntry(entry, '改正文').createdAt).toBe(entry.createdAt)
+  })
+
+  it.each([NaN, Infinity, -Infinity])('忽略非有限时间 %s，仍可编辑正文', (createdAt) => {
+    expect(editEntry(original, '改正文', 300, createdAt)).toStrictEqual({
+      ...original, text: '改正文', tags: [], updatedAt: 300,
+    })
+  })
+
   it('keeps the pin when editing text and recalculating tags', () => {
     const pinned = toggleEntryPin(original, 200)
     expect(editEntry(pinned, ' 修复 #BUG ', 300)).toStrictEqual({

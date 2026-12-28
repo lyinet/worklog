@@ -40,6 +40,16 @@ export function formatClock(ms: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+export function formatLocalDateTime(ms: number): string {
+  return `${dayKey(ms)}T${formatClock(ms)}`
+}
+
+/** 无时区后缀的日期时间按本地时间解析，回读校验可拦住自动进位和夏令时跳过的分钟。 */
+export function parseLocalDateTime(value: string): number | null {
+  const ms = new Date(value).getTime()
+  return Number.isFinite(ms) && formatLocalDateTime(ms) === value ? ms : null
+}
+
 /** `10月8日 周三` */
 export function formatDayLabel(ms: number): string {
   const d = new Date(ms)

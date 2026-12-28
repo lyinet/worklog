@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry } from './types'
-import { toggleEntryPin } from './entries'
+import { editEntry, toggleEntryPin } from './entries'
 import { toJSON } from './export'
 import { importSummary, mergeEntries, parseBackup } from './import'
 import { normalizeFilterPreset, type FilterPreset } from './filterPresets'
@@ -23,6 +23,13 @@ function backup(entries: unknown[], version: unknown = 1): string {
 }
 
 describe('parseBackup', () => {
+  it('改到未来的记录时间可通过 JSON 备份往返', () => {
+    const original = entry({ id: 'a', pinned: true })
+    const edited = editEntry(original, original.text, now, now + 60_000)
+    expect(edited.createdAt).toBe(now + 60_000)
+    expect(parseBackup(toJSON([edited]), now).entries).toStrictEqual([edited])
+  })
+
   it('筛选 JSON 备份只保留记录且可按 version 1 解析', () => {
     const selected = [
       entry({

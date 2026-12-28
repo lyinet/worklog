@@ -35,9 +35,17 @@ function nextUpdatedAt(entry: Entry, now: number): number {
   return Math.max(now, entry.updatedAt + 1, entry.createdAt)
 }
 
-export function editEntry(entry: Entry, text: string, now = Date.now()): Entry {
-  const next = text.trim()
-  return { ...entry, text: next, tags: parseTags(next), updatedAt: nextUpdatedAt(entry, now) }
+export function editEntry(entry: Entry, text: string, now = Date.now(), createdAt = entry.createdAt): Entry {
+  const trimmed = text.trim()
+  const next = {
+    ...entry,
+    text: trimmed,
+    tags: parseTags(trimmed),
+    createdAt: Number.isFinite(createdAt) ? createdAt : entry.createdAt,
+  }
+  // 允许修正到未来，备份导入要求 updatedAt 不早于修正后的记录时间。
+  next.updatedAt = nextUpdatedAt(next, now)
+  return next
 }
 
 export function isEntryPinned(entry: Entry): boolean {

@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { Entry } from '../domain/types'
-import type { EditDraftStorage } from '../storage/editDraft'
+import type { EditDraft, EditDraftStorage } from '../storage/editDraft'
 import { EntryRow, clearEditDraftForEntry, persistEntryEditDraft } from './EntryRow'
 import { EntryRowActions } from './EntryRowActions'
 
@@ -12,7 +12,7 @@ function entry(text: string): Entry {
   return { id: 'entry-1', text, tags: [], createdAt: now, updatedAt: now, pinned: false }
 }
 
-function render(text: string, highlightQuery = '', selectionMode = false) {
+function render(text: string, highlightQuery = '', selectionMode = false, restoredEdit?: EditDraft) {
   return renderToStaticMarkup(createElement(EntryRow, {
     entry: entry(text),
     rankedTags: [],
@@ -23,6 +23,7 @@ function render(text: string, highlightQuery = '', selectionMode = false) {
     onTagClick: vi.fn(),
     highlightQuery,
     selectionMode,
+    restoredEdit,
     onToggleSelect: vi.fn(),
   }))
 }
@@ -76,6 +77,32 @@ function draftStorage(): EditDraftStorage {
 
 describe('编辑草稿同步', () => {
   const original = entry('已保存\r\n正文')
+
+  it('只改时间的草稿恢复后自动展开并显示草稿的本地时间', () => {
+    const draft = { entryId: original.id, text: '已保存\n正文', createdAt: new Date(2026, 2, 3, 23, 5).getTime() }
+    const html = render(original.text, '', false, draft)
+    expect(html).toContain('已恢复未保存的修改')
+    expect(html).toContain(`>${draft.text}</textarea>`)
+    expect(html).toMatch(/<input[^>]*type="datetime-local"[^>]*value="2026-03-03T23:05"/)
+    expect(html).toContain('重置为原时间')
+  })
+
+  it('只改时间会存草稿，正文和时间都复原时才清除', () => {
+    const storage = draftStorage()
+    const text = '已保存\n正文'
+    const createdAt = original.createdAt - 60_000
+    persistEntryEditDraft(original, text, storage, createdAt)
+    expect(JSON.parse(storage.getItem('worklog.editDraft.v1')!)).toStrictEqual({
+      entryId: original.id, text, createdAt,
+    })
+
+    persistEntryEditDraft(original, '修改', storage, original.createdAt)
+    expect(JSON.parse(storage.getItem('worklog.editDraft.v1')!)).toStrictEqual({
+      entryId: original.id, text: '修改',
+    })
+    persistEntryEditDraft(original, text, storage, original.createdAt)
+    expect(storage.getItem('worklog.editDraft.v1')).toBeNull()
+  })
 
   it('编辑文本不同于已保存正文时保存原文草稿', () => {
     const storage = draftStorage()

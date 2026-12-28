@@ -2,6 +2,7 @@ import { useEffect, useImperativeHandle, useMemo, type Ref } from 'react'
 import { dayToMarkdown } from '../domain/summary'
 import type { TagSuggestion } from '../domain/tagSuggest'
 import type { DayGroup, Entry } from '../domain/types'
+import type { EditDraft } from '../storage/editDraft'
 import { useCopyFeedback } from './clipboard'
 import { DayJumpBar } from './DayJumpBar'
 import { createEntryJump, dayHeadingId, entryRowId } from './entryJump'
@@ -16,7 +17,7 @@ interface TimelineProps {
   ref?: Ref<TimelineHandle>
   groups: DayGroup<Entry>[]
   rankedTags: readonly TagSuggestion[]
-  onUpdate: (id: string, text: string) => Promise<boolean | void>
+  onUpdate: (id: string, text: string, createdAt?: number) => Promise<boolean | void>
   onTogglePin: (id: string) => Promise<void>
   onDuplicate: (id: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
@@ -26,7 +27,7 @@ interface TimelineProps {
   selectionMode?: boolean
   selectedIds?: ReadonlySet<string>
   onToggleSelect?: (id: string) => void
-  restoredEdit?: { entryId: string; text: string }
+  restoredEdit?: EditDraft
   onRestoredEdit?: (id: string) => void
 }
 

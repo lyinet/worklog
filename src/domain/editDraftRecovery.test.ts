@@ -24,6 +24,13 @@ describe('编辑草稿启动恢复判断', () => {
     })
   })
 
+  it('只改时间也恢复，时间改回原值后丢弃', () => {
+    const draft = { entryId: entry.id, text: '原文\n第二行', createdAt: 100 }
+    expect(decideEditDraftRecovery(draft, [entry])).toStrictEqual({ kind: 'restore', ...draft })
+    expect(decideEditDraftRecovery({ ...draft, createdAt: entry.createdAt }, [entry]))
+      .toEqual({ kind: 'drop' })
+  })
+
   it('记录被筛选隐藏时保留草稿，不恢复界面', () => {
     expect(decideEditDraftRecovery(
       { entryId: 'entry-1', text: '修改' },

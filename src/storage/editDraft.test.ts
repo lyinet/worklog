@@ -17,6 +17,22 @@ function memoryStorage(): EditDraftStorage {
 }
 
 describe('编辑草稿存储', () => {
+  it('读回修改过的记录时间，精确到毫秒', () => {
+    const storage = memoryStorage()
+    const draft = { entryId: 'entry-1', text: '原文', createdAt: 1_780_000_012_345 }
+    expect(saveEditDraft(draft, storage)).toBe(true)
+    expect(loadEditDraft(storage)).toStrictEqual(draft)
+  })
+
+  it('兼容旧草稿，时间字段无效时也保留正文', () => {
+    const storage = memoryStorage()
+    const draft = { entryId: 'entry-1', text: '修改' }
+    storage.setItem(EDIT_DRAFT_STORAGE_KEY, JSON.stringify(draft))
+    expect(loadEditDraft(storage)).toStrictEqual(draft)
+    storage.setItem(EDIT_DRAFT_STORAGE_KEY, JSON.stringify({ ...draft, createdAt: '错误' }))
+    expect(loadEditDraft(storage)).toStrictEqual(draft)
+  })
+
   it('按原文保存和读回，保留换行与空格', () => {
     const storage = memoryStorage()
     const draft = { entryId: 'entry-1', text: '  第一行  \r\n第二行  ' }

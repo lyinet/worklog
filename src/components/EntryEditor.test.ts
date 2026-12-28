@@ -8,7 +8,7 @@ import { CaptureBar } from './CaptureBar'
 import { EntryEditor } from './EntryEditor'
 import { useEntryActions } from './EntryRow'
 import { TagSuggestBar, tagOptionHandlers } from './TagSuggestBar'
-import { useTagSuggest } from './useTagSuggest'
+import * as tagSuggest from './useTagSuggest'
 
 const rankedTags = [
   { tag: 'app', count: 5, lastUsedAt: 1 },
@@ -24,7 +24,7 @@ afterEach(() => {
 describe('编辑框和记录栏', () => {
   it('编辑时展示原文和操作，未定位光标前不展开补全或常用标签', () => {
     const html = renderToStaticMarkup(createElement(EntryEditor, {
-      initialText, rankedTags, busy: false, onSave: vi.fn(), onCancel: vi.fn(),
+      initialText, createdAt: 0, rankedTags, busy: false, onSave: vi.fn(), onCancel: vi.fn(),
     }))
     expect(html).toContain(`>${initialText}</textarea>`)
     expect(html).toContain('aria-label="编辑记录"')
@@ -36,14 +36,36 @@ describe('编辑框和记录栏', () => {
     expect(html).not.toContain('常用')
     expect(html).toContain('>保存</button>')
     expect(html).toContain('>取消</button>')
+    expect(html).toContain('记录时间')
+    expect(html).not.toContain('datetime-local')
     expect(html).not.toContain('复制为新记录')
   })
 
   it('恢复编辑时保留恢复提示', () => {
     const html = renderToStaticMarkup(createElement(EntryEditor, {
-      initialText, rankedTags, busy: false, onSave: vi.fn(), onCancel: vi.fn(), restored: true,
+      initialText, createdAt: 0, rankedTags, busy: false, onSave: vi.fn(), onCancel: vi.fn(), restored: true,
     }))
     expect(html).toContain('已恢复未保存的修改')
+  })
+
+  it('空白正文禁用保存按钮，快捷键仍通知记录行结束编辑', () => {
+    // 服务端渲染没有 DOM 事件，从编辑框实际使用的 hook 取出键盘处理器。
+    const hook = vi.spyOn(tagSuggest, 'useTagSuggest')
+    const onSave = vi.fn()
+    try {
+      const html = renderToStaticMarkup(createElement(EntryEditor, {
+        initialText: '  ', createdAt: 10, restoredCreatedAt: 50, rankedTags,
+        busy: false, onSave, onCancel: vi.fn(),
+      }))
+      expect(html).toMatch(/<button[^>]*disabled[^>]*>保存<\/button>/)
+      const suggest = hook.mock.results[0]!.value
+      press('Enter', { ctrlKey: true }).run(suggest)
+      press('Enter', { metaKey: true }).run(suggest)
+      expect(onSave).toHaveBeenCalledTimes(2)
+      expect(onSave).toHaveBeenCalledWith('  ', 50)
+    } finally {
+      hook.mockRestore()
+    }
   })
 
   it('记录栏仍是单行 combobox，初始空草稿不能提交', () => {
@@ -80,7 +102,7 @@ describe('编辑框和记录栏', () => {
   })
 })
 
-type Suggest = ReturnType<typeof useTagSuggest>
+type Suggest = ReturnType<typeof tagSuggest.useTagSuggest>
 const cursor = '完成 #ap'.length
 
 function selectAt(selectionStart: number, selectionEnd = selectionStart) {
@@ -93,7 +115,7 @@ function change(value: string, position = value.length) {
   return (s: Suggest) => s.inputProps.onChange({ currentTarget } as ChangeEvent<HTMLTextAreaElement>)
 }
 
-function press(key: string, options: { ctrlKey?: boolean; keyCode?: number; isComposing?: boolean } = {}) {
+function press(key: string, options: { ctrlKey?: boolean; metaKey?: boolean; keyCode?: number; isComposing?: boolean } = {}) {
   const preventDefault = vi.fn()
   const event = {
     key, ...options, nativeEvent: { isComposing: !!options.isComposing }, preventDefault: () => preventDefault(),
@@ -112,7 +134,7 @@ function renderSteps(mode: 'edit' | 'capture', ...steps: ((s: Suggest) => void)[
   const actions = [selectAt(mode === 'edit' ? cursor : 0), ...steps]
   let result: Suggest
   function Probe() {
-    const suggest = useTagSuggest(mode === 'edit'
+    const suggest = tagSuggest.useTagSuggest(mode === 'edit'
       ? { mode, initialText, inputRef, rankedTags, onSave, onCancel }
       : { mode, inputRef, rankedTags },
     )
@@ -388,9 +410,10 @@ describe('保存编辑', () => {
 
   it.each(['', ' \n ', entry.text, '  ' + entry.text + '  '])('空白或未改动的 %j 不写入', async (draft) => {
     const onUpdate = vi.fn()
-    const { save } = renderSave(onUpdate)
+    const { save, onSaved } = renderSave(onUpdate)
     await save(draft)
     expect(onUpdate).not.toHaveBeenCalled()
+    expect(onSaved).toHaveBeenCalledOnce()
   })
 
   it('textarea 将导入记录中的 CRLF 转为 LF 后直接保存不写入', async () => {
@@ -398,6 +421,23 @@ describe('保存编辑', () => {
     const { save } = renderSave(onUpdate, { ...entry, text: '第一行\r\n原文 #app' })
     await save('第一行\n原文 #app')
     expect(onUpdate).not.toHaveBeenCalled()
+  })
+
+  it('空白正文即使改过时间也只结束编辑，不写入', async () => {
+    const onUpdate = vi.fn()
+    const { save, onSaved } = renderSave(onUpdate)
+    await save('  ', 50)
+    expect(onUpdate).not.toHaveBeenCalled()
+    expect(onSaved).toHaveBeenCalledOnce()
+  })
+
+  it('正文不变时也能单独保存记录时间', async () => {
+    const onUpdate = vi.fn()
+    const { save, onSaved } = renderSave(onUpdate)
+    await save(entry.text, 50)
+    expect(onUpdate).toHaveBeenCalledOnce()
+    expect(onUpdate).toHaveBeenCalledWith(entry.id, entry.text, 50)
+    expect(onSaved).toHaveBeenCalledOnce()
   })
 
   it('快捷键和按钮连续保存只写一次，沿用原 id、置顶和递增时间戳', async () => {

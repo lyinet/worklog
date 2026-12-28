@@ -33,7 +33,7 @@ import { useImportUndo } from './state/useImportUndo'
 import { useNotificationReplies } from './state/useNotificationReplies'
 import { useSnippets } from './state/useSnippets'
 import { createStore } from './storage/idb'
-import { clearEditDraft, loadEditDraft } from './storage/editDraft'
+import { clearEditDraft, loadEditDraft, type EditDraft } from './storage/editDraft'
 import { MemoryStore } from './storage/types'
 
 /** 原生壳里手动拉起软键盘；浏览器里什么都不做。 */
@@ -121,7 +121,7 @@ export default function App() {
   const [batchFeedback, setBatchFeedback] = useState<{ message: string; error: boolean } | null>(null)
   const [batchBusy, setBatchBusy] = useState(false)
   const batchBusyRef = useRef(false)
-  const [restoredEdit, setRestoredEdit] = useState<{ entryId: string; text: string } | null>(null)
+  const [restoredEdit, setRestoredEdit] = useState<EditDraft | null>(null)
   const editRecoveryChecked = useRef(false)
   // 仅开发期：?stats=1 直接展开统计面板，方便截图自查
   const [statsOpen, setStatsOpen] = useState(

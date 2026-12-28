@@ -55,7 +55,7 @@ export interface UseEntries {
   error: string | null
   add: (text: string, source?: NotificationEntrySource) => Promise<Entry | null>
   duplicate: (id: string) => Promise<Entry | null>
-  update: (id: string, text: string) => Promise<boolean>
+  update: (id: string, text: string, createdAt?: number) => Promise<boolean>
   togglePin: (id: string) => Promise<void>
   renameTag: (sourceTag: string, targetTag: string) => Promise<TagRenamePreview>
   batchUpdateTag: (ids: readonly string[], mode: BatchTagMode, rawTag: string) => Promise<BatchCounts>
@@ -242,25 +242,24 @@ export function useEntries(store: EntryStore): UseEntries {
     [insert],
   )
 
-  // 编辑和置顶都不改变 createdAt，原位替换即可。回滚时保留期间新增的其他记录。
-  function replaceEntry(entry: Entry) {
-    const entries = state.current.entries.map((e) => (e.id === entry.id ? entry : e))
-    publish({ ...state.current, entries })
-  }
-
   const changeEntry = useCallback(
     (id: string, change: (entry: Entry) => Entry) =>
       writer.run(async () => {
-        const current = state.current.entries.find((e) => e.id === id)
-        if (!current) return false
-        const next = change(current)
-        replaceEntry(next)
+        const current = state.current
+        const entry = current.entries.find((e) => e.id === id)
+        if (!entry) return false
+        const next = change(entry)
+        const timeChanged = next.createdAt !== entry.createdAt
+        const entries = current.entries.map((e) => (e.id === id ? next : e))
+        // 跨天移动会卸载编辑框。改时间时等写入成功再排序，失败可原地重试。
+        if (!timeChanged) publish({ ...current, entries })
         try {
           await store.put(next)
+          if (timeChanged) publish({ ...current, entries: sortNewestFirst(entries) })
           if (mounted.current) setError(null)
           return true
         } catch (cause) {
-          replaceEntry(current)
+          if (!timeChanged) publish(current)
           fail(cause)
           return false
         }
@@ -269,7 +268,8 @@ export function useEntries(store: EntryStore): UseEntries {
   )
 
   const update = useCallback(
-    (id: string, text: string) => changeEntry(id, (entry) => editEntry(entry, text)),
+    (id: string, text: string, createdAt?: number) =>
+      changeEntry(id, (entry) => editEntry(entry, text, Date.now(), createdAt)),
     [changeEntry],
   )
 

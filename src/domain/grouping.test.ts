@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry } from './types'
+import { getAvailableDays } from './dateJump'
+import { editEntry, sortNewestFirst } from './entries'
 import { groupByDay } from './grouping'
-import { dayKey, formatClock, relativeDayLabel, startOfWeek } from './time'
+import { applyFilters, EMPTY_FILTERS } from './search'
+import { summarize } from './stats'
+import { dayKey, formatClock, formatLocalDateTime, parseLocalDateTime, relativeDayLabel, startOfWeek } from './time'
 
 function entry(id: string, text: string, iso: string): Entry {
   return {
@@ -24,6 +28,37 @@ describe('dayKey', () => {
 describe('formatClock', () => {
   it('pads to HH:MM', () => {
     expect(formatClock(new Date(2026, 4, 6, 9, 5).getTime())).toBe('09:05')
+  })
+})
+
+describe('编辑记录时间', () => {
+  it('从周一改到上周日后重新排序，分组、跳转、统计和筛选都使用新时间', () => {
+    const now = new Date(2026, 4, 4, 12).getTime()
+    const original = entry('a', '补记', '2026-05-04T09:00')
+    const monday = entry('b', '今天', '2026-05-04T08:00')
+    const sunday = entry('c', '昨晚', '2026-05-03T23:30')
+    const moved = editEntry(original, original.text, now, new Date(2026, 4, 3, 23, 15).getTime())
+    const sorted = sortNewestFirst([moved, monday, sunday])
+    expect(sorted).toEqual([monday, sunday, moved])
+
+    const groups = groupByDay(sorted, now)
+    expect(groups.map((group) => group.entries)).toEqual([[monday], [sunday, moved]])
+    expect(getAvailableDays(groups)).toEqual([
+      { dayKey: '2026-05-04', count: 1 },
+      { dayKey: '2026-05-03', count: 2 },
+    ])
+    expect(summarize(sorted, now)).toMatchObject({ today: 1, thisWeek: 1, total: 3 })
+    expect(applyFilters(sorted, { ...EMPTY_FILTERS, now, dateRange: 'today' })).toEqual([monday])
+    expect(applyFilters(sorted, { ...EMPTY_FILTERS, now, dateRange: 'thisWeek' })).toEqual([monday])
+    expect(applyFilters(sorted, { ...EMPTY_FILTERS, now, dateRange: 'lastWeek' })).toEqual([sunday, moved])
+  })
+
+  it('按本地日期和分钟显示、解析，拒绝空值和不存在的日期', () => {
+    const local = '2026-01-01T00:05'
+    expect(formatLocalDateTime(new Date(2026, 0, 1, 0, 5, 30, 123).getTime())).toBe(local)
+    expect(parseLocalDateTime(local)).toBe(new Date(2026, 0, 1, 0, 5).getTime())
+    expect(parseLocalDateTime('')).toBeNull()
+    expect(parseLocalDateTime('2026-02-30T00:05')).toBeNull()
   })
 })
 

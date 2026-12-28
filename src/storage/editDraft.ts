@@ -1,9 +1,8 @@
+import type { EditDraftCandidate } from '../domain/editDraftRecovery'
+
 export const EDIT_DRAFT_STORAGE_KEY = 'worklog.editDraft.v1'
 
-export interface EditDraft {
-  entryId: string
-  text: string
-}
+export type EditDraft = EditDraftCandidate
 
 export interface EditDraftStorage {
   getItem(key: string): string | null
@@ -29,7 +28,9 @@ export function loadEditDraft(storage: EditDraftStorage | undefined = browserSto
     const draft = value as Partial<EditDraft>
     if (typeof draft.entryId !== 'string' || !draft.entryId.trim()) return null
     if (typeof draft.text !== 'string') return null
-    return { entryId: draft.entryId, text: draft.text }
+    const result: EditDraft = { entryId: draft.entryId, text: draft.text }
+    if (Number.isFinite(draft.createdAt)) result.createdAt = draft.createdAt
+    return result
   } catch {
     return null
   }
