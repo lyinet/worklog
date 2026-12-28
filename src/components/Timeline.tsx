@@ -1,10 +1,12 @@
 import { dayToMarkdown } from '../domain/summary'
+import type { TagSuggestion } from '../domain/tagSuggest'
 import type { DayGroup, Entry } from '../domain/types'
 import { useCopyFeedback } from './clipboard'
 import { EntryRow } from './EntryRow'
 
 interface TimelineProps {
   groups: DayGroup<Entry>[]
+  rankedTags: readonly TagSuggestion[]
   onUpdate: (id: string, text: string) => Promise<void>
   onTogglePin: (id: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
@@ -14,6 +16,7 @@ interface TimelineProps {
 
 export function Timeline({
   groups,
+  rankedTags,
   onUpdate,
   onTogglePin,
   onDelete,
@@ -70,6 +73,7 @@ export function Timeline({
               <EntryRow
                 key={entry.id}
                 entry={entry}
+                rankedTags={rankedTags}
                 onUpdate={onUpdate}
                 onTogglePin={onTogglePin}
                 onDelete={onDelete}

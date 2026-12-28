@@ -10,6 +10,7 @@ import { groupByDay } from './domain/grouping'
 import { applyFilters, hasActiveFilters, type SearchFilters } from './domain/search'
 import { computeStats, summarize } from './domain/stats'
 import { activeTagAfterRename } from './domain/tagManage'
+import { rankTagSuggestions } from './domain/tagSuggest'
 import { useEntries } from './state/useEntries'
 import { useNotificationReplies } from './state/useNotificationReplies'
 import { createStore } from './storage/idb'
@@ -84,6 +85,8 @@ export default function App() {
   )
 
   const summary = useMemo(() => summarize(entries), [entries])
+  // 记录和编辑共用完整排名，搜索筛选不影响候选。匹配前缀后再取前 6 个。
+  const rankedTags = useMemo(() => rankTagSuggestions(entries, { limit: Infinity }), [entries])
   // 跨日或跨月后即使记录没变，再次打开也要按当前时间统计。
   const stats = useMemo(() => (statsOpen ? computeStats(entries) : null), [entries, statsOpen])
   const filtered = useMemo(() => applyFilters(entries, filters), [entries, filters])
@@ -159,6 +162,7 @@ export default function App() {
         ) : (
           <Timeline
             groups={groups}
+            rankedTags={rankedTags}
             onUpdate={update}
             onTogglePin={togglePin}
             onDelete={remove}
@@ -171,7 +175,7 @@ export default function App() {
         )}
       </main>
 
-      <CaptureBar entries={entries} onAdd={add} inputRef={captureInputRef} />
+      <CaptureBar rankedTags={rankedTags} onAdd={add} inputRef={captureInputRef} />
 
       <UndoBar pending={pendingRemoval} onUndo={() => void undoRemove()} />
 

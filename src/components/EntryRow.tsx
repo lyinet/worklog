@@ -1,78 +1,69 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { isEntryPinned } from '../domain/entries'
+import type { TagSuggestion } from '../domain/tagSuggest'
 import type { Entry } from '../domain/types'
 import { formatClock } from '../domain/time'
+import { EntryEditor } from './EntryEditor'
 import { RichText } from './RichText'
 
 interface EntryRowProps {
   entry: Entry
+  rankedTags: readonly TagSuggestion[]
   onUpdate: (id: string, text: string) => Promise<void>
   onTogglePin: (id: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
   onTagClick: (tag: string) => void
 }
 
-export function EntryRow({ entry, onUpdate, onTogglePin, onDelete, onTagClick }: EntryRowProps) {
-  const [mode, setMode] = useState<'view' | 'edit' | 'delete'>('view')
-  const [expanded, setExpanded] = useState(false)
-  const [draft, setDraft] = useState(entry.text)
-  const [busy, setBusy] = useState(false)
-  const pinned = isEntryPinned(entry)
-  const pinLabel = pinned ? '取消置顶' : '置顶'
+// textarea 的 value 和 selectionStart 都按单个换行符计，导入的 CRLF 也要对齐。
+function editorText(entry: Entry) {
+  return entry.text.replace(/\r\n?/g, '\n')
+}
 
-  async function save() {
-    setBusy(true)
-    try {
-      if (draft.trim() && draft.trim() !== entry.text) await onUpdate(entry.id, draft)
-      setMode('view')
-    } finally {
-      setBusy(false)
-    }
-  }
+export function useEntryActions(entry: Entry, onUpdate: EntryRowProps['onUpdate'], onSaved: () => void) {
+  const [busy, setBusy] = useState(false)
+  const pending = useRef(false)
 
   async function runAction(action: (id: string) => Promise<void>) {
-    if (busy) return
+    // busy 要到下次渲染才生效，同一轮的快捷键和按钮也只能写入一次。
+    if (pending.current) return
+    pending.current = true
     setBusy(true)
     try {
       await action(entry.id)
     } finally {
+      pending.current = false
       setBusy(false)
     }
   }
 
+  function save(draft: string) {
+    return runAction(async (id) => {
+      const text = draft.trim()
+      if (text && text !== editorText(entry).trim()) await onUpdate(id, draft)
+      onSaved()
+    })
+  }
+
+  return { busy, runAction, save }
+}
+
+export function EntryRow({ entry, rankedTags, onUpdate, onTogglePin, onDelete, onTagClick }: EntryRowProps) {
+  const [mode, setMode] = useState<'view' | 'edit' | 'delete'>('view')
+  const [expanded, setExpanded] = useState(false)
+  const { busy, runAction, save } = useEntryActions(entry, onUpdate, () => setMode('view'))
+  const pinned = isEntryPinned(entry)
+  const pinLabel = pinned ? '取消置顶' : '置顶'
+
   if (mode === 'edit') {
     return (
-      <div className="rounded-2xl border border-[#3a3a40] bg-[#17171a] p-3">
-        <textarea
-          autoFocus
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          rows={3}
-          className="w-full resize-none bg-transparent text-[15px] leading-6 text-[#ededed] outline-none"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setMode('view')
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void save()
-          }}
-        />
-        <div className="mt-2 flex justify-end gap-2 text-[13px]">
-          <button
-            onClick={() => {
-              setDraft(entry.text)
-              setMode('view')
-            }}
-            className="rounded-lg px-3 py-1.5 text-[#8b8b90]"
-          >
-            取消
-          </button>
-          <button
-            onClick={() => void save()}
-            disabled={busy || !draft.trim()}
-            className="rounded-lg bg-[#7ee2a8] px-3 py-1.5 font-medium text-[#0b0b0c] disabled:opacity-40"
-          >
-            保存
-          </button>
-        </div>
-      </div>
+      <EntryEditor
+        initialText={editorText(entry)}
+        rankedTags={rankedTags}
+        busy={busy}
+        onSave={save}
+        onCancel={() => setMode('view')}
+      />
     )
   }
 
@@ -139,7 +130,6 @@ export function EntryRow({ entry, onUpdate, onTogglePin, onDelete, onTagClick }:
           <button
             disabled={busy}
             onClick={() => {
-              setDraft(entry.text)
               setExpanded(false)
               setMode('edit')
             }}
