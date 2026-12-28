@@ -44,11 +44,37 @@ export function isEntryPinned(entry: Entry): boolean {
   return entry.pinned === true
 }
 
-export function toggleEntryPin(entry: Entry, now = Date.now()): Entry {
-  const next = { ...entry, updatedAt: nextUpdatedAt(entry, now) }
-  if (isEntryPinned(entry)) delete next.pinned
-  else next.pinned = true
+function withPin(entry: Entry, pinned: boolean, updatedAt: number): Entry {
+  const next = { ...entry, updatedAt }
+  if (pinned) next.pinned = true
+  else delete next.pinned
   return next
+}
+
+export function toggleEntryPin(entry: Entry, now = Date.now()): Entry {
+  return withPin(entry, !isEntryPinned(entry), nextUpdatedAt(entry, now))
+}
+
+export function batchSetPinnedInEntries(
+  entries: readonly Entry[],
+  ids: readonly string[],
+  pinned: boolean,
+  now = Date.now(),
+) {
+  const selected = new Set(ids)
+  const changed: Entry[] = []
+  let skippedCount = 0
+  const next = entries.map((entry) => {
+    if (!selected.has(entry.id)) return entry
+    if (isEntryPinned(entry) === pinned) {
+      skippedCount++
+      return entry
+    }
+    const updated = withPin(entry, pinned, Math.max(now, entry.updatedAt + 1))
+    changed.push(updated)
+    return updated
+  })
+  return { next, changed, updatedCount: changed.length, skippedCount }
 }
 
 export function sortNewestFirst(entries: readonly Entry[]): Entry[] {

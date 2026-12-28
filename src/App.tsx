@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BackupImportResult } from './components/BackupImportResult'
-import { BatchTagBar } from './components/BatchTagBar'
+import { BatchTagBar, formatBatchPinFeedback } from './components/BatchTagBar'
 import { CaptureBar } from './components/CaptureBar'
+import { copyTextToClipboard } from './components/clipboard'
 import { scheduleEntryJump, shouldClearFiltersForJump } from './components/entryJump'
 import { KeptEntriesSheet } from './components/KeptEntriesSheet'
 import { MenuSheet, type MenuSheetHandle } from './components/MenuSheet'
@@ -22,6 +23,7 @@ import {
 } from './domain/search'
 import { escapeTarget, matchShortcut } from './domain/shortcuts'
 import { computeStats, summarize } from './domain/stats'
+import { formatSelectedEntriesMarkdown } from './domain/summary'
 import { rankTagSuggestions } from './domain/tagSuggest'
 import { useEntries } from './state/useEntries'
 import { useImportUndo } from './state/useImportUndo'
@@ -63,6 +65,7 @@ export default function App() {
     togglePin,
     renameTag,
     batchUpdateTag,
+    batchSetPinned,
     remove,
     undoRemove,
     pendingRemoval,
@@ -121,16 +124,19 @@ export default function App() {
   const stats = useMemo(() => (statsOpen ? computeStats(entries) : null), [entries, statsOpen])
   const filtered = useMemo(() => applyFilters(entries, filters), [entries, filters])
   const visibleIds = useMemo(() => new Set(filtered.map((entry) => entry.id)), [filtered])
+  const selectedIdSet = new Set(selectedIds)
   const groups = useMemo(() => groupByDay(filtered), [filtered])
   const hasFilter = hasActiveFilters(filters)
   const highlightQuery = searching && filters.query.trim() ? filters.query : ''
 
   useEffect(() => {
+    // 乐观更新可能让记录暂时不符合筛选，等写入完成再清理，失败时仍可重试。
+    if (batchBusy) return
     setSelectedIds((current) => {
       const next = current.filter((id) => visibleIds.has(id))
       return next.length === current.length ? current : next
     })
-  }, [visibleIds])
+  }, [visibleIds, batchBusy])
 
   function openSelection() {
     setSelectionMode(true)
@@ -156,20 +162,36 @@ export default function App() {
       : [...current, id])
   }
 
-  async function handleBatchTag(mode: 'add' | 'remove') {
+  async function runBatch(
+    action: () => Promise<string | null>,
+    failureMessage = '批量操作失败，数据未修改。请重试。',
+  ) {
+    if (batchBusyRef.current) return
+    if (selectedIds.length === 0) {
+      setBatchFeedback({ message: '请先选择记录', error: true })
+      return
+    }
+    batchBusyRef.current = true
+    setBatchBusy(true)
+    setBatchFeedback(null)
+    try {
+      const message = await action()
+      setBatchFeedback({ message: message ?? failureMessage, error: message === null })
+    } catch {
+      setBatchFeedback({ message: failureMessage, error: true })
+    } finally {
+      batchBusyRef.current = false
+      setBatchBusy(false)
+    }
+  }
+
+  function handleBatchTag(mode: 'add' | 'remove') {
     const validation = validateTagName(batchTagInput)
     if ('error' in validation) {
       setBatchFeedback({ message: validation.error, error: true })
       return
     }
-    if (selectedIds.length === 0) {
-      setBatchFeedback({ message: '请先选择记录', error: true })
-      return
-    }
-    if (batchBusyRef.current) return
-    batchBusyRef.current = true
-    setBatchBusy(true)
-    try {
+    return runBatch(async () => {
       const result = await batchUpdateTag(selectedIds, mode, validation.tag)
       const verb = mode === 'add' ? '添加' : '移除'
       const message = result.updatedCount === 0
@@ -178,13 +200,25 @@ export default function App() {
           ? `已为 ${result.updatedCount} 条记录添加 #${validation.tag}`
           : `已从 ${result.updatedCount} 条记录移除 #${validation.tag}`
       const skipped = result.skippedCount > 0 ? `，跳过 ${result.skippedCount} 条` : ''
-      setBatchFeedback({ message: message + skipped, error: false })
-    } catch {
-      setBatchFeedback({ message: '批量操作失败，数据未修改。请重试。', error: true })
-    } finally {
-      batchBusyRef.current = false
-      setBatchBusy(false)
-    }
+      return message + skipped
+    })
+  }
+
+  function handleBatchPin(pinned: boolean) {
+    return runBatch(async () => {
+      const { updatedCount, skippedCount } = await batchSetPinned(selectedIds, pinned)
+      return formatBatchPinFeedback(pinned, updatedCount, skippedCount)
+    })
+  }
+
+  function handleCopySelected() {
+    return runBatch(async () => {
+      const selected = filtered.filter((entry) => selectedIdSet.has(entry.id))
+      const markdown = formatSelectedEntriesMarkdown(selected)
+      if (!markdown) return null
+      const copied = await copyTextToClipboard(markdown)
+      return copied ? `已复制 ${selected.length} 条记录` : null
+    }, '复制失败，请重试。')
   }
 
   async function handleDuplicate(id: string) {
@@ -360,7 +394,7 @@ export default function App() {
             }}
             onTryRecord={() => captureInputRef.current?.focus()}
             selectionMode={selectionMode}
-            selectedIds={new Set(selectedIds)}
+            selectedIds={selectedIdSet}
             onToggleSelect={toggleEntrySelection}
           />
         )}
@@ -381,6 +415,9 @@ export default function App() {
           onClear={() => setSelectedIds([])}
           onAdd={() => void handleBatchTag('add')}
           onRemove={() => void handleBatchTag('remove')}
+          onPin={() => void handleBatchPin(true)}
+          onUnpin={() => void handleBatchPin(false)}
+          onCopySelected={() => void handleCopySelected()}
           onDone={closeSelection}
         />
       ) : (

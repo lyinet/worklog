@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { duplicateEntry, editEntry, isEntryPinned, sortNewestFirst, toggleEntryPin } from './entries'
+import {
+  batchSetPinnedInEntries, duplicateEntry, editEntry, isEntryPinned, sortNewestFirst, toggleEntryPin,
+} from './entries'
 import type { Entry } from './types'
 
 const original: Entry = {
@@ -81,6 +83,61 @@ describe('toggleEntryPin', () => {
       expect(unpinned).not.toHaveProperty('pinned')
     },
   )
+})
+
+describe('batchSetPinnedInEntries', () => {
+  const pinned = { ...original, id: 'b', pinned: true }
+  const unpinned = { ...original, id: 'c', pinned: false }
+
+  it('按原顺序置顶，重复 ID 只计一次，跳过已置顶记录并保留未选记录', () => {
+    const other = { ...original, id: 'd' }
+    const entries = [original, pinned, unpinned, other]
+    const before = structuredClone(entries)
+    const result = batchSetPinnedInEntries(entries, ['c', 'a', 'a', 'b', 'b', '未知'], true, 200)
+
+    expect(result.updatedCount).toBe(2)
+    expect(result.skippedCount).toBe(1)
+    expect(result.next).not.toBe(entries)
+    expect(result.next).toStrictEqual([
+      { ...original, pinned: true, updatedAt: 200 },
+      pinned,
+      { ...unpinned, pinned: true, updatedAt: 200 },
+      other,
+    ])
+    expect(result.changed).toStrictEqual([result.next[0], result.next[2]])
+    expect(result.next[1]).toBe(pinned)
+    expect(result.next[1]?.updatedAt).toBe(120)
+    expect(result.next[3]).toBe(other)
+    expect(entries).toStrictEqual(before)
+  })
+
+  it('取消置顶删除 pinned，时钟回拨仍递增版本，未置顶记录原样跳过', () => {
+    const entries = [pinned, original, unpinned]
+    const before = structuredClone(entries)
+    const result = batchSetPinnedInEntries(entries, ['a', 'b', 'c'], false, 90)
+
+    expect(result.updatedCount).toBe(1)
+    expect(result.skippedCount).toBe(2)
+    expect(result.changed).toStrictEqual([{ ...original, id: 'b', updatedAt: 121 }])
+    expect(result.next[0]).not.toHaveProperty('pinned')
+    expect(result.next[1]).toBe(original)
+    expect(result.next[2]).toBe(unpinned)
+    expect(entries).toStrictEqual(before)
+  })
+
+  it('全部已置顶时仅统计匹配的跳过记录，不产生写入', () => {
+    const result = batchSetPinnedInEntries([pinned], ['b', 'b', '未知'], true, 300)
+    expect(result).toStrictEqual({ next: [pinned], changed: [], updatedCount: 0, skippedCount: 1 })
+    expect(result.next[0]).toBe(pinned)
+  })
+
+  it.each([{ ids: [] }, { ids: ['未知'] }])('无匹配时不更新也不计跳过：$ids', ({ ids }) => {
+    const entries = [original]
+    const result = batchSetPinnedInEntries(entries, ids, true, 200)
+    expect(result).toStrictEqual({ next: entries, changed: [], updatedCount: 0, skippedCount: 0 })
+    expect(result.next).not.toBe(entries)
+    expect(result.next[0]).toBe(original)
+  })
 })
 
 describe('editEntry', () => {

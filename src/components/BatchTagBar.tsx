@@ -16,11 +16,23 @@ interface BatchTagBarProps {
   onClear: () => void
   onAdd: () => void
   onRemove: () => void
+  onPin: () => void
+  onUnpin: () => void
+  onCopySelected: () => void
   onDone: () => void
 }
 
 const chip = 'shrink-0 rounded-full border border-[#2a2a2e] px-2.5 py-1 text-[12px] text-[#c9c9ce] active:bg-[#232326]'
 const action = 'min-h-10 rounded-xl px-3 text-[13px] font-medium disabled:opacity-35'
+const selectionAction = `${action} border border-[#2a2a2e] bg-[#17171a] text-[#c9c9ce] active:bg-[#232326]`
+
+export function formatBatchPinFeedback(pinned: boolean, updatedCount: number, skippedCount: number): string {
+  if (updatedCount === 0 && skippedCount === 0) return '没有可操作的记录'
+  const message = updatedCount > 0
+    ? `已${pinned ? '置顶' : '取消置顶'} ${updatedCount} 条记录`
+    : pinned ? '所选记录已全部置顶' : '所选记录均未置顶'
+  return skippedCount > 0 ? `${message}，跳过 ${skippedCount} 条` : message
+}
 
 export function BatchTagBar({
   selectedCount,
@@ -37,8 +49,12 @@ export function BatchTagBar({
   onClear,
   onAdd,
   onRemove,
+  onPin,
+  onUnpin,
+  onCopySelected,
   onDone,
 }: BatchTagBarProps) {
+  const selectionDisabled = selectedCount === 0 || busy
   return (
     <div className="safe-bottom border-t border-[#232326] bg-[#0e0e10]/98 px-3 pt-2.5 pb-2 backdrop-blur">
       <div className="flex items-center gap-2 text-[13px]">
@@ -46,11 +62,22 @@ export function BatchTagBar({
         <button type="button" onClick={onSelectAll} disabled={visibleCount === 0 || busy} className={`${action} text-[#7ee2a8]`}>
           全选当前
         </button>
-        <button type="button" onClick={onClear} disabled={selectedCount === 0 || busy} className={`${action} text-[#9a9aa2]`}>
+        <button type="button" onClick={onClear} disabled={selectionDisabled} className={`${action} text-[#9a9aa2]`}>
           清空
         </button>
         <button type="button" onClick={onDone} disabled={busy} className={`${action} ml-auto text-[#9a9aa2]`}>
           完成
+        </button>
+      </div>
+      <div className="mt-1 grid grid-cols-3 gap-2">
+        <button type="button" onClick={onPin} disabled={selectionDisabled} className={selectionAction}>
+          置顶
+        </button>
+        <button type="button" onClick={onUnpin} disabled={selectionDisabled} className={selectionAction}>
+          取消置顶
+        </button>
+        <button type="button" onClick={onCopySelected} disabled={selectionDisabled} className={selectionAction}>
+          复制所选
         </button>
       </div>
       <div className="mt-2 rounded-xl border border-[#2a2a2e] bg-[#17171a] px-3 focus-within:border-[#7ee2a8]">
@@ -70,7 +97,7 @@ export function BatchTagBar({
           <button
             type="button"
             onClick={onAdd}
-            disabled={!selectedCount || !tagInput.trim() || busy}
+            disabled={selectionDisabled || !tagInput.trim()}
             className={`${action} min-w-0 flex-1 bg-[#7ee2a8] text-[#0b0b0c]`}
           >
             批量添加标签
@@ -78,7 +105,7 @@ export function BatchTagBar({
           <button
             type="button"
             onClick={onRemove}
-            disabled={!selectedCount || !tagInput.trim() || busy}
+            disabled={selectionDisabled || !tagInput.trim()}
             className={`${action} min-w-0 flex-1 border border-[#3a2626] text-[#c98b8b]`}
           >
             批量移除标签

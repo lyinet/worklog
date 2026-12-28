@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Entry } from '../domain/types'
-import { createEntry, duplicateEntry, editEntry, sortNewestFirst, toggleEntryPin } from '../domain/entries'
+import {
+  batchSetPinnedInEntries, createEntry, duplicateEntry, editEntry, sortNewestFirst, toggleEntryPin,
+} from '../domain/entries'
 import type { ParsedBackup } from '../domain/import'
 import {
   batchUpdateTagInEntries,
@@ -25,6 +27,11 @@ import { saveNotificationEntry, type NotificationEntrySource } from './notificat
 
 export type LoadStatus = 'loading' | 'ready' | 'error'
 
+interface BatchCounts {
+  updatedCount: number
+  skippedCount: number
+}
+
 export interface UseEntries {
   entries: Entry[]
   status: LoadStatus
@@ -34,10 +41,8 @@ export interface UseEntries {
   update: (id: string, text: string) => Promise<void>
   togglePin: (id: string) => Promise<void>
   renameTag: (sourceTag: string, targetTag: string) => Promise<TagRenamePreview>
-  batchUpdateTag: (ids: readonly string[], mode: BatchTagMode, rawTag: string) => Promise<{
-    updatedCount: number
-    skippedCount: number
-  }>
+  batchUpdateTag: (ids: readonly string[], mode: BatchTagMode, rawTag: string) => Promise<BatchCounts>
+  batchSetPinned: (ids: readonly string[], pinned: boolean) => Promise<BatchCounts>
   /** 删除：先隐藏 + 写墓碑，5 秒内可撤销，不立刻落库删除。 */
   remove: (id: string) => Promise<void>
   /** 撤销上一条待删除记录，原样恢复。 */
@@ -248,27 +253,40 @@ export function useEntries(store: EntryStore): UseEntries {
     [store, writer],
   )
 
-  const batchUpdateTag = useCallback(
-    (ids: readonly string[], mode: BatchTagMode, rawTag: string) =>
+  const changeBatch = useCallback(
+    (change: (entries: readonly Entry[]) => BatchCounts & { next: Entry[]; changed: Entry[] }) =>
       writer.run(async () => {
         const current = state.current
-        const result = batchUpdateTagInEntries(current.entries, ids, mode, rawTag)
-        if (result.changed.length === 0) {
-          if (mounted.current) setError(null)
-          return { updatedCount: result.updatedCount, skippedCount: result.skippedCount }
+        const { next, changed, updatedCount, skippedCount } = change(current.entries)
+        if (changed.length > 0) {
+          publish({ ...current, entries: next })
+          try {
+            await store.putMany(changed)
+          } catch (cause) {
+            publish(current)
+            fail(cause)
+            throw cause
+          }
         }
-        publish({ ...current, entries: result.entries })
-        try {
-          await store.putMany(result.changed)
-          if (mounted.current) setError(null)
-          return { updatedCount: result.updatedCount, skippedCount: result.skippedCount }
-        } catch (cause) {
-          publish(current)
-          fail(cause)
-          throw cause
-        }
+        if (mounted.current) setError(null)
+        return { updatedCount, skippedCount }
       }),
     [store, writer],
+  )
+
+  const batchUpdateTag = useCallback(
+    (ids: readonly string[], mode: BatchTagMode, rawTag: string) =>
+      changeBatch((entries) => {
+        const { entries: next, ...result } = batchUpdateTagInEntries(entries, ids, mode, rawTag)
+        return { next, ...result }
+      }),
+    [changeBatch],
+  )
+
+  const batchSetPinned = useCallback(
+    (ids: readonly string[], pinned: boolean) =>
+      changeBatch((entries) => batchSetPinnedInEntries(entries, ids, pinned)),
+    [changeBatch],
   )
 
   const remove = useCallback(
@@ -352,6 +370,7 @@ export function useEntries(store: EntryStore): UseEntries {
       togglePin,
       renameTag,
       batchUpdateTag,
+      batchSetPinned,
       remove,
       undoRemove,
       pendingRemoval,
@@ -371,6 +390,7 @@ export function useEntries(store: EntryStore): UseEntries {
       togglePin,
       renameTag,
       batchUpdateTag,
+      batchSetPinned,
       remove,
       undoRemove,
       pendingRemoval,

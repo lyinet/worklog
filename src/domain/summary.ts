@@ -205,6 +205,11 @@ export function formatSearchResultsMarkdown(
   return lines.join('\n')
 }
 
+export function formatSelectedEntriesMarkdown(entries: readonly Entry[]): string {
+  if (!entries.length) return ''
+  return `# 所选记录 · 共 ${entries.length} 条\n\n${formatSearchResultsMarkdown(entries)}`
+}
+
 export function summaryStatsLine(summary: WorkSummary): string {
   const filter = summary.filterTag ? ' · 筛选 #' + summary.filterTag : ''
   return `共 ${summary.total} 条记录 · 有记录 ${summary.activeDays} 天${filter}`

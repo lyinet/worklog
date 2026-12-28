@@ -6,6 +6,7 @@ import {
   createSummary,
   dayToMarkdown,
   formatSearchResultsMarkdown,
+  formatSelectedEntriesMarkdown,
   isSummaryRangeValid,
   summaryBody,
   summaryRange,
@@ -364,6 +365,31 @@ describe('dayToMarkdown', () => {
 
   it('空记录天显示说明', () => {
     expect(dayToMarkdown(day)).toBe('# 工作日报 · 11月14日 周六\n\n当天没有记录。\n')
+  })
+})
+
+describe('formatSelectedEntriesMarkdown', () => {
+  it('标题含条数，按本地日期和时间倒序，保留同一时间的顺序和多行正文', () => {
+    const entries = [
+      entry('昨晚', '2026-12-26T23:59:00'),
+      entry('凌晨', '2026-12-27T00:00:00'),
+      entry('联调', '2026-12-27T17:30:00', ['api'], '联调 #api\n补测试'),
+      entry('同步', '2026-12-27T17:30:00'),
+    ]
+    expect(formatSelectedEntriesMarkdown(entries)).toBe([
+      '# 所选记录 · 共 4 条', '',
+      '## 2026-12-27', '',
+      '- 17:30 联调 #api',
+      '  补测试',
+      '- 17:30 同步',
+      '- 00:00 凌晨', '',
+      '## 2026-12-26', '',
+      '- 23:59 昨晚', '',
+    ].join('\n'))
+  })
+
+  it('没有所选记录时返回空串', () => {
+    expect(formatSelectedEntriesMarkdown([])).toBe('')
   })
 })
 
