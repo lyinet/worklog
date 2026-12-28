@@ -255,6 +255,7 @@ export function MenuSheet({
     return (
       <SummarySheet
         entries={entries}
+        dayNotes={dayNotes}
         onClose={closeSheet}
         onDownload={(content, format) => {
           const file = summaryDownload(format, content)

@@ -1,8 +1,9 @@
-import { createElement } from 'react'
+import { createElement, type ComponentProps } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import * as summary from '../domain/summary'
 import type { Entry } from '../domain/types'
+import * as clipboard from './clipboard'
 import { SummarySheet } from './SummarySheet'
 
 function summaryEntries(): Entry[] {
@@ -13,17 +14,13 @@ function summaryEntries(): Entry[] {
   ]
 }
 
-function renderSummarySheet(
-  initialSelectedTags: readonly string[] = [],
-  initialTagMatchMode: 'any' | 'all' = 'any',
-  entries = summaryEntries(),
-) {
+function renderSummarySheet(props: Partial<ComponentProps<typeof SummarySheet>> = {}) {
   return renderToStaticMarkup(createElement(SummarySheet, {
-    entries,
+    entries: summaryEntries(),
+    dayNotes: [],
     onClose: () => {},
     onDownload: () => {},
-    initialSelectedTags,
-    initialTagMatchMode,
+    ...props,
   }))
 }
 
@@ -63,6 +60,62 @@ describe('SummarySheet', () => {
     expect(html).not.toMatch(/已复制|复制失败/)
   })
 
+  it('预览展示可折行的 Markdown 原文，复制和下载的两种格式都传入每日备注', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 10, 14, 12).getTime())
+    const markdown = vi.spyOn(summary, 'summaryToMarkdown')
+    const plain = vi.spyOn(summary, 'summaryToPlainText')
+    try {
+      const entries = summaryEntries()
+      const notes = [{ day: '2026-11-14', text: '版本\n发布', updatedAt: 1 }]
+      const report = summary.createSummary(entries, summary.summaryRange('thisWeek'))
+      const props = { entries, dayNotes: notes }
+      const closed = renderSummarySheet(props)
+      expect(closed).toContain('预览 Markdown')
+      expect(closed).not.toContain('备注：版本 发布')
+
+      const html = renderSummarySheet({ ...props, initialPreviewOpen: true })
+      const preview = html.match(/<pre\b[^>]*id="summary-preview"[^>]*>(.*?)<\/pre>/s)?.[1]
+
+      expect(html).toContain('收起预览')
+      expect(markdown).toHaveBeenLastCalledWith(report, notes)
+      expect(plain).toHaveBeenLastCalledWith(report, notes)
+      expect(preview).toBe(markdown.mock.results.at(-1)?.value)
+      expect(preview).toContain('### 11月14日 周六\n\n备注：版本 发布\n\n- 11:59 补充测试')
+      expect(plain.mock.results.at(-1)?.value).toContain('11月14日 周六\n备注：版本 发布\n11:59 补充测试')
+      expect(html).toMatch(/<pre\b[^>]*whitespace-pre-wrap break-words/)
+    } finally {
+      markdown.mockRestore()
+      plain.mockRestore()
+      clock.mockRestore()
+    }
+  })
+
+  it('带备注的复制反馈只显示在对应格式的按钮上，备注变化后不沿用旧反馈', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 10, 14, 12).getTime())
+    const feedback = vi.spyOn(clipboard, 'useCopyFeedback')
+    try {
+      const entries = summaryEntries()
+      const dayNotes = [{ day: '2026-11-14', text: '版本发布', updatedAt: 1 }]
+      const report = summary.createSummary(entries, summary.summaryRange('thisWeek'))
+      function renderFeedback(key: string, ok: boolean) {
+        feedback.mockReturnValueOnce({ copy: async () => {}, feedback: { key, ok } })
+        return renderSummarySheet({ entries, dayNotes })
+      }
+
+      const success = renderFeedback(summary.summaryToMarkdown(report, dayNotes), true)
+      expect(success).toContain('>已复制</button>')
+      expect(success).toContain('>复制纯文本</button>')
+      const failure = renderFeedback(summary.summaryToPlainText(report, dayNotes), false)
+      expect(failure).toContain('>复制 Markdown</button>')
+      expect(failure).toContain('>复制失败，请重试</button>')
+      const stale = renderFeedback(summary.summaryToPlainText(report), true)
+      expect(stale).not.toMatch(/已复制|复制失败/)
+    } finally {
+      feedback.mockRestore()
+      clock.mockRestore()
+    }
+  })
+
   it('两个下载按钮样式一致且都不跨列', () => {
     const [markdownClass, plainClass] = exportButtons(renderSummarySheet())
       .slice(2)
@@ -74,7 +127,7 @@ describe('SummarySheet', () => {
   })
 
   it('有效范围内没有记录时仍可复制和下载空周报', () => {
-    const html = renderSummarySheet([], 'any', [])
+    const html = renderSummarySheet({ entries: [] })
     expect(html).toContain('这段时间没有记录，仍可导出空周报。')
     for (const button of exportButtons(html)) expect(button).not.toContain('disabled=""')
   })
@@ -93,7 +146,7 @@ describe('SummarySheet', () => {
   })
 
   it('多选标签 chip 显示选中状态和满足任意', () => {
-    const html = renderSummarySheet(['work', 'ops'])
+    const html = renderSummarySheet({ initialSelectedTags: ['work', 'ops'] })
 
     expect(html).toMatch(/<div role="group" aria-label="按标签筛选"[^>]*>/)
     expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>.*?#work<\/span>/)
@@ -113,7 +166,7 @@ describe('SummarySheet', () => {
   })
 
   it('只有一个标签时隐藏匹配方式，全部按钮保持未选中', () => {
-    const html = renderSummarySheet(['work'], 'all')
+    const html = renderSummarySheet({ initialSelectedTags: ['work'], initialTagMatchMode: 'all' })
 
     expect(html).not.toContain('多标签匹配方式')
     expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*>.*?全部<\/span>/)
@@ -122,7 +175,7 @@ describe('SummarySheet', () => {
   })
 
   it('两个标签可以初始为满足全部', () => {
-    const html = renderSummarySheet(['work', 'ops'], 'all')
+    const html = renderSummarySheet({ initialSelectedTags: ['work', 'ops'], initialTagMatchMode: 'all' })
 
     expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*>满足任意<\/button>/)
     expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>满足全部<\/button>/)
@@ -130,7 +183,7 @@ describe('SummarySheet', () => {
   })
 
   it('初始标签中当前范围不存在的标签会被忽略，全部 chip 仍存在', () => {
-    const html = renderSummarySheet(['work', 'missing'])
+    const html = renderSummarySheet({ initialSelectedTags: ['work', 'missing'] })
 
     expect(html).toContain('全部')
     expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>.*?#work<\/span>/)

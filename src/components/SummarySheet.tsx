@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Entry } from '../domain/types'
+import type { DayNote, Entry } from '../domain/types'
 import {
   collectSummaryTags,
   clearSummaryTags,
@@ -20,10 +20,12 @@ export type SummaryDownloadFormat = 'markdown' | 'plain'
 
 interface SummarySheetProps {
   entries: readonly Entry[]
+  dayNotes: readonly DayNote[]
   onClose: () => void
   onDownload: (content: string, format: SummaryDownloadFormat) => void
   initialSelectedTags?: readonly string[]
   initialTagMatchMode?: SummaryTagMatchMode
+  initialPreviewOpen?: boolean
 }
 
 const PRESETS: { value: SummaryPreset; label: string }[] = [
@@ -40,16 +42,18 @@ const DOWNLOAD_BUTTON_CLASS = 'rounded-xl border border-[#2f4a3c] bg-[#14201a] p
 
 export function SummarySheet({
   entries,
+  dayNotes,
   onClose,
   onDownload,
   initialSelectedTags = [],
   initialTagMatchMode = 'any',
+  initialPreviewOpen = false,
 }: SummarySheetProps) {
   const [preset, setPreset] = useState<SummaryPreset | 'custom'>('thisWeek')
   const [range, setRange] = useState<SummaryRange>(() => summaryRange('thisWeek'))
   const [selectedTags, setSelectedTags] = useState<string[]>(() => selectedSummaryTags({ tags: initialSelectedTags }))
   const [tagMatchMode, setTagMatchMode] = useState<SummaryTagMatchMode>(initialTagMatchMode)
-  const [previewOpen, setPreviewOpen] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(initialPreviewOpen)
   const activeButton = useRef<HTMLButtonElement>(null)
   const { copy, feedback } = useCopyFeedback(2000)
 
@@ -68,10 +72,10 @@ export function SummarySheet({
       : null,
     [entries, range, filterTags, effectiveTagMatchMode],
   )
-  const markdown = useMemo(() => summary ? summaryToMarkdown(summary) : '', [summary])
-  const plainCopyKey = useMemo(() => Symbol('plain'), [summary])
+  const markdown = useMemo(() => summary ? summaryToMarkdown(summary, dayNotes) : '', [summary, dayNotes])
+  const plainText = useMemo(() => summary ? summaryToPlainText(summary, dayNotes) : '', [summary, dayNotes])
   const markdownCopied = feedback?.key === markdown ? feedback.ok : null
-  const plainCopied = feedback?.key === plainCopyKey ? feedback.ok : null
+  const plainCopied = feedback?.key === plainText ? feedback.ok : null
   const showPreview = previewOpen && !!summary
 
   return (
@@ -206,9 +210,7 @@ export function SummarySheet({
             type="button"
             disabled={!summary}
             aria-live="polite"
-            onClick={() => {
-              if (summary) void copy(summaryToPlainText(summary), plainCopyKey)
-            }}
+            onClick={() => void copy(plainText)}
             className={`rounded-xl py-3 text-[14px] font-medium text-[#0b0b0c] disabled:opacity-40 ${
               plainCopied === false ? 'bg-[#e8b4b4]' : 'bg-[#7ee2a8]'
             }`}
@@ -226,9 +228,7 @@ export function SummarySheet({
           <button
             type="button"
             disabled={!summary}
-            onClick={() => {
-              if (summary) onDownload(summaryToPlainText(summary), 'plain')
-            }}
+            onClick={() => onDownload(plainText, 'plain')}
             className={DOWNLOAD_BUTTON_CLASS}
           >
             下载纯文本

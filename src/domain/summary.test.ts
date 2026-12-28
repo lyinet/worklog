@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { updateDayNote } from './dayNotes'
 import { toFilteredMarkdown, toFilteredPlainText, toJSON, toMarkdown, toPlainText } from './export'
 import { groupByDay } from './grouping'
 import { applyFilters, matchingDayNotes, type SearchFilters } from './search'
+import { dayKey } from './time'
 import type { DayGroup, Entry } from './types'
 import {
   collectSummaryTags,
@@ -678,6 +680,132 @@ describe('summaryToPlainText', () => {
       entry('a', '2026-11-14T09:05:00', ['a', 'b'], '联调 #a #b'),
     ], RANGE, { tags: ['a', 'b'], tagMatchMode })
     expect(summaryToPlainText(summary).split('\n')[1]).toBe('共 1 条记录 · 有记录 1 天 · 筛选 ' + label)
+  })
+})
+
+describe('周报时间线的每日备注', () => {
+  it('只在对应日期标题下写一次最新备注，合并换行，标签、未分类和其他日期原样保留', () => {
+    const summary = createSummary([
+      entry('联调', '2026-11-14T09:05', ['开发', '测试']),
+      entry('整理清单', '2026-11-14T11:30'),
+      entry('回访', '2026-11-15T10:00', ['开发']),
+    ], RANGE)
+    const notes = [
+      { day: '2026-11-14', text: '版本发布\r联调\n回归\r\n上线\u2028交接\u2029复盘', updatedAt: 2 },
+      { day: '2026-11-14', text: '旧备注', updatedAt: 1 },
+    ]
+    const line = '备注：版本发布 联调 回归 上线 交接 复盘'
+    const markdown = summaryToMarkdown(summary, notes)
+    const plain = summaryToPlainText(summary, notes)
+
+    expect(markdown).toContain('### 11月14日 周六\n\n' + line + '\n\n- 09:05 联调')
+    expect(plain).toContain('11月14日 周六\n' + line + '\n09:05 联调')
+    expect(markdown.split('## 时间线\n')[0]).not.toContain('备注：')
+    expect(plain.split('\n时间线\n')[0]).not.toContain('备注：')
+    expect(markdown.replace(line + '\n\n', '')).toBe(summaryToMarkdown(summary))
+    expect(plain.replace(line + '\n', '')).toBe(summaryToPlainText(summary))
+  })
+
+  it('满足任意时保留分别命中两个标签的日期和备注，排除整日未命中的记录和备注', () => {
+    const summary = createSummary([
+      entry('联调', '2026-11-13T09:00', ['开发']),
+      entry('例会', '2026-11-13T10:00', ['行政']),
+      entry('报销', '2026-11-14T11:00', ['行政']),
+      entry('回归', '2026-11-15T14:00', ['测试']),
+    ], RANGE, { tags: ['开发', '测试'], tagMatchMode: 'any' })
+    const notes = [
+      { day: '2026-11-13', text: '开发完成', updatedAt: 1 },
+      { day: '2026-11-14', text: '未入选', updatedAt: 1 },
+      { day: '2026-11-15', text: '验收通过', updatedAt: 1 },
+    ]
+    expect(summary.timeline.map(day => day.key)).toEqual(['2026-11-13', '2026-11-15'])
+    for (const format of [summaryToMarkdown, summaryToPlainText]) {
+      const text = format(summary, notes)
+      expect(text.match(/^备注：.*$/gm)).toEqual(['备注：开发完成', '备注：验收通过'])
+      expect(text).not.toMatch(/例会|报销|11月14日|未入选/)
+    }
+  })
+
+  it('满足全部时只保留有入选记录的日期和备注，不补入只有备注的日期', () => {
+    const summary = createSummary([
+      entry('联调', '2026-11-14T09:05', ['开发', '测试']),
+      entry('讨论', '2026-11-14T10:00', ['开发']),
+      entry('回归', '2026-11-15T11:00', ['测试']),
+    ], RANGE, { tags: ['开发', '测试'], tagMatchMode: 'all' })
+    const notes = [
+      { day: '2026-11-14', text: '版本发布', updatedAt: 1 },
+      { day: '2026-11-15', text: '未入选', updatedAt: 1 },
+      { day: '2026-11-16', text: '仅备注', updatedAt: 1 },
+    ]
+    const empty = createSummary([], RANGE)
+    expect(summary.timeline.map(day => day.key)).toEqual(['2026-11-14'])
+    for (const format of [summaryToMarkdown, summaryToPlainText]) {
+      const text = format(summary, notes)
+      expect(text.match(/^备注：.*$/gm)).toEqual(['备注：版本发布'])
+      expect(text).not.toMatch(/讨论|回归|11月15日|11月16日|未入选|仅备注/)
+      expect(format(empty, notes)).toBe(format(empty))
+    }
+  })
+
+  it('本地午夜前后各一分钟的记录分别使用当天备注', () => {
+    // 在纽约，这两个本地时刻对应同一个 UTC 日期。
+    const summary = createSummary([
+      entry('收尾', '2026-11-14T23:59'),
+      entry('交接', '2026-11-15T00:01'),
+    ], RANGE)
+    const notes = [
+      { day: '2026-11-14', text: '发布前', updatedAt: 1 },
+      { day: '2026-11-15', text: '发布后', updatedAt: 2 },
+    ]
+    expect(summaryToMarkdown(summary, notes).split('## 时间线\n\n')[1]).toBe([
+      '### 11月14日 周六', '', '备注：发布前', '', '- 23:59 收尾', '',
+      '### 11月15日 周日', '', '备注：发布后', '', '- 00:01 交接', '',
+    ].join('\n'))
+    expect(summaryToPlainText(summary, notes).split('\n时间线\n')[1]).toBe([
+      '11月14日 周六', '备注：发布前', '23:59 收尾', '',
+      '11月15日 周日', '备注：发布后', '00:01 交接',
+    ].join('\n'))
+  })
+
+  it('未提供备注、空列表、空文本、纯空白和已删除备注的输出逐字相同', () => {
+    const summary = createSummary([entry('联调', '2026-11-14T09:05', ['开发'])], RANGE)
+    const note = { day: '2026-11-14', text: '版本发布', updatedAt: 1 }
+    const deleted = updateDayNote([note], note.day, '', 2)
+    if ('error' in deleted) throw new Error(deleted.error)
+
+    for (const format of [summaryToMarkdown, summaryToPlainText]) {
+      const original = format(summary)
+      expect(format(summary, [])).toBe(original)
+      expect(format(summary, [{ ...note, text: '' }])).toBe(original)
+      expect(format(summary, [{ ...note, text: ' \t\r\n\u2028\u2029 ' }])).toBe(original)
+      expect(format(summary, deleted.notes)).toBe(original)
+    }
+  })
+
+  it.each([
+    'thisWeek', 'lastWeek', 'recent7', 'thisMonth', 'lastMonth', 'thisYear', 'lastYear', 'custom',
+  ] as const)('%s 按本地日包含首尾两天的备注，排除范围外备注', preset => {
+    const range = preset === 'custom'
+      ? { start: '2025-12-31', end: '2026-01-01' }
+      : summaryRange(preset, new Date(2026, 0, 1, 12).getTime())
+    const first = entry('开始', range.start + 'T00:00:00')
+    const last = entry('结束', range.end + 'T23:59:59.999')
+    const before = dayKey(first.createdAt - 1)
+    const after = dayKey(last.createdAt + 1)
+    const summary = createSummary([
+      entry('前一天', before + 'T23:59:59.999'), first, last, entry('后一天', after + 'T00:00:00'),
+    ], range)
+    const notes = [
+      { day: before, text: '范围前', updatedAt: 1 },
+      { day: range.end, text: '末日', updatedAt: 1 },
+      { day: range.start, text: '首日', updatedAt: 1 },
+      { day: after, text: '范围后', updatedAt: 1 },
+    ]
+    for (const format of [summaryToMarkdown, summaryToPlainText]) {
+      const text = format(summary, notes)
+      expect(text.match(/^备注：.*$/gm)).toEqual(['备注：首日', '备注：末日'])
+      expect(text).not.toMatch(/前一天|后一天|范围前|范围后/)
+    }
   })
 })
 

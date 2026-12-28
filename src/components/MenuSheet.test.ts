@@ -13,7 +13,7 @@ import {
   toPlainTextByTag,
 } from '../domain/export'
 import { EMPTY_FILTERS, matchingDayNotes } from '../domain/search'
-import { createSummary, summaryToPlainText } from '../domain/summary'
+import { createSummary, summaryToMarkdown, summaryToPlainText } from '../domain/summary'
 import type { DayNote, Entry } from '../domain/types'
 import {
   clearConfirmationText,
@@ -258,10 +258,17 @@ it('纯文本文件名按筛选状态区分并沿用本地分钟时间戳', () =
   expect(plainTextFilename(true, date)).toBe('worklog-筛选-20260102-0304.txt')
 })
 
-it('周报下载按格式设置文件名和 MIME，保留原文和本地分钟时间戳', () => {
+it('周报下载按格式设置文件名和 MIME，保留带每日备注的原文和本地分钟时间戳', () => {
   const date = new Date(2026, 0, 2, 3, 4)
-  const plain = '工作周报\n这段时间没有记录。\n'
-  const markdown = '# 工作周报\n\n这段时间没有记录。\n'
+  const createdAt = date.getTime()
+  const summary = createSummary([
+    { id: '1', text: '完成回归', tags: [], createdAt, updatedAt: createdAt },
+  ], { start: '2025-12-29', end: '2026-01-04' })
+  const notes = [{ day: '2026-01-02', text: '版本发布', updatedAt: createdAt }]
+  const plain = summaryToPlainText(summary, notes)
+  const markdown = summaryToMarkdown(summary, notes)
+  expect(plain).toContain('备注：版本发布\n03:04 完成回归')
+  expect(markdown).toContain('备注：版本发布\n\n- 03:04 完成回归')
   expect(summaryDownload('plain', plain, date)).toEqual({
     filename: '工作周报-20260102-0304.txt',
     content: plain,

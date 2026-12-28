@@ -114,6 +114,21 @@ describe('useCopyFeedback', () => {
     expect(searchCopyLabel(feedback, current)).toBe('复制结果')
   })
 
+  it('连续复制周报时，迟到的 Markdown 成功不会覆盖纯文本失败反馈', async () => {
+    let finishMarkdown!: () => void
+    writeText.mockReturnValueOnce(new Promise<void>(resolve => { finishMarkdown = resolve }))
+      .mockRejectedValueOnce(new Error('拒绝写入'))
+    const copy = renderCopy()
+    const pending = copy('# 工作周报\n\n备注：版本发布')
+    const plain = '工作周报\n备注：版本发布'
+    await copy(plain)
+    finishMarkdown()
+    await pending
+
+    expect(publish.mock.calls).toEqual([[null], [null], [{ key: plain, ok: false }]])
+    expect(vi.getTimerCount()).toBe(1)
+  })
+
   it('时间线沿用日期键，周报默认用正文作键，重复复制和卸载都会清理计时器', async () => {
     const copy = renderCopy()
     await copy('日报内容', '2026-12-27')

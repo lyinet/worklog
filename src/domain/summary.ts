@@ -350,15 +350,19 @@ export function summaryStatsLine(summary: WorkSummary): string {
   return `共 ${summary.total} 条记录 · 有记录 ${summary.activeDays} 天${filter}`
 }
 
-export function summaryToMarkdown(summary: WorkSummary): string {
-  return formatSummary(summary, 'markdown')
+export function summaryToMarkdown(summary: WorkSummary, dayNotes?: readonly DayNote[]): string {
+  return formatSummary(summary, 'markdown', dayNotes)
 }
 
-export function summaryToPlainText(summary: WorkSummary): string {
-  return formatSummary(summary, 'plain')
+export function summaryToPlainText(summary: WorkSummary, dayNotes?: readonly DayNote[]): string {
+  return formatSummary(summary, 'plain', dayNotes)
 }
 
-function formatSummary(summary: WorkSummary, format: 'markdown' | 'plain'): string {
+function formatSummary(
+  summary: WorkSummary,
+  format: 'markdown' | 'plain',
+  dayNotes?: readonly DayNote[],
+): string {
   const markdown = format === 'markdown'
   const lines: string[] = []
 
@@ -388,8 +392,14 @@ function formatSummary(summary: WorkSummary, format: 'markdown' | 'plain'): stri
     }
 
     addHeading(2, '时间线')
+    const notesByDay = dayNotes && indexDayNotes(dayNotes)
     for (const day of summary.timeline) {
       addHeading(3, day.label)
+      const note = notesByDay?.get(day.key)
+      if (note?.text.trim()) {
+        lines.push('备注：' + singleLineNote(note))
+        if (markdown) lines.push('')
+      }
       addEntries(day.entries, false)
     }
   }
