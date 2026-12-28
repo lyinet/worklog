@@ -23,6 +23,8 @@ function renderTimeline(entries: Entry[]) {
     groups: groupByDay(entries, now),
     reviewOrder: 'newest',
     onReviewOrderChange: vi.fn(),
+    preserveLineBreaks: false,
+    onPreserveLineBreaksChange: vi.fn(),
     rankedTags: [],
     onUpdate: vi.fn(),
     onTogglePin: vi.fn(),

@@ -1,4 +1,4 @@
-import { createElement } from 'react'
+import { createElement, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import {
@@ -27,23 +27,24 @@ import {
   plainTextFilename,
   summaryDownload,
 } from './MenuSheet'
+import { noteExportControls } from './noteExport.testUtils'
 
-// 静态渲染不会触发点击和 effect。只在测试已选「按标签」时预填分组，捕获菜单自身的重置逻辑。
-interface TagMenuProbe {
-  setGrouping: (value: string) => void
+// 静态渲染不会执行 effect。捕获菜单的重置逻辑，按标签用例另预填分组。
+interface MenuProbe {
+  setGrouping?: (value: string) => void
   effect?: { run: () => void; deps: readonly unknown[] | undefined }
 }
 
-let tagMenu: TagMenuProbe | undefined
+let menuProbe: MenuProbe | undefined
 vi.mock('react', async (importOriginal) => {
   const react = await importOriginal<typeof import('react')>()
   return {
     ...react,
-    useState: (initial: unknown) => initial === 'day' && tagMenu
-      ? ['tag', tagMenu.setGrouping]
+    useState: (initial: unknown) => initial === 'day' && menuProbe?.setGrouping
+      ? ['tag', menuProbe.setGrouping]
       : react.useState(initial),
     useEffect: (run: () => void, deps?: readonly unknown[]) => {
-      if (tagMenu && !tagMenu.effect) tagMenu.effect = { run, deps }
+      if (menuProbe && !menuProbe.effect) menuProbe.effect = { run, deps }
       react.useEffect(run, deps)
     },
   }
@@ -52,8 +53,9 @@ vi.mock('react', async (importOriginal) => {
 function renderMenu(
   filters = EMPTY_FILTERS, filtered: readonly Entry[] = [], entries: readonly Entry[] = [], open = true,
   dayNotes: readonly DayNote[] = [],
+  Component: typeof MenuSheet = MenuSheet,
 ) {
-  return renderToStaticMarkup(createElement(MenuSheet, {
+  return renderToStaticMarkup(createElement(Component, {
     open, entries, filtered, filters, dayNotes, snippets: [], importFeedback: null, onUndoImport: vi.fn(),
     groups: [], onJumpToDay: vi.fn(), dayNotesUnsaved: false, onSaveDayNote: vi.fn(),
     onViewKept: vi.fn(), onDismissImportResult: vi.fn(),
@@ -64,15 +66,15 @@ function renderMenu(
 }
 
 function renderTagMenu(open = true, dayNotes: readonly DayNote[] = []) {
-  const probe: TagMenuProbe = { setGrouping: vi.fn() }
-  tagMenu = probe
+  const probe: MenuProbe = { setGrouping: vi.fn() }
+  menuProbe = probe
   try {
     const html = renderMenu({ ...EMPTY_FILTERS, query: '未命中' }, [], [
       { id: '1', text: '项目', tags: [], createdAt: 1, updatedAt: 1 },
     ], open, dayNotes)
     return { html, ...probe }
   } finally {
-    tagMenu = undefined
+    menuProbe = undefined
   }
 }
 
@@ -140,6 +142,7 @@ it('导出分组默认按天，只有 Markdown 和纯文本按钮显示分组提
 
 it('无筛选时显示全部记录的 Markdown 和纯文本导出按钮', () => {
   const html = renderMenu()
+  expect(html).not.toContain('保留换行')
   expect(html).toContain('>导出 Markdown')
   expect(html).toContain('>导出纯文本')
   expect(html).not.toContain('当前筛选结果')
@@ -196,6 +199,7 @@ it('只有备注命中时按天允许两种文本导出，按标签和筛选 JSO
 
 it('按标签时零匹配仍禁用两种当前结果导出，保留提示和两个全部记录按钮', () => {
   const { html } = renderTagMenu()
+  expect(html).not.toContain('保留换行')
   expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>按标签<\/button>/)
   expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*>按天<\/button>/)
   const buttons = html.match(/<button[^>]*>[^<]*<span[^>]*>按标签分组<\/span><\/button>/g) ?? []
@@ -216,6 +220,57 @@ it.each([true, false])('菜单 open=%s 时重置为按天，重置只依赖菜�
   expect(setGrouping).not.toHaveBeenCalled()
   effect?.run()
   expect(setGrouping).toHaveBeenCalledWith('day')
+})
+
+it('按天筛选时开关独占一行，两种下载保留换行，菜单关闭再打开后恢复关闭', async () => {
+  const createdAt = new Date(2026, 0, 1, 9).getTime()
+  const entries = [{ id: '1', text: '联调', tags: [], createdAt, updatedAt: createdAt }]
+  const filters = { ...EMPTY_FILTERS, query: '联调' }
+  const notes = [{ day: '2026-01-01', text: '发布\r\n验收\n\n回归', updatedAt: 1 }]
+  const closing: MenuProbe = {}
+  function Probe(props: Parameters<typeof MenuSheet>[0]) {
+    const [step, setStep] = useState(0)
+    if (step === 2) menuProbe = closing
+    const view = MenuSheet({ ...props, open: step !== 2 })
+    const { option, click } = noteExportControls(view)
+    if (step === 0) {
+      expect(option?.checked).toBe(false)
+      option!.onChange(true)
+    } else if (step === 1) {
+      expect(option?.checked).toBe(true)
+      click('导出当前筛选结果，共 1 条')
+      click('导出当前筛选结果的纯文本，共 1 条')
+    } else if (step === 2) {
+      expect(view).toBeNull()
+      expect(closing.effect?.deps).toEqual([false])
+      closing.effect!.run()
+    } else {
+      expect(option?.checked).toBe(false)
+    }
+    if (step < 3) setStep(step + 1)
+    return view
+  }
+
+  vi.useFakeTimers()
+  const files = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test')
+  vi.stubGlobal('document', { createElement: () => ({ click: vi.fn() }) })
+  try {
+    const html = renderMenu(filters, entries, entries, true, notes, Probe)
+    expect(html.match(/保留换行/g)).toHaveLength(1)
+    expect(html).toMatch(/按标签<\/button><\/div><\/div><label[^>]*min-h-11 min-w-0 flex-wrap/)
+    expect(html).toMatch(/当前筛选结果的备注<\/span><input[^>]*type="checkbox"[^>]*>保留换行<\/label><button/)
+    expect(html).not.toMatch(/<input[^>]*type="checkbox"[^>]*checked=/)
+    expect(files).toHaveBeenCalledTimes(2)
+    const markdown = await (files.mock.calls[0]![0] as Blob).text()
+    const plain = await (files.mock.calls[1]![0] as Blob).text()
+    expect(markdown).toContain('备注：发布\n验收\n\n回归\n\n- 09:00 联调\n')
+    expect(plain).toContain('备注：发布\n验收\n\n回归\n09:00 联调\n')
+  } finally {
+    menuProbe = undefined
+    files.mockRestore()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
 })
 
 it('有筛选时提供纯文本导出的筛选结果和全部记录选项', () => {
@@ -372,11 +427,18 @@ it('Markdown 和纯文本下载仅按天分组带备注，按标签的全部及�
   const createdAt = new Date(2026, 0, 1, 20).getTime()
   const entries = [{ id: 'a', text: '联调 #项目', tags: ['项目'], createdAt, updatedAt: createdAt }]
   const dayNotes = [{ day: '2026-01-01', text: '发布\n出差', updatedAt: 1 }]
-  const options = { entries, filtered: entries, filters: { ...EMPTY_FILTERS, query: '联调' }, dayNotes }
+  const options = { entries, filtered: entries, filters: { ...EMPTY_FILTERS, query: '联调' }, dayNotes, date: new Date(createdAt) }
   for (const download of [markdownDownload, plainTextDownload]) {
     for (const filtered of [true, false]) {
-      expect(download(filtered, options).content).toContain('备注：发布 出差\n')
+      const original = download(filtered, options)
+      expect(original.content).toContain('备注：发布 出差\n')
+      expect(download(filtered, { ...options, preserveLineBreaks: false })).toEqual(original)
+      expect(download(filtered, { ...options, preserveLineBreaks: true })).toEqual({
+        filename: original.filename,
+        content: filtered ? original.content.replace('发布 出差', '发布\n出差') : original.content,
+      })
       const tag = download(filtered, { ...options, grouping: 'tag' })
+      expect(download(filtered, { ...options, grouping: 'tag', preserveLineBreaks: true })).toEqual(tag)
       expect(tag.content).toContain('#项目')
       expect(tag.content).not.toMatch(/备注：|发布|出差/)
     }

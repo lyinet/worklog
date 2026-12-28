@@ -9,6 +9,7 @@ import { DayHeading } from './DayHeading'
 import { DayJumpBar } from './DayJumpBar'
 import { createEntryJump, entryRowId } from './entryJump'
 import { EntryRow } from './EntryRow'
+import { NoteLineBreaks } from './NoteLineBreaks'
 import { PinnedStrip } from './PinnedStrip'
 
 const copyButton = 'h-9 shrink-0 rounded-lg px-1.5 text-[12px] whitespace-nowrap text-[#7ee2a8] active:bg-[#14201a]'
@@ -29,6 +30,8 @@ interface TimelineProps {
   onSaveDayNote?: (day: string, text: string) => string | null
   reviewOrder: ReviewOrder
   onReviewOrderChange: (order: ReviewOrder) => void
+  preserveLineBreaks: boolean
+  onPreserveLineBreaksChange: (checked: boolean) => void
   rankedTags: readonly TagSuggestion[]
   onUpdate: (id: string, text: string, createdAt?: number) => Promise<boolean | void>
   onTogglePin: (id: string) => Promise<void>
@@ -44,8 +47,12 @@ interface TimelineProps {
   onRestoredEdit?: (id: string) => void
 }
 
-export function useDayCopy(reviewOrder: ReviewOrder, notes?: ReadonlyMap<string, DayNote>) {
+export function useDayCopy(
+  reviewOrder: ReviewOrder, notes?: ReadonlyMap<string, DayNote>, preserveLineBreaks = false,
+) {
   const { copy, feedback } = useCopyFeedback(1800)
+  const options = { preserveLineBreaks }
+  const copyKey = (day: string) => preserveLineBreaks ? day + ':lines' : day
 
   // 日报会稳定地按时间升序排列，先还原同一时刻记录的原始先后。
   function dayForCopy(group: DayGroup<Entry>) {
@@ -54,10 +61,11 @@ export function useDayCopy(reviewOrder: ReviewOrder, notes?: ReadonlyMap<string,
 
   return {
     feedback,
+    copyKey,
     copyMarkdown: (group: DayGroup<Entry>) =>
-      void copy(dayToMarkdown(dayForCopy(group), notes?.get(group.key)), group.key),
+      void copy(dayToMarkdown(dayForCopy(group), notes?.get(group.key), options), copyKey(group.key)),
     copyPlainText: (group: DayGroup<Entry>) =>
-      void copy(dayToPlainText(dayForCopy(group), notes?.get(group.key)), group.key + ':plain'),
+      void copy(dayToPlainText(dayForCopy(group), notes?.get(group.key), options), copyKey(group.key) + ':plain'),
   }
 }
 
@@ -68,6 +76,8 @@ export function Timeline({
   onSaveDayNote,
   reviewOrder,
   onReviewOrderChange,
+  preserveLineBreaks,
+  onPreserveLineBreaksChange,
   rankedTags,
   onUpdate,
   onTogglePin,
@@ -83,7 +93,7 @@ export function Timeline({
   onRestoredEdit,
 }: TimelineProps) {
   const notes = useMemo(() => indexDayNotes(dayNotes ?? []), [dayNotes])
-  const { copyMarkdown, copyPlainText, feedback } = useDayCopy(reviewOrder, notes)
+  const { copyMarkdown, copyPlainText, feedback, copyKey } = useDayCopy(reviewOrder, notes, preserveLineBreaks)
   const { jump, jumpToDay, clear } = useMemo(createEntryJump, [])
   useImperativeHandle(ref, () => ({ jump, jumpToDay }), [jump, jumpToDay])
   useEffect(() => clear, [clear])
@@ -122,6 +132,11 @@ export function Timeline({
           </button>
         ))}
       </div>
+      <NoteLineBreaks
+        scope="日报复制"
+        checked={preserveLineBreaks}
+        onChange={onPreserveLineBreaksChange}
+      />
       <DayJumpBar groups={groups} dayNotes={notes} onJump={jumpToDay} />
       {!selectionMode && (
         <PinnedStrip
@@ -146,7 +161,7 @@ export function Timeline({
               className={copyButton}
             >
               <span aria-live="polite">
-                {feedback?.key !== group.key ? '复制' : feedback.ok ? '已复制' : (
+                {feedback?.key !== copyKey(group.key) ? '复制' : feedback.ok ? '已复制' : (
                   <span className="text-[#e8b4b4]">复制失败</span>
                 )}
               </span>
@@ -158,7 +173,7 @@ export function Timeline({
               className={`${copyButton} -mr-1.5`}
             >
               <span aria-live="polite">
-                {feedback?.key !== group.key + ':plain' ? '复制纯文本' : feedback.ok ? '已复制纯文本' : (
+                {feedback?.key !== copyKey(group.key) + ':plain' ? '复制纯文本' : feedback.ok ? '已复制纯文本' : (
                   <span className="text-[#e8b4b4]">复制失败</span>
                 )}
               </span>

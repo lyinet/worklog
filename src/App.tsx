@@ -122,6 +122,8 @@ export default function App() {
   const [searching, setSearching] = useState(false)
   const [filters, setFilters] = useState(EMPTY_FILTERS)
   const [reviewOrder, setReviewOrder] = useState(() => loadReviewOrder())
+  // 筛选无结果时会卸载时间线，日报选项在本页内继续保留。
+  const [preserveDayCopyLineBreaks, setPreserveDayCopyLineBreaks] = useState(false)
   const [duplicateId, setDuplicateId] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [filterPresetManagerOpen, setFilterPresetManagerOpen] = useState(false)
@@ -532,6 +534,8 @@ export default function App() {
             onSaveDayNote={saveDayNote}
             reviewOrder={reviewOrder}
             onReviewOrderChange={(order) => setReviewOrder(saveReviewOrder(order))}
+            preserveLineBreaks={preserveDayCopyLineBreaks}
+            onPreserveLineBreaksChange={setPreserveDayCopyLineBreaks}
             rankedTags={rankedTags}
             onUpdate={update}
             onTogglePin={togglePin}

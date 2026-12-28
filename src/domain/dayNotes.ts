@@ -50,9 +50,20 @@ export function updateDayNote(
 }
 
 const lineBreaks = /[\r\n\u2028\u2029]+/g
+const lineBreak = /\r\n|[\r\n\u2028\u2029]/
 
 export function singleLineNote(note: DayNote): string {
   return note.text.replace(lineBreaks, ' ')
+}
+
+export interface NoteFormatOptions {
+  preserveLineBreaks?: boolean
+}
+
+/** 日期标题下的备注是独立段落，续行无需列表缩进。 */
+export function formatNoteParagraph(note: DayNote, options?: NoteFormatOptions): string {
+  const text = options?.preserveLineBreaks ? note.text.split(lineBreak).join('\n') : singleLineNote(note)
+  return '备注：' + text
 }
 
 /** 沿用单行预览的命中范围，在原文中保留完整的换行。 */
@@ -148,7 +159,7 @@ export function filterDayNoteRows(
 }
 
 type DayNoteExportRow = { dayKey: string; preview: string; text?: string }
-type DayNoteExportOptions = { range?: DayRange | null; query?: string; preserveLineBreaks?: boolean }
+type DayNoteExportOptions = NoteFormatOptions & { range?: DayRange | null; query?: string }
 
 function formatDayNoteRows(
   rows: readonly DayNoteExportRow[],
@@ -166,7 +177,7 @@ function formatDayNoteRows(
   const continuation = prefix ? '\n  ' : '\n'
   const lines = rows.map(({ dayKey, preview, text }) => {
     const content = preserveLineBreaks && text !== undefined
-      ? text.split(/\r\n|[\r\n\u2028\u2029]/).join(continuation)
+      ? text.split(lineBreak).join(continuation)
       : preview
     return `${prefix}${dayKey} ${content}`
   })

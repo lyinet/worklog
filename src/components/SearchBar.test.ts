@@ -7,6 +7,7 @@ import {
 } from '../domain/search'
 import type { DayNote } from '../domain/types'
 import * as clipboard from './clipboard'
+import { noteExportControls } from './noteExport.testUtils'
 import {
   dateRangeChange,
   handlePresetNameKeyDown,
@@ -22,13 +23,14 @@ function renderSearchBar(
   presets: readonly FilterPreset[] = [],
   onManagePresets?: () => void,
   dayNotes: readonly DayNote[] = [],
+  Component: typeof SearchBar = SearchBar,
 ) {
   const time = new Date(2026, 2, 2, 10).getTime()
   const entries = [
     { id: '0', text: '完成联调', tags: [], createdAt: time, updatedAt: time },
     { id: '1', text: '上线 #发布 #测试', tags: ['发布', '测试'], createdAt: time, updatedAt: time },
   ]
-  return renderToStaticMarkup(createElement(SearchBar, {
+  return renderToStaticMarkup(createElement(Component, {
     inputRef: null,
     filters,
     entries: applyFilters(entries, filters),
@@ -327,6 +329,7 @@ describe('SearchBar', () => {
   it('刚打开搜索栏、未筛选时也能复制全部记录', () => {
     const html = renderSearchBar({ query: '', tag: null })
     expect(html).not.toContain('找到')
+    expect(html).not.toContain('保留换行')
     expect(copyButton(html)).not.toContain('disabled=""')
     expect(plainCopyButton(html)).not.toContain('disabled=""')
   })
@@ -420,6 +423,50 @@ describe('handlePresetNameKeyDown', () => {
 })
 
 describe('搜索复制的回看顺序', () => {
+  it('390px 下开关在按钮下独占一行，只要筛选仍在就保留，清空再筛选后两种复制恢复单行', () => {
+    const filters = { query: '联调', tag: null }
+    const notes = [{ day: '2026-03-02', text: '联调\r\n验收\n\n回归', updatedAt: 1 }]
+    const copy = vi.fn()
+    const feedback = vi.spyOn(clipboard, 'useCopyFeedback').mockReturnValue({ copy, feedback: null })
+    function Probe(props: Parameters<typeof SearchBar>[0]) {
+      const [step, setStep] = useState(0)
+      const active = step !== 2
+      const current = step === 1 ? { ...filters, excludeQuery: '取消' } : active ? filters : EMPTY_FILTERS
+      const view = SearchBar({
+        ...props, filters: current, hasActiveFilter: active, matchedNotes: matchingDayNotes(notes, current),
+      })
+      const { option, click } = noteExportControls(view)
+      if (step === 0) {
+        expect(option?.checked).toBe(false)
+        option!.onChange(true)
+      } else if (!active) {
+        expect(option).toBeUndefined()
+      } else {
+        expect(option?.checked).toBe(step === 1)
+        click('复制结果为 Markdown')
+        click('复制结果为纯文本')
+      }
+      if (step < 3) setStep(step + 1)
+      return view
+    }
+    try {
+      const html = renderSearchBar(filters, [], [], undefined, notes, Probe)
+      expect(html).toMatch(/复制纯文本<\/button><span[^>]*><\/span><\/div><label[^>]*min-h-11 min-w-0 flex-wrap/)
+      expect(html).toMatch(/复制搜索结果<\/span><input[^>]*type="checkbox"[^>]*>保留换行<\/label>/)
+      expect(html).not.toMatch(/<input[^>]*type="checkbox"[^>]*checked=/)
+      const active = '筛选：关键词 "联调" · 排除：取消 · 共 1 条\n\n'
+      const restored = '筛选：关键词 "联调" · 共 1 条\n\n'
+      expect(copy.mock.calls.map(([text]) => text)).toEqual([
+        active + '## 2026-03-02\n\n备注：联调\n验收\n\n回归\n\n- 10:00 完成联调\n',
+        active + '2026-03-02\n备注：联调\n验收\n\n回归\n10:00 完成联调\n',
+        restored + '## 2026-03-02\n\n备注：联调 验收 回归\n\n- 10:00 完成联调\n',
+        restored + '2026-03-02\n备注：联调 验收 回归\n10:00 完成联调\n',
+      ])
+    } finally {
+      feedback.mockRestore()
+    }
+  })
+
   it('仅备注命中时两个按钮都复制当前备注，编辑后不复用上次复制反馈', () => {
     const filters = { query: '出差', tag: null }
     const entries = [] as const

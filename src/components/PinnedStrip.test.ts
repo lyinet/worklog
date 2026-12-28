@@ -23,6 +23,8 @@ function renderTimeline(entries: Entry[], highlightQuery = '', reviewOrder: Revi
     groups: groupByDay(entries, now, reviewOrder),
     reviewOrder,
     onReviewOrderChange: vi.fn(),
+    preserveLineBreaks: false,
+    onPreserveLineBreaksChange: vi.fn(),
     rankedTags: [],
     onUpdate: vi.fn(),
     onTogglePin: vi.fn(),

@@ -8,6 +8,7 @@ import * as clipboard from './clipboard'
 import * as dayHeading from './DayHeading'
 import * as dayJump from './DayJumpBar'
 import { DayJumpList } from './DayJumpList'
+import { noteExportControls } from './noteExport.testUtils'
 import { Timeline, useDayCopy } from './Timeline'
 
 const now = new Date(2026, 11, 28, 12).getTime()
@@ -35,6 +36,8 @@ function renderTimeline(
     selectionMode,
     reviewOrder,
     onReviewOrderChange: vi.fn(),
+    preserveLineBreaks: false,
+    onPreserveLineBreaksChange: vi.fn(),
     rankedTags: [],
     onUpdate: vi.fn(),
     onTogglePin: vi.fn(),
@@ -226,6 +229,44 @@ describe('时间线回看顺序', () => {
 
 describe('时间线按天复制', () => {
   afterEach(() => { vi.restoreAllMocks() })
+
+  it('390px 下回看顺序后只有一行保留换行，默认关闭，启用后所有日期的两种复制都生效', () => {
+    const entries = [entry(28, 17, '复盘'), entry(20, 9, '准备')]
+    const notes = [
+      { day: '2026-12-28', text: '发布\r\n验收\n\n回归', updatedAt: now },
+      { day: '2026-12-20', text: '计划\n评审', updatedAt: now },
+    ]
+    const initial = renderTimeline(entries, 'newest', notes)
+    expect(initial.match(/保留换行/g)).toHaveLength(1)
+    expect(initial).toMatch(/从早到晚<\/button><\/div><label[^>]*min-h-11 min-w-0 flex-wrap/)
+    expect(initial).toMatch(/日报复制<\/span><input[^>]*type="checkbox"[^>]*>保留换行<\/label>/)
+    expect(initial).not.toMatch(/<input[^>]*type="checkbox"[^>]*checked=/)
+    expect(initial.indexOf('保留换行')).toBeLessThan(initial.indexOf('<h2'))
+
+    const copy = vi.fn()
+    vi.spyOn(clipboard, 'useCopyFeedback').mockReturnValue({ copy, feedback: null })
+    function Page(props: Parameters<typeof Timeline>[0]) {
+      const [checked, setChecked] = useState(false)
+      const view = Timeline({ ...props, preserveLineBreaks: checked, onPreserveLineBreaksChange: setChecked })
+      const { option, click } = noteExportControls(view)
+      if (!checked) option!.onChange(true)
+      else {
+        for (const group of props.groups) {
+          click('复制 ' + group.label + ' 的记录')
+          click('复制 ' + group.label + ' 的记录为纯文本')
+        }
+      }
+      return view
+    }
+    const html = renderTimeline(entries, 'newest', notes, false, EMPTY_FILTERS, Page)
+    expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*checked=""/)
+    expect(copy.mock.calls.map(([text]) => text)).toEqual([
+      '# 工作日报 · 12月28日 周一\n\n备注：发布\n验收\n\n回归\n\n- 17:00 复盘\n',
+      '工作日报 · 12月28日 周一\n\n备注：发布\n验收\n\n回归\n\n17:00 复盘\n',
+      '# 工作日报 · 12月20日 周日\n\n备注：计划\n评审\n\n- 09:00 准备\n',
+      '工作日报 · 12月20日 周日\n\n备注：计划\n评审\n\n09:00 准备\n',
+    ])
+  })
 
   it('两种回看顺序都复制本日备注，记录从早到晚，同一时刻保持原先顺序', () => {
     const entries = [entry(28, 17, '复盘'), entry(28, 8, '联调'), entry(28, 8, '同步')]

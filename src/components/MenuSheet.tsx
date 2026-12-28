@@ -23,6 +23,7 @@ import { BackupImportResult } from './BackupImportResult'
 import { CaptureNotificationSetting } from './CaptureNotificationSetting'
 import type { DayNotesDownloadFormat } from './DayNotesList'
 import { DayNotesSheet } from './DayNotesSheet'
+import { NoteLineBreaks } from './NoteLineBreaks'
 import { SummarySheet, type SummaryDownloadFormat } from './SummarySheet'
 import { SnippetManagerSheet, type SnippetManagerSheetProps } from './SnippetManagerSheet'
 import { TagManagerSheet, type TagManagerSheetProps } from './TagManagerSheet'
@@ -31,7 +32,7 @@ export interface MenuSheetHandle {
   closeTopmost: () => void
 }
 
-interface MenuSheetProps extends FilteredExportOptions {
+interface MenuSheetProps extends Pick<FilteredExportOptions, 'matchedNotes'> {
   ref?: Ref<MenuSheetHandle>
   open: boolean
   entries: readonly Entry[]
@@ -242,10 +243,14 @@ export function MenuSheet({
   }
   const [sheet, setSheet] = useState<keyof typeof triggers | null>(null)
   const [grouping, setGrouping] = useState<ExportGrouping>('day')
+  const [preserveLineBreaks, setPreserveLineBreaks] = useState(false)
 
-  // 清空确认和导出分组只在本次打开菜单时有效。
+  // 清空确认和导出选项只在本次打开菜单时有效。
   useEffect(() => {
-    if (!open) setSheet(null)
+    if (!open) {
+      setSheet(null)
+      setPreserveLineBreaks(false)
+    }
     setGrouping('day')
   }, [open])
 
@@ -322,7 +327,7 @@ export function MenuSheet({
   }
 
   const noteHits = matchedNotes ?? matchingDayNotes(dayNotes, filters)
-  const textOptions = { entries, filtered, filters, grouping, dayNotes, matchedNotes: noteHits }
+  const textOptions = { entries, filtered, filters, grouping, dayNotes, matchedNotes: noteHits, preserveLineBreaks }
   const noteCount = grouping === 'day' ? noteHits.size : 0
   const canExportText = filtered.length > 0 || noteCount > 0
   const textCount = `${filtered.length} 条` + (noteCount ? `，备注命中 ${noteCount} 天` : '')
@@ -453,6 +458,10 @@ export function MenuSheet({
               ))}
             </div>
           </div>
+
+          {hasFilter && grouping === 'day' && (
+            <NoteLineBreaks scope="当前筛选结果的备注" checked={preserveLineBreaks} onChange={setPreserveLineBreaks} />
+          )}
 
           {hasFilter ? (
             <>

@@ -15,6 +15,7 @@ import {
 } from '../domain/summary'
 import type { SummaryPreset, SummaryRange, SummaryTagMatchMode } from '../domain/summary'
 import { useCopyFeedback } from './clipboard'
+import { NoteLineBreaks } from './NoteLineBreaks'
 
 export type SummaryDownloadFormat = 'markdown' | 'plain'
 
@@ -54,6 +55,7 @@ export function SummarySheet({
   const [selectedTags, setSelectedTags] = useState<string[]>(() => selectedSummaryTags({ tags: initialSelectedTags }))
   const [tagMatchMode, setTagMatchMode] = useState<SummaryTagMatchMode>(initialTagMatchMode)
   const [previewOpen, setPreviewOpen] = useState(initialPreviewOpen)
+  const [preserveLineBreaks, setPreserveLineBreaks] = useState(false)
   const activeButton = useRef<HTMLButtonElement>(null)
   const { copy, feedback } = useCopyFeedback(2000)
 
@@ -72,8 +74,14 @@ export function SummarySheet({
       : null,
     [entries, range, filterTags, effectiveTagMatchMode],
   )
-  const markdown = useMemo(() => summary ? summaryToMarkdown(summary, dayNotes) : '', [summary, dayNotes])
-  const plainText = useMemo(() => summary ? summaryToPlainText(summary, dayNotes) : '', [summary, dayNotes])
+  const markdown = useMemo(
+    () => summary ? summaryToMarkdown(summary, dayNotes, { preserveLineBreaks }) : '',
+    [summary, dayNotes, preserveLineBreaks],
+  )
+  const plainText = useMemo(
+    () => summary ? summaryToPlainText(summary, dayNotes, { preserveLineBreaks }) : '',
+    [summary, dayNotes, preserveLineBreaks],
+  )
   const markdownCopied = feedback?.key === markdown ? feedback.ok : null
   const plainCopied = feedback?.key === plainText ? feedback.ok : null
   const showPreview = previewOpen && !!summary
@@ -194,7 +202,8 @@ export function SummarySheet({
           ) : <p className="text-[#e8b4b4]">请选择有效日期，结束日期不能早于开始日期。</p>}
         </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-2 whitespace-nowrap">
+        <NoteLineBreaks scope="周报备注" checked={preserveLineBreaks} onChange={setPreserveLineBreaks} />
+        <div className="grid grid-cols-2 gap-2 whitespace-nowrap">
           <button
             type="button"
             disabled={!summary}

@@ -10,6 +10,7 @@ import { formatSearchResultsMarkdown, formatSearchResultsPlainText } from '../do
 import { isValidDayRange } from '../domain/time'
 import type { DayNote, Entry, ReviewOrder } from '../domain/types'
 import { useCopyFeedback, type CopyFeedback } from './clipboard'
+import { NoteLineBreaks } from './NoteLineBreaks'
 
 const DATE_RANGES = [
   ['all', '全部'],
@@ -75,12 +76,14 @@ export function useSearchCopy(
   filters: SearchFilters,
   reviewOrder: ReviewOrder,
   matchedNotes?: ReadonlyMap<string, DayNote>,
+  preserveLineBreaks = false,
 ) {
   const { copy, feedback } = useCopyFeedback(1800)
+  const options = { preserveLineBreaks }
   // 切回相同条件或顺序时也不复用之前的反馈，包括迟到的剪贴板写入结果。
   const [copyKey, plainCopyKey] = useMemo(
     () => [Symbol('markdown'), Symbol('plain')] as const,
-    [entries, filters, reviewOrder, matchedNotes],
+    [entries, filters, reviewOrder, matchedNotes, preserveLineBreaks],
   )
   const copyLabel = searchCopyLabel(feedback, copyKey)
   const plainCopyLabel = plainSearchCopyLabel(feedback, plainCopyKey)
@@ -91,9 +94,10 @@ export function useSearchCopy(
       : ''
   return {
     copyLabel, plainCopyLabel, copyAnnouncement,
-    copyMarkdown: () => void copy(formatSearchResultsMarkdown(entries, filters, reviewOrder, matchedNotes), copyKey),
+    copyMarkdown: () =>
+      void copy(formatSearchResultsMarkdown(entries, filters, reviewOrder, matchedNotes, options), copyKey),
     copyPlainText: () =>
-      void copy(formatSearchResultsPlainText(entries, filters, reviewOrder, undefined, matchedNotes), plainCopyKey),
+      void copy(formatSearchResultsPlainText(entries, filters, reviewOrder, undefined, matchedNotes, options), plainCopyKey),
   }
 }
 
@@ -158,8 +162,10 @@ export function SearchBar({
   for (const tag of selectedTags) {
     if (!tagCounts.has(tag)) tagCounts.set(tag, 0)
   }
+  const [preserveLineBreaks, setPreserveLineBreaks] = useState(false)
+  if (!hasActiveFilter && preserveLineBreaks) setPreserveLineBreaks(false)
   const { copyLabel, plainCopyLabel, copyAnnouncement, copyMarkdown, copyPlainText } =
-    useSearchCopy(entries, filters, reviewOrder, matchedNotes)
+    useSearchCopy(entries, filters, reviewOrder, matchedNotes, preserveLineBreaks)
   const matchCount = entries.length
   const noteCount = matchedNotes?.size ?? 0
   const canCopy = matchCount > 0 || noteCount > 0
@@ -254,6 +260,9 @@ export function SearchBar({
           {copyAnnouncement === '复制结果' || copyAnnouncement === '复制纯文本' ? '' : copyAnnouncement}
         </span>
       </div>
+      {hasActiveFilter && (
+        <NoteLineBreaks scope="复制搜索结果" checked={preserveLineBreaks} onChange={setPreserveLineBreaks} />
+      )}
       {noteCount > 0 && (
         <div role="status" className="mt-1 flex min-w-0 flex-wrap gap-x-3 text-[12px] tabular-nums text-[#a1a1a8]">
           <span>{recordCount}</span>

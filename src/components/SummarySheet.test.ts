@@ -1,9 +1,11 @@
-import { createElement, type ComponentProps } from 'react'
+import { createElement, useState, type ComponentProps } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import * as summary from '../domain/summary'
 import type { Entry } from '../domain/types'
 import * as clipboard from './clipboard'
+import { useDayNotesList } from './DayNotesList'
+import { noteExportControls } from './noteExport.testUtils'
 import { SummarySheet } from './SummarySheet'
 
 function summaryEntries(): Entry[] {
@@ -77,8 +79,8 @@ describe('SummarySheet', () => {
       const preview = html.match(/<pre\b[^>]*id="summary-preview"[^>]*>(.*?)<\/pre>/s)?.[1]
 
       expect(html).toContain('收起预览')
-      expect(markdown).toHaveBeenLastCalledWith(report, notes)
-      expect(plain).toHaveBeenLastCalledWith(report, notes)
+      expect(markdown).toHaveBeenLastCalledWith(report, notes, { preserveLineBreaks: false })
+      expect(plain).toHaveBeenLastCalledWith(report, notes, { preserveLineBreaks: false })
       expect(preview).toBe(markdown.mock.results.at(-1)?.value)
       expect(preview).toContain('### 11月14日 周六\n\n备注：版本 发布\n\n- 11:59 补充测试')
       expect(plain.mock.results.at(-1)?.value).toContain('11月14日 周六\n备注：版本 发布\n11:59 补充测试')
@@ -86,6 +88,59 @@ describe('SummarySheet', () => {
     } finally {
       markdown.mockRestore()
       plain.mockRestore()
+      clock.mockRestore()
+    }
+  })
+
+  it('周报开关独占一行，预览与复制、下载同步，和总览独立，重新打开恢复单行', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 10, 14, 12).getTime())
+    const copy = vi.fn()
+    const feedback = vi.spyOn(clipboard, 'useCopyFeedback').mockReturnValue({ copy, feedback: null })
+    const entries = summaryEntries()
+    const dayNotes = [{ day: '2026-11-14', text: '发布\r\n验收\n\n回归', updatedAt: 1 }]
+    const onDownload = vi.fn()
+    const props = { entries, dayNotes, initialPreviewOpen: true, onClose: vi.fn(), onDownload }
+    const overviewDownload = vi.fn()
+    function Probe() {
+      const [step, setStep] = useState(0)
+      const overview = useDayNotesList({
+        dayNotes, groups: [], onSaveDayNote: vi.fn(), onDownload: overviewDownload,
+        onClose: vi.fn(), onCloseAll: vi.fn(), onJumpToDay: vi.fn(),
+      })
+      const view = SummarySheet(props)
+      const { option, click } = noteExportControls(view)
+      if (step === 0) {
+        expect(option?.checked).toBe(false)
+        option!.onChange(true)
+        setStep(1)
+      } else if (step === 1) {
+        expect(overview.preserveLineBreaks).toBe(false)
+        overview.setPreserveLineBreaks(true)
+        setStep(2)
+      } else {
+        expect(option?.checked).toBe(true)
+        for (const label of ['复制 Markdown', '复制纯文本', '下载 Markdown', '下载纯文本']) click(label)
+        overview.exportActions[0]!.download()
+        click('关闭周报')
+      }
+      return view
+    }
+    try {
+      const html = renderToStaticMarkup(createElement(Probe))
+      expect(html).toMatch(/<label[^>]*min-h-11 min-w-0 flex-wrap[^>]*><span[^>]*>周报备注<\/span><input[^>]*checked=""[^>]*>保留换行<\/label><div class="grid grid-cols-2/)
+      const preview = html.match(/<pre\b[^>]*id="summary-preview"[^>]*>(.*?)<\/pre>/s)?.[1]
+      const [markdown, plain] = copy.mock.calls.map(([text]) => text)
+      expect(preview).toBe(markdown)
+      expect(markdown).toContain('备注：发布\n验收\n\n回归\n\n- 11:59 补充测试')
+      expect(plain).toContain('备注：发布\n验收\n\n回归\n11:59 补充测试')
+      expect(onDownload.mock.calls).toEqual([[markdown, 'markdown'], [plain, 'plain']])
+      expect(overviewDownload.mock.calls[0]?.[0]).toContain('发布\n  验收\n  \n  回归')
+      expect(props.onClose).toHaveBeenCalledOnce()
+      const reopened = renderSummarySheet(props)
+      expect(reopened).not.toMatch(/<input[^>]*type="checkbox"[^>]*checked=/)
+      expect(reopened).toContain('备注：发布 验收 回归\n\n- 11:59 补充测试')
+    } finally {
+      feedback.mockRestore()
       clock.mockRestore()
     }
   })

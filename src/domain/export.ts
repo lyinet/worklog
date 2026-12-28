@@ -1,5 +1,5 @@
 import type { DayNote, Entry } from '../domain/types'
-import { dayNoteFields, indexDayNotes, singleLineNote } from './dayNotes'
+import { dayNoteFields, formatNoteParagraph, indexDayNotes, type NoteFormatOptions } from './dayNotes'
 import { formatClock, dayKey } from '../domain/time'
 import { stripTags } from '../domain/tags'
 import { filterPresetFields, type FilterPreset } from './filterPresets'
@@ -53,16 +53,17 @@ function markdownText(entry: Entry, tags = entry.tags): string {
   return (stripTags(entry.text) || entry.text) + suffix
 }
 
-export interface FilteredExportOptions {
+export interface FilteredExportOptions extends NoteFormatOptions {
   matchedNotes?: ReadonlyMap<string, DayNote>
 }
 
 function markdownBody(
   entries: readonly Entry[],
   dayNotes: readonly DayNote[] = [],
-  matchedNotes?: ReadonlyMap<string, DayNote>,
-): string[] {
+  options: FilteredExportOptions = {},
+) {
   // 命中日补齐日期，已有记录的日期仍导出当天的完整备注。
+  const { matchedNotes } = options
   const notes = indexDayNotes(dayNotes)
   const byDay = bucketEntriesByDay(entries, matchedNotes?.keys())
   const days = [...byDay.entries()].sort(([a], [b]) => (a < b ? 1 : -1))
@@ -72,7 +73,7 @@ function markdownBody(
     lines.push(`## ${key}`, '')
     const note = notes.get(key) ?? matchedNotes?.get(key)
     if (note) {
-      lines.push('备注：' + singleLineNote(note))
+      lines.push(formatNoteParagraph(note, options))
       if (list.length) lines.push('')
     }
     for (const entry of [...list].sort((a, b) => a.createdAt - b.createdAt)) {
@@ -81,7 +82,7 @@ function markdownBody(
     lines.push('')
   }
 
-  return lines
+  return { lines, endsWithNote: days.at(-1)?.[1].length === 0 }
 }
 
 function tagBody(entries: readonly Entry[], format: 'markdown' | 'plain'): string[] {
@@ -107,13 +108,18 @@ function formatMarkdown(
   grouping: 'day' | 'tag',
   filters?: SearchFilters,
   dayNotes?: readonly DayNote[],
-  matchedNotes?: ReadonlyMap<string, DayNote>,
+  options?: FilteredExportOptions,
 ): string {
   const heading = filters
     ? ['# 工作记录（筛选结果）', describeSearchFilters(filters, entries.length) ?? `筛选：共 ${entries.length} 条`]
     : ['# 工作记录']
-  const body = grouping === 'tag' ? tagBody(entries, 'markdown') : markdownBody(entries, dayNotes, matchedNotes)
-  return [...heading, '', ...body].join('\n').trimEnd() + '\n'
+  const { lines, endsWithNote } = grouping === 'tag'
+    ? { lines: tagBody(entries, 'markdown'), endsWithNote: false }
+    : markdownBody(entries, dayNotes, options)
+  const content = [...heading, '', ...lines].join('\n')
+  // 分组已带末尾换行。仅合并文件末尾的换行，保留备注的行尾空格和内部空行。
+  if (options?.preserveLineBreaks && endsWithNote) return content.replace(/\n+$/, '\n')
+  return content.trimEnd() + '\n'
 }
 
 export function toMarkdown(entries: readonly Entry[], dayNotes?: readonly DayNote[]): string {
@@ -124,9 +130,9 @@ export function toFilteredMarkdown(
   entries: readonly Entry[],
   filters: SearchFilters,
   dayNotes: readonly DayNote[] = [],
-  { matchedNotes = matchingDayNotes(dayNotes, filters) }: FilteredExportOptions = {},
+  { matchedNotes = matchingDayNotes(dayNotes, filters), preserveLineBreaks }: FilteredExportOptions = {},
 ): string {
-  return formatMarkdown(entries, 'day', filters, dayNotes, matchedNotes)
+  return formatMarkdown(entries, 'day', filters, dayNotes, { matchedNotes, preserveLineBreaks })
 }
 
 export function toMarkdownByTag(entries: readonly Entry[]): string {
@@ -145,9 +151,9 @@ export function toFilteredPlainText(
   entries: readonly Entry[],
   filters: SearchFilters,
   dayNotes: readonly DayNote[] = [],
-  { matchedNotes = matchingDayNotes(dayNotes, filters) }: FilteredExportOptions = {},
+  { matchedNotes = matchingDayNotes(dayNotes, filters), preserveLineBreaks }: FilteredExportOptions = {},
 ): string {
-  return formatSearchResultsPlainText(entries, filters, 'newest', dayNotes, matchedNotes)
+  return formatSearchResultsPlainText(entries, filters, 'newest', dayNotes, matchedNotes, { preserveLineBreaks })
 }
 
 export function toPlainTextByTag(entries: readonly Entry[]): string {

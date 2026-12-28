@@ -683,6 +683,105 @@ describe('summaryToPlainText', () => {
   })
 })
 
+describe('日报、周报、搜索复制与按天筛选导出的备注换行', () => {
+  const entries = [entry('发布记录', '2026-11-14T09:05:00')]
+  const group = groupByDay(entries, NOW)[0]!
+  const summary = createSummary(entries, RANGE)
+  const filters = { query: '发布', tag: null }
+  const preserve = { preserveLineBreaks: true }
+
+  function reports(text: string, options?: { preserveLineBreaks: boolean }) {
+    const note = { day: '2026-11-14', text, updatedAt: 1 }
+    const matches = matchingDayNotes([note], filters)
+    return {
+      dayMarkdown: dayToMarkdown(group, note, options),
+      dayPlain: dayToPlainText(group, note, options),
+      weekMarkdown: summaryToMarkdown(summary, [note], options),
+      weekPlain: summaryToPlainText(summary, [note], options),
+      copyMarkdown: formatSearchResultsMarkdown(entries, filters, 'newest', matches, options),
+      copyPlain: formatSearchResultsPlainText(entries, filters, 'newest', undefined, matches, options),
+      fileMarkdown: toFilteredMarkdown(entries, filters, [note], options),
+      filePlain: toFilteredPlainText(entries, filters, [note], options),
+    }
+  }
+
+  function expected(text: string) {
+    const note = '备注：' + text
+    const header = '筛选：关键词 "发布" · 共 1 条\n\n'
+    const markdown = header + '## 2026-11-14\n\n' + note + '\n\n- 09:05 发布记录\n'
+    const plain = header + '2026-11-14\n' + note + '\n09:05 发布记录\n'
+    return {
+      dayMarkdown: '# 工作日报 · 11月14日 周六\n\n' + note + '\n\n- 09:05 发布记录\n',
+      dayPlain: '工作日报 · 11月14日 周六\n\n' + note + '\n\n09:05 发布记录\n',
+      weekMarkdown: [
+        '# 工作周报 · 2026-11-10 ~ 2026-11-16', '', '共 1 条记录 · 有记录 1 天', '',
+        '## 未分类', '', '- 2026-11-14 09:05 发布记录', '', '## 时间线', '',
+        '### 11月14日 周六', '', note, '', '- 09:05 发布记录', '',
+      ].join('\n'),
+      weekPlain: [
+        '工作周报 · 2026-11-10 ~ 2026-11-16', '共 1 条记录 · 有记录 1 天', '',
+        '未分类', '2026-11-14 09:05 发布记录', '', '时间线', '11月14日 周六', note, '09:05 发布记录',
+      ].join('\n'),
+      copyMarkdown: markdown,
+      copyPlain: plain,
+      fileMarkdown: '# 工作记录（筛选结果）\n' + markdown,
+      filePlain: plain,
+    }
+  }
+
+  it('省略选项和显式关闭时，八种输出均合并连续换行，标题、筛选说明和空行逐字不变', () => {
+    const text = '发布\r\n验收\n\n回归\r复盘\u2028交接\u2029收尾'
+    const original = expected('发布 验收 回归 复盘 交接 收尾')
+    expect(reports(text)).toEqual(original)
+    expect(reports(text, { preserveLineBreaks: false })).toEqual(original)
+  })
+
+  it('单行备注在两种模式下完全相同', () => {
+    expect(reports('发布  验收', preserve)).toEqual(expected('发布  验收'))
+    expect(reports('发布  验收', preserve)).toEqual(reports('发布  验收'))
+  })
+
+  it.each([
+    ['LF', '发布\n验收\n\n回归'],
+    ['CRLF', '发布\r\n验收\r\n\r\n回归'],
+    ['混合分隔符', '发布\r验收\u2028\u2029回归'],
+  ])('%s 保留内部空行，续行不加前缀，记录前仍沿用各格式原有间隔', (_, text) => {
+    expect(reports(text, preserve)).toEqual(expected('发布\n验收\n\n回归'))
+  })
+
+  it('各行原有空格、制表符和只含空格的行都保留', () => {
+    expect(reports('  发布  \r\n 验收 \n  \n\t回归  ', preserve))
+      .toEqual(expected('  发布  \n 验收 \n  \n\t回归  '))
+  })
+
+  it('筛选 Markdown 只在末行是备注时保留行尾空格，文件结尾恰好一个换行', () => {
+    const note = { day: '2026-11-14', text: '发布\r\n\r\n回归  ', updatedAt: 1 }
+    const notes = [note]
+    const matches = matchingDayNotes(notes, filters)
+    const title = '筛选：关键词 "发布" · 共 0 条\n\n'
+    const markdown = title + '## 2026-11-14\n\n备注：发布\n\n回归  \n'
+    const plain = title + '2026-11-14\n备注：发布\n\n回归  \n'
+    expect(formatSearchResultsMarkdown([], filters, 'newest', matches, preserve)).toBe(markdown)
+    expect(formatSearchResultsPlainText([], filters, 'newest', undefined, matches, preserve)).toBe(plain)
+    expect(toFilteredPlainText([], filters, notes, preserve)).toBe(plain)
+    const heading = '# 工作记录（筛选结果）\n'
+    const original = heading + title + '## 2026-11-14\n\n备注：发布 回归\n'
+    for (const ending of ['', '\n', '\r\n\r\n', '\r\u2028\u2029']) {
+      const rows = [{ ...note, text: note.text + ending }]
+      expect(toFilteredMarkdown([], filters, rows, preserve)).toBe(heading + markdown)
+      expect(toFilteredMarkdown([], filters, rows)).toBe(original)
+      expect(toFilteredMarkdown([], filters, rows, { preserveLineBreaks: false })).toBe(original)
+    }
+
+    // 日期倒序，最后一天只有记录。纯标签正文回退到原文，末尾空格仍按记录规则清理。
+    const older = entry('旧记录', '2026-11-13T09:05:00', [], '#发布  ')
+    expect(toFilteredMarkdown([older], filters, notes, preserve)).toBe(
+      heading + '筛选：关键词 "发布" · 共 1 条\n\n' +
+      '## 2026-11-14\n\n备注：发布\n\n回归  \n\n## 2026-11-13\n\n- 09:05 #发布\n',
+    )
+  })
+})
+
 describe('周报时间线的每日备注', () => {
   it('只在对应日期标题下写一次最新备注，合并换行，标签、未分类和其他日期原样保留', () => {
     const summary = createSummary([

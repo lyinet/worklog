@@ -1,5 +1,5 @@
 import type { DayGroup, DayNote, DayRange, Entry, ReviewOrder } from './types'
-import { indexDayNotes, singleLineNote } from './dayNotes'
+import { formatNoteParagraph, indexDayNotes, type NoteFormatOptions } from './dayNotes'
 import { selectedSearchTags, type SearchDateRange, type SearchFilters } from './search'
 import { groupByDay } from './grouping'
 import { normalizeTag } from './tags'
@@ -212,18 +212,23 @@ function timedBody(entry: Entry, text = entry.text): string {
   return formatClock(entry.createdAt) + ' ' + body
 }
 
-export function dayToMarkdown(group: DayGroup<Entry>, note?: DayNote): string {
-  return formatDay(group, 'markdown', note)
+export function dayToMarkdown(group: DayGroup<Entry>, note?: DayNote, options?: NoteFormatOptions): string {
+  return formatDay(group, 'markdown', note, options)
 }
 
-export function dayToPlainText(group: DayGroup<Entry>, note?: DayNote): string {
-  return formatDay(group, 'plain', note)
+export function dayToPlainText(group: DayGroup<Entry>, note?: DayNote, options?: NoteFormatOptions): string {
+  return formatDay(group, 'plain', note, options)
 }
 
-function formatDay(group: DayGroup<Entry>, format: 'markdown' | 'plain', note?: DayNote): string {
+function formatDay(
+  group: DayGroup<Entry>,
+  format: 'markdown' | 'plain',
+  note?: DayNote,
+  options?: NoteFormatOptions,
+): string {
   const markdown = format === 'markdown'
   const lines = [(markdown ? '# ' : '') + '工作日报 · ' + group.label, '']
-  if (note?.day === group.key) lines.push('备注：' + singleLineNote(note), '')
+  if (note?.day === group.key) lines.push(formatNoteParagraph(note, options), '')
   if (!group.entries.length) lines.push('当天没有记录。')
   for (const entry of [...group.entries].sort((a, b) => a.createdAt - b.createdAt)) {
     // 周报沿用原始空白，日报的纯空白条目只显示提示。
@@ -284,6 +289,7 @@ function formatSearchResults(
   order: ReviewOrder = 'newest',
   matchedNotes?: ReadonlyMap<string, DayNote>,
   dayNotes?: readonly DayNote[],
+  options?: NoteFormatOptions,
 ): string {
   if (!entries.length && !matchedNotes?.size) return ''
 
@@ -301,7 +307,7 @@ function formatSearchResults(
     if (markdown) lines.push('')
     const note = exportNotes?.get(group.key) ?? matchedNotes?.get(group.key)
     if (note) {
-      lines.push('备注：' + singleLineNote(note))
+      lines.push(formatNoteParagraph(note, options))
       if (markdown && group.entries.length) lines.push('')
     }
     for (const entry of group.entries) {
@@ -320,8 +326,9 @@ export function formatSearchResultsMarkdown(
   filters?: SearchFilters,
   order?: ReviewOrder,
   matchedNotes?: ReadonlyMap<string, DayNote>,
+  options?: NoteFormatOptions,
 ): string {
-  return formatSearchResults(entries, filters, 'markdown', order, matchedNotes)
+  return formatSearchResults(entries, filters, 'markdown', order, matchedNotes, undefined, options)
 }
 
 export function formatSearchResultsPlainText(
@@ -330,8 +337,9 @@ export function formatSearchResultsPlainText(
   order?: ReviewOrder,
   dayNotes?: readonly DayNote[],
   matchedNotes?: ReadonlyMap<string, DayNote>,
+  options?: NoteFormatOptions,
 ): string {
-  return formatSearchResults(entries, filters, 'plain', order, matchedNotes, dayNotes)
+  return formatSearchResults(entries, filters, 'plain', order, matchedNotes, dayNotes, options)
 }
 
 export function formatSelectedEntriesMarkdown(entries: readonly Entry[]): string {
@@ -350,18 +358,23 @@ export function summaryStatsLine(summary: WorkSummary): string {
   return `共 ${summary.total} 条记录 · 有记录 ${summary.activeDays} 天${filter}`
 }
 
-export function summaryToMarkdown(summary: WorkSummary, dayNotes?: readonly DayNote[]): string {
-  return formatSummary(summary, 'markdown', dayNotes)
+export function summaryToMarkdown(
+  summary: WorkSummary, dayNotes?: readonly DayNote[], options?: NoteFormatOptions,
+): string {
+  return formatSummary(summary, 'markdown', dayNotes, options)
 }
 
-export function summaryToPlainText(summary: WorkSummary, dayNotes?: readonly DayNote[]): string {
-  return formatSummary(summary, 'plain', dayNotes)
+export function summaryToPlainText(
+  summary: WorkSummary, dayNotes?: readonly DayNote[], options?: NoteFormatOptions,
+): string {
+  return formatSummary(summary, 'plain', dayNotes, options)
 }
 
 function formatSummary(
   summary: WorkSummary,
   format: 'markdown' | 'plain',
   dayNotes?: readonly DayNote[],
+  options?: NoteFormatOptions,
 ): string {
   const markdown = format === 'markdown'
   const lines: string[] = []
@@ -397,7 +410,7 @@ function formatSummary(
       addHeading(3, day.label)
       const note = notesByDay?.get(day.key)
       if (note?.text.trim()) {
-        lines.push('备注：' + singleLineNote(note))
+        lines.push(formatNoteParagraph(note, options))
         if (markdown) lines.push('')
       }
       addEntries(day.entries, false)
