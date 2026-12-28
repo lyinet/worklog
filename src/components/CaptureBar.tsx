@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
+import { canInsertSnippet, insertSnippetAtCursor, type Snippet } from '../domain/snippets'
 import type { TagSuggestion } from '../domain/tagSuggest'
 import { appendVoiceText, clampVoiceText } from '../domain/voiceText'
 import { voiceMessage } from '../domain/voiceErrors'
@@ -11,6 +12,7 @@ import { VoiceStatus } from './VoiceStatus'
 
 interface CaptureBarProps {
   rankedTags: readonly TagSuggestion[]
+  snippets?: readonly Snippet[]
   onAdd: (text: string) => Promise<unknown>
   /** 外部（例如空状态按钮）用来聚焦输入框。 */
   inputRef: RefObject<HTMLInputElement | null>
@@ -20,7 +22,7 @@ interface CaptureBarProps {
  * The whole point of the app: type, hit enter, done. Kept at the bottom of the
  * screen so a thumb can reach it, and it never loses the draft.
  */
-export function CaptureBar({ rankedTags, onAdd, inputRef }: CaptureBarProps) {
+export function CaptureBar({ rankedTags, snippets = [], onAdd, inputRef }: CaptureBarProps) {
   const { text, tags, inputProps, listProps, onBlur, isComposing, replaceDraft, clearDraft } =
     useTagSuggest({ mode: 'capture', inputRef, rankedTags })
   const [busy, setBusy] = useState(false)
@@ -89,6 +91,18 @@ export function CaptureBar({ rankedTags, onAdd, inputRef }: CaptureBarProps) {
     setVoiceState({ status: 'idle', message: '' })
   }
 
+  function insertSnippet(snippet: Snippet) {
+    if (!canInsertSnippet({ composing: isComposing() })) return
+    const input = inputRef.current
+    const inserted = insertSnippetAtCursor(
+      text,
+      input?.selectionStart ?? null,
+      input?.selectionEnd ?? null,
+      snippet.body,
+    )
+    replaceDraft(inserted.text, inserted.caret)
+  }
+
   /** 一次极轻的反馈：边框闪一下 + 轻微缩放，180ms 内结束，不堆 toast。 */
   function giveFeedback() {
     const seq = ++flashSeq.current
@@ -134,6 +148,27 @@ export function CaptureBar({ rankedTags, onAdd, inputRef }: CaptureBarProps) {
           onDismiss={voiceState.status === 'error' ? dismissVoiceError : undefined}
         />
         <TagSuggestBar {...listProps} />
+        {snippets.length > 0 && (
+          <div data-testid="snippet-chips" className="mb-2 flex min-w-0 max-w-full items-center gap-2 pl-1">
+            <span aria-hidden="true" className="shrink-0 text-[12px] text-[#929299]">片段</span>
+            <div role="group" aria-label="常用片段" className="no-scrollbar flex min-w-0 gap-1.5 overflow-x-auto whitespace-nowrap">
+              {snippets.map((snippet) => (
+                <button
+                  key={snippet.id}
+                  type="button"
+                  aria-label={`插入片段：${snippet.label}`}
+                  title={snippet.label}
+                  onPointerDown={(event) => event.preventDefault()}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => insertSnippet(snippet)}
+                  className="flex h-8 max-w-[10rem] shrink-0 items-center rounded-full border border-[#2a2a2e] bg-[#131315] px-2.5 text-[13px] text-[#c9c9ce] transition-colors hover:bg-[#1b1b1f] active:bg-[#232326] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8]"
+                >
+                  <span className="truncate">{snippet.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="flex items-end gap-2">
           <input
             ref={inputRef}

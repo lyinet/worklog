@@ -1,0 +1,243 @@
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
+import type { Snippet, SnippetDraft, SnippetMutationResult } from '../domain/snippets'
+
+export interface SnippetManagerSheetProps {
+  snippets: readonly Snippet[]
+  onClose: () => void
+  onAdd: (draft: SnippetDraft) => SnippetMutationResult
+  onUpdate: (id: string, draft: SnippetDraft) => SnippetMutationResult
+  onDelete: (id: string) => SnippetMutationResult
+}
+
+type EditState = { id: string; draft: SnippetDraft }
+
+const primary = 'rounded-xl bg-[#7ee2a8] py-3 text-[15px] font-medium text-[#0b0b0c] disabled:opacity-40'
+const secondary = 'rounded-xl bg-[#1b1b1f] py-3 text-[15px] text-[#c9c9ce] disabled:opacity-40'
+
+function errorMessage(error: SnippetMutationResult['error']): string {
+  switch (error) {
+    case 'empty-body': return '片段内容不能为空'
+    case 'body-too-long': return '片段内容太长了'
+    case 'limit-reached': return '最多保存 30 个片段'
+    case 'duplicate-body': return '已有相同内容的片段'
+    case 'not-found': return '片段已不存在'
+    case 'storage-failed': return '保存失败，请检查设备存储'
+    case 'invalid-input': return '片段内容无效'
+    default: return '保存失败，请重试'
+  }
+}
+
+function draftOf(snippet: Snippet): SnippetDraft {
+  return { label: snippet.label, body: snippet.body }
+}
+
+export function SnippetManagerSheet({
+  snippets,
+  onClose,
+  onAdd,
+  onUpdate,
+  onDelete,
+}: SnippetManagerSheetProps) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [newDraft, setNewDraft] = useState<SnippetDraft>({ label: '', body: '' })
+  const [editing, setEditing] = useState<EditState | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    const panel = dialog.current
+    if (!panel) return
+    if (!panel.open) panel.showModal()
+    return () => {
+      if (panel.open) panel.close()
+    }
+  }, [])
+
+  function showResult(result: SnippetMutationResult, successMessage: string): boolean {
+    if (!result.ok) {
+      setError(errorMessage(result.error))
+      setMessage(null)
+      return false
+    }
+    setError(null)
+    setMessage(successMessage)
+    return true
+  }
+
+  function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    try {
+      if (showResult(onAdd(newDraft), '已添加片段')) {
+        setNewDraft({ label: '', body: '' })
+      }
+    } catch {
+      setError('保存失败，请重试')
+      setMessage(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function saveEdit() {
+    if (!editing || busy) return
+    setBusy(true)
+    try {
+      if (showResult(onUpdate(editing.id, editing.draft), '已保存片段')) setEditing(null)
+    } catch {
+      setError('保存失败，请重试')
+      setMessage(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function remove(snippet: Snippet) {
+    if (busy) return
+    try {
+      showResult(onDelete(snippet.id), '已删除片段')
+    } catch {
+      setError('删除失败，请重试')
+      setMessage(null)
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialog}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="snippet-manager-title"
+      aria-busy={busy}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && event.repeat) event.preventDefault()
+      }}
+      onCancel={(event) => {
+        event.preventDefault()
+        if (!busy) onClose()
+      }}
+      className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none items-end bg-transparent text-[#e6e6e8] open:flex backdrop:bg-black/60 backdrop:backdrop-blur-sm"
+    >
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="关闭常用片段"
+        disabled={busy}
+        onClick={onClose}
+        className="absolute inset-0"
+      />
+      <div className="safe-bottom relative max-h-[85dvh] w-full overflow-y-auto overscroll-contain rounded-t-3xl border-t border-[#232326] bg-[#131315] p-4">
+        <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-[#2f2f34]" />
+        <div className="mb-3 flex items-center justify-between px-1">
+          <h2 id="snippet-manager-title" className="text-[15px] font-semibold text-[#f2f2f4]">常用片段</h2>
+          <span className="text-[13px] text-[#a1a1a8]">共 {snippets.length} 个</span>
+        </div>
+
+        {error && <p role="alert" className="mb-3 rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">{error}</p>}
+        {message && <p role="status" className="mb-3 rounded-xl bg-[#14201a] px-3 py-2 text-[13px] text-[#7ee2a8]">{message}</p>}
+
+        <form aria-label="新增常用片段" onSubmit={add} className="rounded-xl border border-[#232326] p-3">
+          <p className="mb-2 text-[13px] text-[#c9c9ce]">新增片段</p>
+          <input
+            autoFocus
+            aria-label="片段名称"
+            value={newDraft.label ?? ''}
+            placeholder="名称，可选"
+            autoComplete="off"
+            onChange={(event) => setNewDraft((current) => ({ ...current, label: event.target.value }))}
+            className="mb-2 w-full rounded-xl border border-[#2f2f34] bg-[#1b1b1f] px-3 py-2.5 text-[15px] text-[#f2f2f4] outline-none placeholder:text-[#8b8b90] focus:border-[#7ee2a8]"
+          />
+          <textarea
+            aria-label="片段内容"
+            rows={2}
+            value={newDraft.body}
+            placeholder="例如：今天完成了… #项目"
+            onChange={(event) => setNewDraft((current) => ({ ...current, body: event.target.value }))}
+            className="w-full resize-none rounded-xl border border-[#2f2f34] bg-[#1b1b1f] px-3 py-2.5 text-[15px] leading-6 text-[#f2f2f4] outline-none placeholder:text-[#8b8b90] focus:border-[#7ee2a8]"
+          />
+          <button type="submit" disabled={busy} className={`mt-2 w-full ${primary}`}>添加片段</button>
+        </form>
+
+        {snippets.length === 0 ? (
+          <div className="py-10 text-center">
+            <p className="text-[15px]">还没有常用片段</p>
+            <p className="mt-1 text-[13px] text-[#a1a1a8]">保存一句常用话，之后点一下就能插入</p>
+          </div>
+        ) : (
+          <ul className="mt-3 divide-y divide-[#232326] rounded-xl border border-[#232326]">
+            {snippets.map((snippet) => {
+              const currentEdit = editing?.id === snippet.id ? editing : null
+              return (
+                <li key={snippet.id} role="group" aria-label={`片段：${snippet.label}`} className="p-3">
+                  {currentEdit ? (
+                    <div>
+                      <input
+                        aria-label={`编辑片段名称：${snippet.label}`}
+                        value={currentEdit.draft.label ?? ''}
+                        autoComplete="off"
+                        onChange={(event) => setEditing((current) => current && {
+                          ...current,
+                          draft: { ...current.draft, label: event.target.value },
+                        })}
+                        className="mb-2 w-full rounded-xl border border-[#2f2f34] bg-[#1b1b1f] px-3 py-2.5 text-[15px] text-[#f2f2f4] outline-none focus:border-[#7ee2a8]"
+                      />
+                      <textarea
+                        aria-label={`编辑片段内容：${snippet.label}`}
+                        rows={2}
+                        value={currentEdit.draft.body}
+                        onChange={(event) => setEditing((current) => current && {
+                          ...current,
+                          draft: { ...current.draft, body: event.target.value },
+                        })}
+                        className="w-full resize-none rounded-xl border border-[#2f2f34] bg-[#1b1b1f] px-3 py-2.5 text-[15px] leading-6 text-[#f2f2f4] outline-none focus:border-[#7ee2a8]"
+                      />
+                      <div className="mt-2 grid grid-cols-2 gap-2">
+                        <button type="button" disabled={busy} onClick={() => setEditing(null)} className={secondary}>取消</button>
+                        <button type="button" disabled={busy} onClick={saveEdit} className={primary}>保存</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-start gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[15px] text-[#7ee2a8]">{snippet.label}</p>
+                        <p className="mt-1 whitespace-pre-wrap break-words text-[13px] leading-5 text-[#c9c9ce]">{snippet.body}</p>
+                      </div>
+                      <div className="flex shrink-0 gap-1 text-[12px]">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          aria-label={`编辑片段：${snippet.label}`}
+                          onClick={() => {
+                            setError(null)
+                            setEditing({ id: snippet.id, draft: draftOf(snippet) })
+                          }}
+                          className="rounded-lg px-2 py-1.5 text-[#7ee2a8] disabled:opacity-40"
+                        >
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          aria-label={`删除片段：${snippet.label}`}
+                          onClick={() => remove(snippet)}
+                          className="rounded-lg px-2 py-1.5 text-[#c98b8b] disabled:opacity-40"
+                        >
+                          删除
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+
+        <button type="button" disabled={busy} onClick={onClose} className={`mt-3 w-full ${secondary}`}>返回菜单</button>
+      </div>
+    </dialog>
+  )
+}

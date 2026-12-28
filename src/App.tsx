@@ -13,6 +13,7 @@ import { activeTagAfterRename } from './domain/tagManage'
 import { rankTagSuggestions } from './domain/tagSuggest'
 import { useEntries } from './state/useEntries'
 import { useNotificationReplies } from './state/useNotificationReplies'
+import { useSnippets } from './state/useSnippets'
 import { createStore } from './storage/idb'
 import { MemoryStore } from './storage/types'
 
@@ -55,6 +56,7 @@ export default function App() {
     clearAll,
     importBackup,
   } = useEntries(store)
+  const snippets = useSnippets()
   const notificationReplyMessage = useNotificationReplies(add, status, !(store instanceof MemoryStore))
 
   const captureInputRef = useRef<HTMLInputElement>(null)
@@ -175,13 +177,19 @@ export default function App() {
         )}
       </main>
 
-      <CaptureBar rankedTags={rankedTags} onAdd={add} inputRef={captureInputRef} />
+      <CaptureBar
+        rankedTags={rankedTags}
+        snippets={snippets.snippets}
+        onAdd={add}
+        inputRef={captureInputRef}
+      />
 
       <UndoBar pending={pendingRemoval} onUndo={() => void undoRemove()} />
 
       <MenuSheet
         open={menuOpen}
         entries={entries}
+        snippets={snippets.snippets}
         onClose={() => setMenuOpen(false)}
         onClearAll={clearAll}
         onImportBackup={importBackup}
@@ -190,6 +198,9 @@ export default function App() {
           setFilters((current) => ({ ...current, tag: activeTagAfterRename(current.tag, result) }))
           return result
         }}
+        onAddSnippet={snippets.add}
+        onUpdateSnippet={snippets.update}
+        onDeleteSnippet={snippets.remove}
         onOpenStats={() => setStatsOpen(true)}
       />
 

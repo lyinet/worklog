@@ -1,0 +1,231 @@
+export interface Snippet {
+  id: string
+  label: string
+  body: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface SnippetDraft {
+  label?: string
+  body: string
+}
+
+export type SnippetError =
+  | 'empty-body'
+  | 'body-too-long'
+  | 'invalid-input'
+  | 'limit-reached'
+  | 'duplicate-body'
+  | 'not-found'
+  | 'storage-failed'
+
+export interface SnippetMutationResult {
+  ok: boolean
+  snippets: Snippet[]
+  snippet?: Snippet
+  error?: SnippetError
+}
+
+export interface SnippetMutationOptions {
+  now?: number
+  makeId?: () => string
+}
+
+export const MAX_SNIPPETS = 30
+export const MAX_SNIPPET_LABEL_LENGTH = 48
+export const MAX_SNIPPET_BODY_LENGTH = 500
+
+function defaultId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function failure(snippets: readonly Snippet[], error: SnippetError): SnippetMutationResult {
+  return { ok: false, snippets: [...snippets], error }
+}
+
+function truncateLabel(label: string): string {
+  if (label.length <= MAX_SNIPPET_LABEL_LENGTH) return label
+  return `${label.slice(0, MAX_SNIPPET_LABEL_LENGTH - 1)}…`
+}
+
+function normalizedLabel(label: string | undefined, body: string): string {
+  const candidate = label?.trim() || body.split(/\r\n|\n|\r/, 1)[0]?.trim() || body
+  return truncateLabel(candidate)
+}
+
+type BodyResult = { value: string } | { error: SnippetError }
+
+function normalizedBody(body: unknown): BodyResult {
+  if (typeof body !== 'string') return { error: 'invalid-input' }
+  const value = body.trim()
+  if (!value) return { error: 'empty-body' }
+  if (value.length > MAX_SNIPPET_BODY_LENGTH) return { error: 'body-too-long' }
+  return { value }
+}
+
+function normalizeDraft(draft: SnippetDraft): { body: string; label: string } | SnippetError {
+  if (!draft || typeof draft !== 'object') return 'invalid-input'
+  const body = normalizedBody(draft.body)
+  if ('error' in body) return body.error
+  if (draft.label !== undefined && typeof draft.label !== 'string') return 'invalid-input'
+  return { body: body.value, label: normalizedLabel(draft.label, body.value) }
+}
+
+function hasDuplicateBody(snippets: readonly Snippet[], body: string, exceptId?: string): boolean {
+  return snippets.some((snippet) => snippet.id !== exceptId && snippet.body === body)
+}
+
+export function addSnippet(
+  snippets: readonly Snippet[],
+  draft: SnippetDraft,
+  options: SnippetMutationOptions = {},
+): SnippetMutationResult {
+  const normalized = normalizeDraft(draft)
+  if (typeof normalized === 'string') return failure(snippets, normalized)
+  if (snippets.length >= MAX_SNIPPETS) return failure(snippets, 'limit-reached')
+  if (hasDuplicateBody(snippets, normalized.body)) return failure(snippets, 'duplicate-body')
+
+  const now = options.now ?? Date.now()
+  const snippet: Snippet = {
+    id: (options.makeId ?? defaultId)(),
+    label: normalized.label,
+    body: normalized.body,
+    createdAt: now,
+    updatedAt: now,
+  }
+  return { ok: true, snippets: [...snippets, snippet], snippet }
+}
+
+export function updateSnippet(
+  snippets: readonly Snippet[],
+  id: string,
+  draft: SnippetDraft,
+  options: SnippetMutationOptions = {},
+): SnippetMutationResult {
+  const index = snippets.findIndex((snippet) => snippet.id === id)
+  if (index < 0) return failure(snippets, 'not-found')
+  const normalized = normalizeDraft(draft)
+  if (typeof normalized === 'string') return failure(snippets, normalized)
+  if (hasDuplicateBody(snippets, normalized.body, id)) return failure(snippets, 'duplicate-body')
+
+  const current = snippets[index]
+  if (!current) return failure(snippets, 'not-found')
+  const snippet: Snippet = {
+    ...current,
+    label: normalized.label,
+    body: normalized.body,
+    updatedAt: options.now ?? Date.now(),
+  }
+  const next = [...snippets]
+  next[index] = snippet
+  return { ok: true, snippets: next, snippet }
+}
+
+export function deleteSnippet(snippets: readonly Snippet[], id: string): SnippetMutationResult {
+  if (!snippets.some((snippet) => snippet.id === id)) return failure(snippets, 'not-found')
+  return { ok: true, snippets: snippets.filter((snippet) => snippet.id !== id) }
+}
+
+function storedSnippet(value: unknown): Snippet | null {
+  if (!value || typeof value !== 'object') return null
+  const item = value as Partial<Snippet>
+  if (
+    typeof item.id !== 'string' || !item.id ||
+    typeof item.label !== 'string' ||
+    typeof item.body !== 'string' ||
+    typeof item.createdAt !== 'number' || !Number.isFinite(item.createdAt) ||
+    typeof item.updatedAt !== 'number' || !Number.isFinite(item.updatedAt)
+  ) return null
+  const body = normalizedBody(item.body)
+  if ('error' in body) return null
+  return {
+    id: item.id,
+    label: normalizedLabel(item.label, body.value),
+    body: body.value,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  }
+}
+
+export function parseSnippets(raw: string | null | undefined): Snippet[] {
+  if (!raw) return []
+  try {
+    const value: unknown = JSON.parse(raw)
+    if (!Array.isArray(value)) return []
+    const result: Snippet[] = []
+    const bodies = new Set<string>()
+    const ids = new Set<string>()
+    for (const item of value) {
+      const snippet = storedSnippet(item)
+      if (!snippet || bodies.has(snippet.body) || ids.has(snippet.id)) continue
+      result.push(snippet)
+      bodies.add(snippet.body)
+      ids.add(snippet.id)
+      if (result.length >= MAX_SNIPPETS) break
+    }
+    return result
+  } catch {
+    return []
+  }
+}
+
+export function serializeSnippets(snippets: readonly Snippet[]): string {
+  return JSON.stringify(snippets.map((snippet) => ({
+    id: snippet.id,
+    label: snippet.label,
+    body: snippet.body,
+    createdAt: snippet.createdAt,
+    updatedAt: snippet.updatedAt,
+  })))
+}
+
+function clampIndex(value: number, length: number): number | null {
+  if (!Number.isFinite(value)) return null
+  return Math.min(length, Math.max(0, Math.trunc(value)))
+}
+
+export function canInsertSnippet({ composing }: { composing: boolean }): boolean {
+  return !composing
+}
+
+function selectionRange(
+  textLength: number,
+  selectionStart: number | null,
+  selectionEnd: number | null,
+): [number, number] {
+  if (selectionStart === null || selectionEnd === null) return [textLength, textLength]
+  const start = clampIndex(selectionStart, textLength)
+  const end = clampIndex(selectionEnd, textLength)
+  if (start === null || end === null) return [textLength, textLength]
+  return start <= end ? [start, end] : [end, start]
+}
+
+export function insertSnippetAtCursor(
+  currentText: string,
+  selectionStart: number | null,
+  selectionEnd: number | null,
+  snippetBody: string,
+): { text: string; caret: number } {
+  const [start, end] = selectionRange(currentText.length, selectionStart, selectionEnd)
+  const body = snippetBody.replace(/\r\n?|\n/g, ' ').trim()
+  const left = currentText.slice(0, start)
+  const right = currentText.slice(end)
+  if (!body) return { text: currentText, caret: start }
+
+  const leftChar = left.at(-1)
+  const rightChar = right.at(0)
+  const bodyFirst = body.at(0)
+  const bodyLast = body.at(-1)
+  const isAsciiWordOrTag = (char: string | undefined) => !!char && /^[A-Za-z0-9#]$/.test(char)
+  const needsLeftSpace = Boolean(
+    isAsciiWordOrTag(leftChar) && isAsciiWordOrTag(bodyFirst) && leftChar !== '#',
+  )
+  const needsRightSpace = Boolean(
+    rightChar === '#'
+      ? bodyLast !== '#' && !/\s/.test(bodyLast ?? '')
+      : isAsciiWordOrTag(rightChar) && isAsciiWordOrTag(bodyLast) && bodyLast !== '#',
+  )
+  const insertion = `${needsLeftSpace ? ' ' : ''}${body}${needsRightSpace ? ' ' : ''}`
+  return { text: `${left}${insertion}${right}`, caret: start + insertion.length }
+}

@@ -4,16 +4,21 @@ import type { ImportSummary } from '../domain/import'
 import { toJSON, toMarkdown } from '../domain/export'
 import { CaptureNotificationSetting } from './CaptureNotificationSetting'
 import { SummarySheet } from './SummarySheet'
+import { SnippetManagerSheet, type SnippetManagerSheetProps } from './SnippetManagerSheet'
 import { TagManagerSheet, type TagManagerSheetProps } from './TagManagerSheet'
 
 interface MenuSheetProps {
   open: boolean
   entries: readonly Entry[]
+  snippets: SnippetManagerSheetProps['snippets']
   onClose: () => void
   onClearAll: () => Promise<void>
   onOpenStats: () => void
   onImportBackup: (text: string) => Promise<ImportSummary>
   onRenameTag: TagManagerSheetProps['onRenameTag']
+  onAddSnippet: SnippetManagerSheetProps['onAdd']
+  onUpdateSnippet: SnippetManagerSheetProps['onUpdate']
+  onDeleteSnippet: SnippetManagerSheetProps['onDelete']
 }
 
 type ImportResult = { kind: 'ok'; summary: ImportSummary } | { kind: 'error'; message: string }
@@ -41,18 +46,23 @@ function minuteStamp(): string {
 export function MenuSheet({
   open,
   entries,
+  snippets,
   onClose,
   onClearAll,
   onOpenStats,
   onImportBackup,
   onRenameTag,
+  onAddSnippet,
+  onUpdateSnippet,
+  onDeleteSnippet,
 }: MenuSheetProps) {
   const [confirming, setConfirming] = useState(false)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [importing, setImporting] = useState(false)
-  const [sheet, setSheet] = useState<'summary' | 'tags' | null>(null)
+  const [sheet, setSheet] = useState<'summary' | 'tags' | 'snippets' | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const tagManagerButton = useRef<HTMLButtonElement>(null)
+  const snippetManagerButton = useRef<HTMLButtonElement>(null)
 
   if (!open) return null
 
@@ -80,6 +90,21 @@ export function MenuSheet({
           setSheet(null)
           onClose()
         }}
+      />
+    )
+  }
+
+  if (sheet === 'snippets') {
+    return (
+      <SnippetManagerSheet
+        snippets={snippets}
+        onClose={() => {
+          setSheet(null)
+          requestAnimationFrame(() => snippetManagerButton.current?.focus())
+        }}
+        onAdd={onAddSnippet}
+        onUpdate={onUpdateSnippet}
+        onDelete={onDeleteSnippet}
       />
     )
   }
@@ -132,6 +157,16 @@ export function MenuSheet({
           >
             标签管理
             <span className="text-[12px] text-[#5d5d64]">重命名 · 合并</span>
+          </button>
+
+          <button
+            type="button"
+            ref={snippetManagerButton}
+            onClick={() => setSheet('snippets')}
+            className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+          >
+            常用片段
+            <span className="text-[12px] text-[#5d5d64]">每日站会 · 常用标签</span>
           </button>
 
           <button

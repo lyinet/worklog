@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest'
+import {
+  addSnippet,
+  canInsertSnippet,
+  deleteSnippet,
+  insertSnippetAtCursor,
+  MAX_SNIPPETS,
+  MAX_SNIPPET_BODY_LENGTH,
+  MAX_SNIPPET_LABEL_LENGTH,
+  parseSnippets,
+  serializeSnippets,
+  updateSnippet,
+  type Snippet,
+} from './snippets'
+
+function snippet(id: string, body = id, changes: Partial<Snippet> = {}): Snippet {
+  return { id, label: body, body, createdAt: 1, updatedAt: 1, ...changes }
+}
+
+describe('snippets', () => {
+  it('新增时去首尾空白，空名称回退到第一行并截断名称', () => {
+    const result = addSnippet([], {
+      label: `  ${'很长的名称'.repeat(20)}  `,
+      body: '  每日站会\n昨天完成了什么  ',
+    }, { now: 10, makeId: () => 'one' })
+    expect(result.ok).toBe(true)
+    expect(result.snippet).toMatchObject({
+      id: 'one', body: '每日站会\n昨天完成了什么', createdAt: 10, updatedAt: 10,
+    })
+    expect(result.snippet?.label).toHaveLength(MAX_SNIPPET_LABEL_LENGTH)
+
+    const fallback = addSnippet([], { body: '  站会同步\n下一行' }, { makeId: () => 'two' })
+    expect(fallback.snippet?.label).toBe('站会同步')
+  })
+
+  it('拒绝空内容、过长内容、重复内容和超过数量上限', () => {
+    expect(addSnippet([], { body: '   ' }).error).toBe('empty-body')
+    expect(addSnippet([], { body: 'x'.repeat(MAX_SNIPPET_BODY_LENGTH + 1) }).error).toBe('body-too-long')
+
+    const first = snippet('one', '同一内容')
+    expect(addSnippet([first], { body: '  同一内容  ' }).error).toBe('duplicate-body')
+    const full = Array.from({ length: MAX_SNIPPETS }, (_, index) => snippet(String(index)))
+    expect(addSnippet(full, { body: '新增' }).error).toBe('limit-reached')
+  })
+
+  it('编辑保留 id 和创建时间，禁止改成重复内容，删除返回新列表', () => {
+    const initial = [snippet('one', '原内容'), snippet('two', '另一内容')]
+    const updated = updateSnippet(initial, 'one', { body: '  新内容  ' }, { now: 20 })
+    expect(updated.ok).toBe(true)
+    expect(updated.snippets).toEqual([
+      snippet('one', '新内容', { label: '新内容', updatedAt: 20 }),
+      initial[1],
+    ])
+    expect(initial[0]?.body).toBe('原内容')
+    expect(updateSnippet(initial, 'one', { body: '另一内容' }).error).toBe('duplicate-body')
+    expect(updateSnippet(initial, 'missing', { body: '新内容' }).error).toBe('not-found')
+
+    const deleted = deleteSnippet(initial, 'one')
+    expect(deleted.ok).toBe(true)
+    expect(deleted.snippets).toEqual([initial[1]])
+    expect(initial).toHaveLength(2)
+    expect(deleteSnippet(initial, 'missing').error).toBe('not-found')
+  })
+
+  it('解析损坏内容安全回退，丢弃坏元素、重复内容并限制数量', () => {
+    expect(parseSnippets('{bad')).toEqual([])
+    expect(parseSnippets(JSON.stringify({ id: 'one' }))).toEqual([])
+    const raw = JSON.stringify([
+      { id: 'bad', label: '坏', body: 1, createdAt: 1, updatedAt: 1 },
+      { id: 'one', label: '', body: '  保留  ', createdAt: 1, updatedAt: 2 },
+      { id: 'two', label: '重复', body: '保留', createdAt: 3, updatedAt: 3 },
+      { id: 'three', label: '超长', body: 'x'.repeat(MAX_SNIPPET_BODY_LENGTH + 1), createdAt: 1, updatedAt: 1 },
+      { id: 'one', label: '重复 id', body: '别的', createdAt: 4, updatedAt: 4 },
+    ])
+    expect(parseSnippets(raw)).toEqual([
+      { id: 'one', label: '保留', body: '保留', createdAt: 1, updatedAt: 2 },
+    ])
+
+    const many = Array.from({ length: MAX_SNIPPETS + 2 }, (_, index) => ({
+      id: String(index), label: '', body: String(index), createdAt: index, updatedAt: index,
+    }))
+    expect(parseSnippets(JSON.stringify(many))).toHaveLength(MAX_SNIPPETS)
+  })
+
+  it('序列化是稳定字段顺序，序列化后可往返', () => {
+    const values = [snippet('one', '内容', { label: '名称', createdAt: 10, updatedAt: 11 })]
+    const serialized = serializeSnippets(values)
+    expect(serialized).toBe('[{"id":"one","label":"名称","body":"内容","createdAt":10,"updatedAt":11}]')
+    expect(parseSnippets(serialized)).toEqual(values)
+  })
+
+  it('组合输入期间禁止插入，组合结束后允许插入', () => {
+    expect(canInsertSnippet({ composing: true })).toBe(false)
+    expect(canInsertSnippet({ composing: false })).toBe(true)
+  })
+})
+
+describe('insertSnippetAtCursor', () => {
+  it('在开头、中间、末尾插入并把光标放在片段之后', () => {
+    expect(insertSnippetAtCursor('原文', 0, 0, '开头')).toEqual({ text: '开头原文', caret: 2 })
+    expect(insertSnippetAtCursor('甲乙', 1, 1, '中')).toEqual({ text: '甲中乙', caret: 2 })
+    expect(insertSnippetAtCursor('原文', 2, 2, '末尾')).toEqual({ text: '原文末尾', caret: 4 })
+  })
+
+  it('替换选区，开头和末尾选区安全处理', () => {
+    expect(insertSnippetAtCursor('hello world', 6, 11, 'there')).toEqual({ text: 'hello there', caret: 11 })
+    expect(insertSnippetAtCursor('abcdef', 5, 2, 'X')).toEqual({ text: 'ab X f', caret: 5 })
+    expect(insertSnippetAtCursor('abc', 0, 1, 'x')).toEqual({ text: 'x bc', caret: 2 })
+    expect(insertSnippetAtCursor('abc', 2, 3, 'x')).toEqual({ text: 'ab x', caret: 4 })
+  })
+
+  it('null 选区追加到末尾，越界夹紧，NaN 安全处理', () => {
+    expect(insertSnippetAtCursor('abc', null, null, 'x')).toEqual({ text: 'abc x', caret: 5 })
+    expect(insertSnippetAtCursor('abc', 99, 99, 'x')).toEqual({ text: 'abc x', caret: 5 })
+    expect(insertSnippetAtCursor('abc', -99, -99, 'x')).toEqual({ text: 'x abc', caret: 2 })
+    expect(insertSnippetAtCursor('abc', Number.NaN, 1, 'x')).toEqual({ text: 'abc x', caret: 5 })
+    expect(insertSnippetAtCursor('abc', 1, Number.NaN, 'x')).toEqual({ text: 'abc x', caret: 5 })
+  })
+
+  it('把各种换行各自转成一个空格，中文边界不补空格', () => {
+    expect(insertSnippetAtCursor('前后', 1, 1, ' 一\r\n\r二\n三 ')).toEqual({ text: '前一  二 三后', caret: 7 })
+    expect(insertSnippetAtCursor('前 ', 2, 2, '后')).toEqual({ text: '前 后', caret: 3 })
+    expect(insertSnippetAtCursor('你好', 1, 1, '世界')).toEqual({ text: '你世界好', caret: 3 })
+  })
+
+  it('只在 ASCII 字母数字和标签边界补空格，保留原有标签', () => {
+    expect(insertSnippetAtCursor('hello', 5, 5, 'world')).toEqual({ text: 'hello world', caret: 11 })
+    expect(insertSnippetAtCursor('hello #', 7, 7, 'tag')).toEqual({ text: 'hello #tag', caret: 10 })
+    expect(insertSnippetAtCursor('hello', 5, 5, '#tag')).toEqual({ text: 'hello #tag', caret: 10 })
+    expect(insertSnippetAtCursor('#标签', 0, 0, '片段')).toEqual({ text: '片段 #标签', caret: 3 })
+    expect(insertSnippetAtCursor('左边右边', 2, 4, '中')).toEqual({ text: '左边中', caret: 3 })
+  })
+})
