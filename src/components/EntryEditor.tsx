@@ -9,12 +9,16 @@ interface EntryEditorProps {
   busy: boolean
   onSave: (text: string) => void
   onCancel: () => void
+  onDraftChange?: (text: string) => void
+  restored?: boolean
 }
 
-export function EntryEditor({ initialText, rankedTags, busy, onSave, onCancel }: EntryEditorProps) {
+export function EntryEditor({
+  initialText, rankedTags, busy, onSave, onCancel, onDraftChange, restored = false,
+}: EntryEditorProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const { text, inputProps, listProps, onBlur } = useTagSuggest({
-    mode: 'edit', initialText, rankedTags, inputRef, onSave, onCancel,
+    mode: 'edit', initialText, rankedTags, inputRef, onDraftChange, onSave, onCancel,
   })
 
   return (
@@ -25,6 +29,7 @@ export function EntryEditor({ initialText, rankedTags, busy, onSave, onCancel }:
         if (!e.currentTarget.contains(e.relatedTarget)) onBlur(e)
       }}
     >
+      {restored && <p className="mb-2 text-[12px] text-[#7ee2a8]">已恢复未保存的修改</p>}
       <textarea
         ref={inputRef}
         {...inputProps}

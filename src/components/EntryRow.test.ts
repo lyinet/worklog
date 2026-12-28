@@ -2,7 +2,8 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { Entry } from '../domain/types'
-import { EntryRow } from './EntryRow'
+import type { EditDraftStorage } from '../storage/editDraft'
+import { EntryRow, clearEditDraftForEntry, persistEntryEditDraft } from './EntryRow'
 import { EntryRowActions } from './EntryRowActions'
 
 const now = new Date(2026, 2, 4, 12).getTime()
@@ -61,5 +62,49 @@ describe('EntryRow 多选模式', () => {
     expect(html).toContain('选择记录')
     expect(html).not.toContain('复制为新记录')
     expect(html).not.toContain('操作')
+  })
+})
+
+function draftStorage(): EditDraftStorage {
+  const values = new Map<string, string>()
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  }
+}
+
+describe('编辑草稿同步', () => {
+  const original = entry('已保存\r\n正文')
+
+  it('编辑文本不同于已保存正文时保存原文草稿', () => {
+    const storage = draftStorage()
+
+    persistEntryEditDraft(original, '  新修改\n第二行  ', storage)
+
+    expect(JSON.parse(storage.getItem('worklog.editDraft.v1')!)).toEqual({
+      entryId: original.id, text: '  新修改\n第二行  ',
+    })
+  })
+
+  it('改回归一化后的已保存正文时只清除本记录草稿', () => {
+    const storage = draftStorage()
+    persistEntryEditDraft(original, '新修改', storage)
+
+    persistEntryEditDraft(original, '已保存\n正文', storage)
+
+    expect(storage.getItem('worklog.editDraft.v1')).toBeNull()
+  })
+
+  it('清除或保存成功时不会误删另一条记录的草稿', () => {
+    const storage = draftStorage()
+    persistEntryEditDraft(original, '新修改', storage)
+
+    expect(clearEditDraftForEntry('other', storage)).toBe(false)
+    expect(JSON.parse(storage.getItem('worklog.editDraft.v1')!)).toEqual({
+      entryId: original.id, text: '新修改',
+    })
+    expect(clearEditDraftForEntry(original.id, storage)).toBe(true)
+    expect(storage.getItem('worklog.editDraft.v1')).toBeNull()
   })
 })

@@ -55,20 +55,20 @@ export interface UseEntries {
   error: string | null
   add: (text: string, source?: NotificationEntrySource) => Promise<Entry | null>
   duplicate: (id: string) => Promise<Entry | null>
-  update: (id: string, text: string) => Promise<void>
+  update: (id: string, text: string) => Promise<boolean>
   togglePin: (id: string) => Promise<void>
   renameTag: (sourceTag: string, targetTag: string) => Promise<TagRenamePreview>
   batchUpdateTag: (ids: readonly string[], mode: BatchTagMode, rawTag: string) => Promise<BatchCounts>
   batchSetPinned: (ids: readonly string[], pinned: boolean) => Promise<BatchCounts>
   /** 删除：先隐藏 + 写墓碑，5 秒内可撤销，不立刻落库删除。 */
-  remove: (id: string) => Promise<void>
+  remove: (id: string) => Promise<number>
   /** 返回实际隐藏的记录数，未命中或写入失败时返回 0。 */
   removeMany: (ids: readonly string[]) => Promise<number>
   /** 撤销当前窗口内的全部记录，原样恢复。 */
   undoRemove: () => Promise<void>
   /** 当前可撤销的窗口，null 表示没有。 */
   pendingRemoval: RemovalWindow | null
-  clearAll: () => Promise<void>
+  clearAll: () => Promise<boolean>
   pendingClear: ClearUndoWindow | null
   undoClear: () => Promise<void>
   /** 只读预览，解析或结构错误交给菜单显示。 */
@@ -252,15 +252,17 @@ export function useEntries(store: EntryStore): UseEntries {
     (id: string, change: (entry: Entry) => Entry) =>
       writer.run(async () => {
         const current = state.current.entries.find((e) => e.id === id)
-        if (!current) return
+        if (!current) return false
         const next = change(current)
         replaceEntry(next)
         try {
           await store.put(next)
           if (mounted.current) setError(null)
+          return true
         } catch (cause) {
           replaceEntry(current)
           fail(cause)
+          return false
         }
       }),
     [store, writer],
@@ -272,7 +274,7 @@ export function useEntries(store: EntryStore): UseEntries {
   )
 
   const togglePin = useCallback(
-    (id: string) => changeEntry(id, toggleEntryPin),
+    async (id: string) => { await changeEntry(id, toggleEntryPin) },
     [changeEntry],
   )
 
@@ -337,7 +339,7 @@ export function useEntries(store: EntryStore): UseEntries {
   )
 
   const remove = useCallback(async (id: string) => {
-    await removeMany([id])
+    return removeMany([id])
   }, [removeMany])
 
   const undoRemove = useCallback(async () => {
@@ -347,7 +349,7 @@ export function useEntries(store: EntryStore): UseEntries {
   const clearAll = useCallback(
     () => writer.run(async () => {
       const current = state.current
-      if (!current.entries.length) return
+      if (!current.entries.length) return false
       // 只复制可见记录。成功清空会连同待删除窗口里的墓碑一起永久删除。
       const snapshot = current.entries.map(entry => ({ ...entry, tags: [...entry.tags] }))
       publish({ entries: [], pending: null })
@@ -356,9 +358,9 @@ export function useEntries(store: EntryStore): UseEntries {
       } catch (cause) {
         publish(current)
         fail(cause)
-        return
+        return false
       }
-      if (!mounted.current) return
+      if (!mounted.current) return true
       discardClear()
       const pending = { count: snapshot.length, deadline: Date.now() + CLEAR_UNDO_WINDOW_MS }
       const timer = setTimeout(() => {
@@ -367,6 +369,7 @@ export function useEntries(store: EntryStore): UseEntries {
       clearSnapshot.current = { entries: snapshot, window: pending, timer }
       setPendingClear(pending)
       setError(null)
+      return true
     }),
     [store, writer, discardClear],
   )

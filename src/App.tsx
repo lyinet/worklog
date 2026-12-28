@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BackupImportResult } from './components/BackupImportResult'
 import { BatchTagBar, formatBatchPinFeedback } from './components/BatchTagBar'
 import { CaptureBar } from './components/CaptureBar'
@@ -26,12 +26,14 @@ import { escapeTarget, matchShortcut } from './domain/shortcuts'
 import { computeStats, summarize } from './domain/stats'
 import { formatSelectedEntriesMarkdown } from './domain/summary'
 import { rankTagSuggestions } from './domain/tagSuggest'
+import { decideEditDraftRecovery } from './domain/editDraftRecovery'
 import { useEntries } from './state/useEntries'
 import { useFilterPresets } from './state/useFilterPresets'
 import { useImportUndo } from './state/useImportUndo'
 import { useNotificationReplies } from './state/useNotificationReplies'
 import { useSnippets } from './state/useSnippets'
 import { createStore } from './storage/idb'
+import { clearEditDraft, loadEditDraft } from './storage/editDraft'
 import { MemoryStore } from './storage/types'
 
 /** 原生壳里手动拉起软键盘；浏览器里什么都不做。 */
@@ -119,6 +121,8 @@ export default function App() {
   const [batchFeedback, setBatchFeedback] = useState<{ message: string; error: boolean } | null>(null)
   const [batchBusy, setBatchBusy] = useState(false)
   const batchBusyRef = useRef(false)
+  const [restoredEdit, setRestoredEdit] = useState<{ entryId: string; text: string } | null>(null)
+  const editRecoveryChecked = useRef(false)
   // 仅开发期：?stats=1 直接展开统计面板，方便截图自查
   const [statsOpen, setStatsOpen] = useState(
     () => import.meta.env.DEV && new URLSearchParams(window.location.search).has('stats'),
@@ -136,6 +140,34 @@ export default function App() {
   const groups = useMemo(() => groupByDay(filtered), [filtered])
   const hasFilter = hasActiveFilters(filters)
   const highlightQuery = searching && filters.query.trim() ? filters.query : ''
+
+  useEffect(() => {
+    if (status !== 'ready' || editRecoveryChecked.current) return
+    editRecoveryChecked.current = true
+    const decision = decideEditDraftRecovery(loadEditDraft(), entries, visibleIds)
+    if (decision.kind === 'drop') clearEditDraft()
+    else if (decision.kind === 'restore') setRestoredEdit(decision)
+  }, [entries, status, visibleIds])
+
+  const handleRestoredEdit = useCallback((id: string) => {
+    setRestoredEdit((current) => current?.entryId === id ? null : current)
+  }, [])
+
+  function clearDraftIfOwnedBy(id: string) {
+    if (loadEditDraft()?.entryId === id) clearEditDraft()
+  }
+
+  async function handleDelete(id: string) {
+    if (await remove(id) > 0) clearDraftIfOwnedBy(id)
+  }
+
+  async function handleClearAll() {
+    const clearedIds = new Set(entries.map((entry) => entry.id))
+    if (await clearAll()) {
+      const draft = loadEditDraft()
+      if (draft && clearedIds.has(draft.entryId)) clearEditDraft()
+    }
+  }
 
   useEffect(() => {
     // 乐观更新可能让记录暂时不符合筛选，等写入完成再清理，失败时仍可重试。
@@ -234,8 +266,11 @@ export default function App() {
 
   function handleDeleteSelected() {
     return runBatch(async () => {
-      const removed = await removeMany(selectedIds)
+      const ids = selectedIds
+      const removed = await removeMany(ids)
       if (removed === 0) return null
+      const draft = loadEditDraft()
+      if (draft && ids.includes(draft.entryId)) clearEditDraft()
       closeSelection()
     }, '未能删除所选记录，请重试。')
   }
@@ -410,7 +445,7 @@ export default function App() {
             onUpdate={update}
             onTogglePin={togglePin}
             onDuplicate={handleDuplicate}
-            onDelete={remove}
+            onDelete={handleDelete}
             highlightQuery={highlightQuery}
             onTagClick={(tag) => {
               setSearching(true)
@@ -420,6 +455,8 @@ export default function App() {
             selectionMode={selectionMode}
             selectedIds={selectedIdSet}
             onToggleSelect={toggleEntrySelection}
+            restoredEdit={restoredEdit ?? undefined}
+            onRestoredEdit={handleRestoredEdit}
           />
         )}
       </main>
@@ -479,7 +516,7 @@ export default function App() {
         snippets={snippets.snippets}
         filterPresets={filterPresets.presets}
         onClose={() => setMenuOpen(false)}
-        onClearAll={clearAll}
+        onClearAll={handleClearAll}
         onPreviewBackup={previewBackup}
         onImportBackup={backup.confirm}
         importFeedback={backup.feedback}

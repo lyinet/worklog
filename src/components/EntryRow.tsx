@@ -3,6 +3,12 @@ import { isEntryPinned } from '../domain/entries'
 import type { TagSuggestion } from '../domain/tagSuggest'
 import type { Entry } from '../domain/types'
 import { formatClock } from '../domain/time'
+import {
+  clearEditDraft,
+  loadEditDraft,
+  saveEditDraft,
+  type EditDraftStorage,
+} from '../storage/editDraft'
 import { EntryEditor } from './EntryEditor'
 import { EntryRowActions } from './EntryRowActions'
 import { RichText } from './RichText'
@@ -10,7 +16,7 @@ import { RichText } from './RichText'
 interface EntryRowProps {
   entry: Entry
   rankedTags: readonly TagSuggestion[]
-  onUpdate: (id: string, text: string) => Promise<void>
+  onUpdate: (id: string, text: string) => Promise<boolean | void>
   onTogglePin: (id: string) => Promise<void>
   onDuplicate: (id: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
@@ -19,11 +25,28 @@ interface EntryRowProps {
   selectionMode?: boolean
   selected?: boolean
   onToggleSelect?: (id: string) => void
+  restoredEdit?: { entryId: string; text: string }
+  onRestoredEdit?: (id: string) => void
 }
 
 // textarea 的 value 和 selectionStart 都按单个换行符计，导入的 CRLF 也要对齐。
 function editorText(entry: Entry) {
   return entry.text.replace(/\r\n?/g, '\n')
+}
+
+export function persistEntryEditDraft(
+  entry: Entry,
+  text: string,
+  storage?: EditDraftStorage,
+): void {
+  const current = loadEditDraft(storage)
+  if (text !== editorText(entry)) saveEditDraft({ entryId: entry.id, text }, storage)
+  else if (current?.entryId === entry.id) clearEditDraft(storage)
+}
+
+export function clearEditDraftForEntry(entryId: string, storage?: EditDraftStorage): boolean {
+  if (loadEditDraft(storage)?.entryId !== entryId) return false
+  return clearEditDraft(storage)
 }
 
 export function useEntryActions(entry: Entry, onUpdate: EntryRowProps['onUpdate'], onSaved: () => void) {
@@ -46,7 +69,10 @@ export function useEntryActions(entry: Entry, onUpdate: EntryRowProps['onUpdate'
   function save(draft: string) {
     return runAction(async (id) => {
       const text = draft.trim()
-      if (text && text !== editorText(entry).trim()) await onUpdate(id, draft)
+      if (text && text !== editorText(entry).trim()) {
+        const saved = await onUpdate(id, draft)
+        if (saved === false) return
+      }
       onSaved()
     })
   }
@@ -66,16 +92,50 @@ export function EntryRow({
   selectionMode = false,
   selected = false,
   onToggleSelect,
+  restoredEdit,
+  onRestoredEdit,
 }: EntryRowProps) {
-  const [mode, setMode] = useState<'view' | 'edit' | 'delete'>('view')
+  const restoredForThisEntry = restoredEdit?.entryId === entry.id
+  const [mode, setMode] = useState<'view' | 'edit' | 'delete'>(
+    restoredForThisEntry ? 'edit' : 'view',
+  )
   const [expanded, setExpanded] = useState(false)
-  const { busy, runAction, save } = useEntryActions(entry, onUpdate, () => setMode('view'))
+  const [restoredNotice, setRestoredNotice] = useState(restoredForThisEntry)
+  // 行在恢复决定之前就已挂载（首次渲染时 restoredEdit 还是 null），所以恢复要在 effect 里进入编辑，
+  // 并把草稿文本存在行内，避免 App 清掉 restoredEdit 后编辑框退回已保存正文。
+  const [restoredText, setRestoredText] = useState<string | null>(
+    restoredForThisEntry && restoredEdit ? restoredEdit.text : null,
+  )
+  const restoreHandled = useRef(false)
+  const clearDraftForEntry = () => {
+    clearEditDraftForEntry(entry.id)
+  }
+  const persistDraft = (text: string) => {
+    persistEntryEditDraft(entry, text)
+  }
+  const { busy, runAction, save } = useEntryActions(entry, onUpdate, () => {
+    clearDraftForEntry()
+    setRestoredNotice(false)
+    setRestoredText(null)
+    setMode('view')
+  })
   const pinned = isEntryPinned(entry)
+
+  useEffect(() => {
+    if (!restoredForThisEntry || restoreHandled.current) return
+    restoreHandled.current = true
+    if (restoredEdit) setRestoredText(restoredEdit.text)
+    setRestoredNotice(true)
+    setMode('edit')
+    onRestoredEdit?.(entry.id)
+  }, [entry.id, onRestoredEdit, restoredEdit, restoredForThisEntry])
 
   useEffect(() => {
     if (selectionMode) {
       setMode('view')
       setExpanded(false)
+      setRestoredNotice(false)
+      setRestoredText(null)
     }
   }, [selectionMode])
 
@@ -114,11 +174,18 @@ export function EntryRow({
   if (mode === 'edit') {
     return (
       <EntryEditor
-        initialText={editorText(entry)}
+        initialText={restoredText ?? editorText(entry)}
         rankedTags={rankedTags}
         busy={busy}
         onSave={save}
-        onCancel={() => setMode('view')}
+        onCancel={() => {
+          clearDraftForEntry()
+          setRestoredNotice(false)
+          setRestoredText(null)
+          setMode('view')
+        }}
+        onDraftChange={persistDraft}
+        restored={restoredNotice}
       />
     )
   }
@@ -177,6 +244,8 @@ export function EntryRow({
           busy={busy}
           onTogglePin={() => void runAction(onTogglePin)}
           onEdit={() => {
+            const current = loadEditDraft()
+            if (current?.entryId !== entry.id) clearEditDraftForEntry(current?.entryId ?? '')
             setExpanded(false)
             setMode('edit')
           }}

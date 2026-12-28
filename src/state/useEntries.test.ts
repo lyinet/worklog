@@ -33,6 +33,28 @@ async function loadEntries(store: EntryStore) {
   return api
 }
 
+describe('useEntries 编辑结果', () => {
+  it('更新成功返回 true，记录不存在返回 false，写入失败也返回 false', async () => {
+    const store = new MemoryStore()
+    await store.put(records[0]!)
+    const api = await loadEntries(store)
+
+    expect(await api.update('missing', '不存在')).toBe(false)
+    expect(await api.update('a', '已保存')).toBe(true)
+    vi.spyOn(store, 'put').mockRejectedValueOnce(new Error('写入失败'))
+    expect(await api.update('a', '写不进去')).toBe(false)
+    expect((await store.all()).find((entry) => entry.id === 'a')?.text).toBe('已保存')
+  })
+
+  it('togglePin 仍返回 void', async () => {
+    const store = new MemoryStore()
+    await store.put(records[0]!)
+    const api = await loadEntries(store)
+
+    expect(await api.togglePin('a')).toBeUndefined()
+  })
+})
+
 describe('useEntries 批量删除', () => {
   it('写墓碑失败返回 0，保留原文，下一次操作能读到库中新增的记录', async () => {
     const store = new MemoryStore()

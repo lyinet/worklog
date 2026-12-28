@@ -39,6 +39,13 @@ describe('编辑框和记录栏', () => {
     expect(html).not.toContain('复制为新记录')
   })
 
+  it('恢复编辑时保留恢复提示', () => {
+    const html = renderToStaticMarkup(createElement(EntryEditor, {
+      initialText, rankedTags, busy: false, onSave: vi.fn(), onCancel: vi.fn(), restored: true,
+    }))
+    expect(html).toContain('已恢复未保存的修改')
+  })
+
   it('记录栏仍是单行 combobox，初始空草稿不能提交', () => {
     const html = renderToStaticMarkup(createElement(CaptureBar, {
       rankedTags, inputRef: { current: null }, onAdd: vi.fn(),
@@ -368,7 +375,7 @@ describe('保存编辑', () => {
     id: 'a', text: '原文 #app', tags: ['app'], createdAt: 10, updatedAt: 20, pinned: true,
   }
 
-  function renderSave(onUpdate: (id: string, text: string) => Promise<void>, original = entry) {
+  function renderSave(onUpdate: (id: string, text: string) => Promise<boolean | void>, original = entry) {
     const onSaved = vi.fn()
     let save: ReturnType<typeof useEntryActions>['save']
     function Probe() {
@@ -415,5 +422,15 @@ describe('保存编辑', () => {
     await save('修改')
     expect(onUpdate).toHaveBeenCalledTimes(2)
     expect(onSaved).toHaveBeenCalledOnce()
+  })
+
+  it('更新返回 false 时不退出编辑，保留输入以便重试', async () => {
+    const onUpdate = vi.fn().mockResolvedValue(false)
+    const { save, onSaved } = renderSave(onUpdate)
+
+    await save('修改')
+
+    expect(onSaved).not.toHaveBeenCalled()
+    expect(onUpdate).toHaveBeenCalledWith(entry.id, '修改')
   })
 })

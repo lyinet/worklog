@@ -16,7 +16,7 @@ interface TimelineProps {
   ref?: Ref<TimelineHandle>
   groups: DayGroup<Entry>[]
   rankedTags: readonly TagSuggestion[]
-  onUpdate: (id: string, text: string) => Promise<void>
+  onUpdate: (id: string, text: string) => Promise<boolean | void>
   onTogglePin: (id: string) => Promise<void>
   onDuplicate: (id: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
@@ -26,6 +26,8 @@ interface TimelineProps {
   selectionMode?: boolean
   selectedIds?: ReadonlySet<string>
   onToggleSelect?: (id: string) => void
+  restoredEdit?: { entryId: string; text: string }
+  onRestoredEdit?: (id: string) => void
 }
 
 export function Timeline({
@@ -42,6 +44,8 @@ export function Timeline({
   selectionMode = false,
   selectedIds = new Set<string>(),
   onToggleSelect,
+  restoredEdit,
+  onRestoredEdit,
 }: TimelineProps) {
   const { copy, feedback } = useCopyFeedback(1800)
   const { jump, jumpToDay, clear } = useMemo(createEntryJump, [])
@@ -124,6 +128,8 @@ export function Timeline({
                   selectionMode={selectionMode}
                   selected={selectedIds.has(entry.id)}
                   onToggleSelect={onToggleSelect}
+                  restoredEdit={restoredEdit}
+                  onRestoredEdit={onRestoredEdit}
                 />
               </div>
             ))}

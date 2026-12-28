@@ -73,7 +73,13 @@ type TagSuggestOptions = {
   rankedTags: readonly TagSuggestion[]
 } & (
   | { mode: 'capture'; initialText?: () => string; onDraftChange?: (text: string) => void }
-  | { mode: 'edit'; initialText: string; onSave: (text: string) => void; onCancel: () => void }
+  | {
+      mode: 'edit'
+      initialText: string
+      onDraftChange?: (text: string) => void
+      onSave: (text: string) => void
+      onCancel: () => void
+    }
 )
 
 export function useTagSuggest(options: TagSuggestOptions) {
@@ -106,7 +112,7 @@ export function useTagSuggest(options: TagSuggestOptions) {
   // 手动输入和程序插入都更新草稿。提交时的 clearDraft 只清空界面。
   function updateDraft(next: string) {
     setText(next)
-    if (mode === 'capture') options.onDraftChange?.(next)
+    options.onDraftChange?.(next)
   }
 
   /** 等受控输入框写入新值后再恢复光标。语音和快捷标签默认移到末尾。 */
