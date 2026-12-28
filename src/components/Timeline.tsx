@@ -23,6 +23,9 @@ interface TimelineProps {
   onTagClick: (tag: string) => void
   onTryRecord: () => void
   highlightQuery?: string
+  selectionMode?: boolean
+  selectedIds?: ReadonlySet<string>
+  onToggleSelect?: (id: string) => void
 }
 
 export function Timeline({
@@ -36,6 +39,9 @@ export function Timeline({
   onTagClick,
   onTryRecord,
   highlightQuery = '',
+  selectionMode = false,
+  selectedIds = new Set<string>(),
+  onToggleSelect,
 }: TimelineProps) {
   const { copy, feedback } = useCopyFeedback(1800)
   const { jump, jumpToDay, clear } = useMemo(createEntryJump, [])
@@ -63,12 +69,14 @@ export function Timeline({
   return (
     <div className="space-y-1">
       <DayJumpBar groups={groups} onJump={jumpToDay} />
-      <PinnedStrip
-        groups={groups}
-        onJump={jump}
-        onTogglePin={onTogglePin}
-        highlightQuery={highlightQuery}
-      />
+      {!selectionMode && (
+        <PinnedStrip
+          groups={groups}
+          onJump={jump}
+          onTogglePin={onTogglePin}
+          highlightQuery={highlightQuery}
+        />
+      )}
       {groups.map((group) => (
         <section key={group.key}>
           <h2
@@ -113,6 +121,9 @@ export function Timeline({
                   onDelete={onDelete}
                   onTagClick={onTagClick}
                   highlightQuery={highlightQuery}
+                  selectionMode={selectionMode}
+                  selected={selectedIds.has(entry.id)}
+                  onToggleSelect={onToggleSelect}
                 />
               </div>
             ))}

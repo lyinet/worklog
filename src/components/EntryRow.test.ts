@@ -11,7 +11,7 @@ function entry(text: string): Entry {
   return { id: 'entry-1', text, tags: [], createdAt: now, updatedAt: now, pinned: false }
 }
 
-function render(text: string, highlightQuery = '') {
+function render(text: string, highlightQuery = '', selectionMode = false) {
   return renderToStaticMarkup(createElement(EntryRow, {
     entry: entry(text),
     rankedTags: [],
@@ -21,6 +21,8 @@ function render(text: string, highlightQuery = '') {
     onDelete: vi.fn(),
     onTagClick: vi.fn(),
     highlightQuery,
+    selectionMode,
+    onToggleSelect: vi.fn(),
   }))
 }
 
@@ -49,5 +51,15 @@ describe('EntryRow 关键词高亮', () => {
     expect(render('完成联调', '联调')).toContain('<mark')
     expect(render('完成联调')).not.toContain('<mark')
     expect(render('完成联调', '  \t  ')).not.toContain('<mark')
+  })
+})
+
+describe('EntryRow 多选模式', () => {
+  it('显示原生复选框并隐藏行内操作', () => {
+    const html = render('完成联调 #api', '', true)
+    expect(html).toContain('type="checkbox"')
+    expect(html).toContain('选择记录')
+    expect(html).not.toContain('复制为新记录')
+    expect(html).not.toContain('操作')
   })
 })

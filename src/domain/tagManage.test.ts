@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
-  activeTagAfterRename, collectTags, previewTagRename, renameTagInEntries, validateTagName,
+  activeTagAfterRename,
+  addTagToEntry,
+  batchUpdateTagInEntries,
+  collectTags,
+  previewTagRename,
+  removeTagFromEntry,
+  renameTagInEntries,
+  validateTagName,
 } from './tagManage'
 import { parseTags } from './tags'
 import type { Entry } from './types'
@@ -44,6 +51,88 @@ describe('validateTagName', () => {
       expect(() => renameTagInEntries([entry('#x')], 'x', name)).toThrow()
     },
   )
+})
+
+describe('批量标签纯逻辑', () => {
+  it('追加到末尾，空文本也不留多余空格，并保持 tags 与正文一致', () => {
+    const original = entry('完成联调\n下一步', 'add')
+    const updated = addTagToEntry(original, '#API', 30)
+    expect(updated.text).toBe('完成联调\n下一步 #api')
+    expect(updated.tags).toEqual(parseTags(updated.text))
+    expect(updated.updatedAt).toBe(30)
+    expect(updated).not.toBe(original)
+    expect(original.text).toBe('完成联调\n下一步')
+    expect(addTagToEntry(entry(''), '发布', 30).text).toBe('#发布')
+    expect(addTagToEntry(original, '回拨', 10).updatedAt).toBe(21)
+  })
+
+  it('已有标签按大小写判断并原样返回，时间戳也不变', () => {
+    const original = entry('完成 #Api', 'same')
+    expect(addTagToEntry(original, '#API', 999)).toBe(original)
+    expect(original.updatedAt).toBe(20)
+  })
+
+  it('移除所有行内出现，清理横向空白并保留换行', () => {
+    const original = entry('#old  开头\n中间 #OLD  文字 #old\n结尾 #old', 'remove')
+    const updated = removeTagFromEntry(original, '#OLD', 30)
+    expect(updated.text).toBe('开头\n中间 文字\n结尾')
+    expect(updated.tags).toEqual(parseTags(updated.text))
+    expect(updated.updatedAt).toBe(30)
+    expect(original.text).toContain('#old')
+    expect(removeTagFromEntry(entry('没有这个标签'), 'old', 999)).toEqual(entry('没有这个标签'))
+  })
+
+  it('网址片段不算可编辑标签', () => {
+    const original = entry('看 https://x.com/#tag')
+    expect(removeTagFromEntry(original, 'tag', 999)).toBe(original)
+    const added = addTagToEntry(original, '#tag', 30)
+    expect(added.text).toBe('看 https://x.com/#tag #tag')
+    expect(added).not.toBe(original)
+  })
+
+  it('网址片段保留时，移除行内标签后的 tags 仍由 parseTags 推导', () => {
+    const original = entry('https://x.com/#work #work')
+    const updated = removeTagFromEntry(original, 'work', 30)
+    expect(updated.text).toBe('https://x.com/#work')
+    expect(updated.tags).toEqual(parseTags(updated.text))
+    expect(updated.tags).toEqual(['work'])
+  })
+
+  it('重复添加或移除不存在的标签保持同一对象和时间戳，批量计入跳过', () => {
+    const existing = entry('#old', 'existing')
+    const missing = entry('正文', 'missing')
+    expect(addTagToEntry(existing, 'OLD', 999)).toBe(existing)
+    expect(removeTagFromEntry(missing, 'old', 999)).toBe(missing)
+    expect(batchUpdateTagInEntries([existing], ['existing'], 'add', 'old', 999)).toMatchObject({
+      updatedCount: 0, skippedCount: 1, changed: [],
+    })
+    expect(batchUpdateTagInEntries([missing], ['missing'], 'remove', 'old', 999)).toMatchObject({
+      updatedCount: 0, skippedCount: 1, changed: [],
+    })
+  })
+
+  it('批量统计改动和跳过，忽略不存在的 id', () => {
+    const entries = [entry('#old', 'a'), entry('正文', 'b'), entry('https://x.com/#old', 'c')]
+    const added = batchUpdateTagInEntries(entries, ['a', 'b', 'missing'], 'add', '#OLD', 30)
+    expect(added.updatedCount).toBe(1)
+    expect(added.skippedCount).toBe(1)
+    expect(added.changed).toHaveLength(1)
+    expect(added.entries[1]?.text).toBe('正文 #old')
+
+    const removed = batchUpdateTagInEntries(entries, ['a', 'c', 'missing'], 'remove', 'old', 30)
+    expect(removed.updatedCount).toBe(1)
+    expect(removed.skippedCount).toBe(1)
+    expect(removed.entries[0]?.text).toBe('')
+    expect(removed.entries[2]).toBe(entries[2])
+  })
+
+  it.each(['', '#', 'a b', 'a,b', 'a#b'])('批量操作拒绝非法标签 %j', (rawTag) => {
+    expect(() => addTagToEntry(entry('正文'), rawTag)).toThrow()
+    expect(() => removeTagFromEntry(entry('#a'), rawTag)).toThrow()
+    for (const mode of ['add', 'remove'] as const) {
+      expect(() => batchUpdateTagInEntries([entry('正文')], ['1'], mode, rawTag)).toThrow()
+    }
+  })
 })
 
 describe('previewTagRename', () => {

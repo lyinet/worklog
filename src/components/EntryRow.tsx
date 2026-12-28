@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { isEntryPinned } from '../domain/entries'
 import type { TagSuggestion } from '../domain/tagSuggest'
 import type { Entry } from '../domain/types'
@@ -16,6 +16,9 @@ interface EntryRowProps {
   onDelete: (id: string) => Promise<void>
   onTagClick: (tag: string) => void
   highlightQuery?: string
+  selectionMode?: boolean
+  selected?: boolean
+  onToggleSelect?: (id: string) => void
 }
 
 // textarea 的 value 和 selectionStart 都按单个换行符计，导入的 CRLF 也要对齐。
@@ -60,11 +63,53 @@ export function EntryRow({
   onDelete,
   onTagClick,
   highlightQuery = '',
+  selectionMode = false,
+  selected = false,
+  onToggleSelect,
 }: EntryRowProps) {
   const [mode, setMode] = useState<'view' | 'edit' | 'delete'>('view')
   const [expanded, setExpanded] = useState(false)
   const { busy, runAction, save } = useEntryActions(entry, onUpdate, () => setMode('view'))
   const pinned = isEntryPinned(entry)
+
+  useEffect(() => {
+    if (selectionMode) {
+      setMode('view')
+      setExpanded(false)
+    }
+  }, [selectionMode])
+
+  if (selectionMode) {
+    const toggle = () => onToggleSelect?.(entry.id)
+    return (
+      <div
+        className={`flex min-h-16 items-center gap-2 rounded-xl px-1 ${selected ? 'bg-[#14201a]' : ''}`}
+        onClick={toggle}
+      >
+        <input
+          type="checkbox"
+          checked={selected}
+          aria-label={`选择记录 ${formatClock(entry.createdAt)}`}
+          onClick={(event) => event.stopPropagation()}
+          onChange={toggle}
+          className="ml-1 size-5 shrink-0 accent-[#7ee2a8]"
+        />
+        <div className="flex min-h-12 w-11 shrink-0 flex-col items-start justify-center gap-0.5">
+          <time className="font-mono text-[12px] tabular-nums text-[#53535a]">
+            {formatClock(entry.createdAt)}
+          </time>
+          {pinned && <span className="rounded bg-[#14201a] px-1.5 text-[11px] leading-4 text-[#7ee2a8]">置顶</span>}
+        </div>
+        <div className="min-w-0 flex-1 py-3">
+          <RichText
+            text={entry.text}
+            onTagClick={toggle}
+            highlightQuery={highlightQuery}
+          />
+        </div>
+      </div>
+    )
+  }
 
   if (mode === 'edit') {
     return (

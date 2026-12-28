@@ -6,7 +6,9 @@ interface TopBarProps {
   weekCount: number
   total: number
   searching: boolean
+  selectionMode: boolean
   onToggleSearch: () => void
+  onToggleSelection: () => void
   onOpenMenu: () => void
 }
 
@@ -16,7 +18,9 @@ export function TopBar({
   weekCount,
   total,
   searching,
+  selectionMode,
   onToggleSearch,
+  onToggleSelection,
   onOpenMenu,
 }: TopBarProps) {
   return (
@@ -37,6 +41,18 @@ export function TopBar({
         }`}
       >
         搜索
+      </button>
+      <button
+        onClick={onToggleSelection}
+        aria-label={selectionMode ? '退出多选' : '多选'}
+        aria-pressed={selectionMode}
+        className={`rounded-xl border px-2.5 py-1.5 text-[13px] ${
+          selectionMode
+            ? 'border-[#2f4a3c] bg-[#14201a] text-[#7ee2a8]'
+            : 'border-[#232326] text-[#8b8b90]'
+        }`}
+      >
+        多选
       </button>
       <button
         ref={menuButtonRef}

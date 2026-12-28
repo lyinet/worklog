@@ -9,7 +9,7 @@ export interface TagRenamePreview {
   affectedCount: number
 }
 
-interface InlineTag {
+export interface InlineTag {
   tag: string
   start: number
   end: number
@@ -28,7 +28,7 @@ function hasLinkPrefix(text: string): boolean {
   return LINK_MARKER.test(words.at(-1) ?? '')
 }
 
-function inlineTags(text: string): InlineTag[] {
+export function inlineTags(text: string): InlineTag[] {
   const tags: InlineTag[] = []
   if (!text.includes('#')) return tags
   let offset = 0
@@ -129,6 +129,100 @@ function rewriteText(text: string, { sourceTag, targetTag }: TagRenamePreview): 
     if (!atLineEnd && !/[，。！？、；：,.!?;:)\]}]/u.test(text.charAt(cursor))) next += ' '
   }
   return next + text.slice(cursor)
+}
+
+function nextUpdatedAt(entry: Entry, now: number): number {
+  return Math.max(now, entry.updatedAt + 1)
+}
+
+function removeInlineTagText(text: string, targetTag: string): string {
+  const tags = inlineTags(text).filter(({ tag }) => tag === targetTag)
+  if (tags.length === 0) return text
+
+  let next = ''
+  let cursor = 0
+  for (const { start, end } of tags) {
+    next += text.slice(cursor, start)
+    cursor = end
+    while (HORIZONTAL_SPACE.test(text.charAt(cursor))) cursor++
+
+    let left = next.length
+    while (HORIZONTAL_SPACE.test(next.charAt(left - 1))) left--
+    const atLineEnd = cursor === text.length || LINE_BREAK.test(text.charAt(cursor))
+    next = next.slice(0, left)
+    if (atLineEnd || LINE_BREAK.test(next.charAt(left - 1))) continue
+    if (next && !/[，。！？、；：,.!?;:)\]}]/u.test(text.charAt(cursor))) next += ' '
+  }
+  return next + text.slice(cursor)
+}
+
+export function addTagToEntry(entry: Entry, rawTag: string, now = Date.now()): Entry {
+  const validated = validateTagName(rawTag)
+  if ('error' in validated) throw new Error(validated.error)
+  if (inlineTags(entry.text).some(({ tag }) => tag === validated.tag)) return entry
+
+  const base = entry.text.trimEnd()
+  const text = base ? `${base} #${validated.tag}` : `#${validated.tag}`
+  return {
+    ...entry,
+    text,
+    tags: parseTags(text),
+    updatedAt: nextUpdatedAt(entry, now),
+  }
+}
+
+export function removeTagFromEntry(entry: Entry, rawTag: string, now = Date.now()): Entry {
+  const validated = validateTagName(rawTag)
+  if ('error' in validated) throw new Error(validated.error)
+  if (!inlineTags(entry.text).some(({ tag }) => tag === validated.tag)) return entry
+
+  const text = removeInlineTagText(entry.text, validated.tag)
+  return {
+    ...entry,
+    text,
+    tags: parseTags(text),
+    updatedAt: nextUpdatedAt(entry, now),
+  }
+}
+
+export type BatchTagMode = 'add' | 'remove'
+
+export interface BatchTagUpdateResult {
+  entries: Entry[]
+  changed: Entry[]
+  updatedCount: number
+  skippedCount: number
+}
+
+export function batchUpdateTagInEntries(
+  entries: readonly Entry[],
+  ids: readonly string[],
+  mode: BatchTagMode,
+  rawTag: string,
+  now = Date.now(),
+): BatchTagUpdateResult {
+  const validated = validateTagName(rawTag)
+  if ('error' in validated) throw new Error(validated.error)
+
+  const selected = new Set(ids)
+  const changed: Entry[] = []
+  let selectedCount = 0
+  const next = entries.map((entry) => {
+    if (!selected.has(entry.id)) return entry
+    selectedCount++
+    const updated = mode === 'add'
+      ? addTagToEntry(entry, validated.tag, now)
+      : removeTagFromEntry(entry, validated.tag, now)
+    if (updated !== entry) changed.push(updated)
+    return updated
+  })
+
+  return {
+    entries: next,
+    changed,
+    updatedCount: changed.length,
+    skippedCount: selectedCount - changed.length,
+  }
 }
 
 export function renameTagInEntries(

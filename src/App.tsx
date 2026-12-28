@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BackupImportResult } from './components/BackupImportResult'
+import { BatchTagBar } from './components/BatchTagBar'
 import { CaptureBar } from './components/CaptureBar'
 import { scheduleEntryJump, shouldClearFiltersForJump } from './components/entryJump'
 import { KeptEntriesSheet } from './components/KeptEntriesSheet'
@@ -10,6 +11,7 @@ import { Timeline, type TimelineHandle } from './components/Timeline'
 import { TopBar } from './components/TopBar'
 import { UndoBar } from './components/UndoBar'
 import { groupByDay } from './domain/grouping'
+import { collectTags, validateTagName } from './domain/tagManage'
 import {
   applyFilters,
   EMPTY_FILTERS,
@@ -60,6 +62,7 @@ export default function App() {
     update,
     togglePin,
     renameTag,
+    batchUpdateTag,
     remove,
     undoRemove,
     pendingRemoval,
@@ -99,20 +102,90 @@ export default function App() {
   const [duplicateId, setDuplicateId] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [keptEntryIds, setKeptEntryIds] = useState<string[] | null>(null)
+  const [selectionMode, setSelectionMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [batchTagInput, setBatchTagInput] = useState('')
+  const [batchFeedback, setBatchFeedback] = useState<{ message: string; error: boolean } | null>(null)
+  const [batchBusy, setBatchBusy] = useState(false)
+  const batchBusyRef = useRef(false)
   // 仅开发期：?stats=1 直接展开统计面板，方便截图自查
   const [statsOpen, setStatsOpen] = useState(
     () => import.meta.env.DEV && new URLSearchParams(window.location.search).has('stats'),
   )
 
   const summary = useMemo(() => summarize(entries), [entries])
+  const editableTags = useMemo(() => collectTags(entries), [entries])
   // 记录和编辑共用完整排名，搜索筛选不影响候选。匹配前缀后再取前 6 个。
   const rankedTags = useMemo(() => rankTagSuggestions(entries, { limit: Infinity }), [entries])
   // 跨日或跨月后即使记录没变，再次打开也要按当前时间统计。
   const stats = useMemo(() => (statsOpen ? computeStats(entries) : null), [entries, statsOpen])
   const filtered = useMemo(() => applyFilters(entries, filters), [entries, filters])
+  const visibleIds = useMemo(() => new Set(filtered.map((entry) => entry.id)), [filtered])
   const groups = useMemo(() => groupByDay(filtered), [filtered])
   const hasFilter = hasActiveFilters(filters)
   const highlightQuery = searching && filters.query.trim() ? filters.query : ''
+
+  useEffect(() => {
+    setSelectedIds((current) => {
+      const next = current.filter((id) => visibleIds.has(id))
+      return next.length === current.length ? current : next
+    })
+  }, [visibleIds])
+
+  function openSelection() {
+    setSelectionMode(true)
+    setSelectedIds([])
+    setBatchFeedback(null)
+  }
+
+  function closeSelection() {
+    setSelectionMode(false)
+    setSelectedIds([])
+    setBatchFeedback(null)
+  }
+
+  function toggleSelection() {
+    if (selectionMode) closeSelection()
+    else openSelection()
+  }
+
+  function toggleEntrySelection(id: string) {
+    if (!visibleIds.has(id)) return
+    setSelectedIds((current) => current.includes(id)
+      ? current.filter((selectedId) => selectedId !== id)
+      : [...current, id])
+  }
+
+  async function handleBatchTag(mode: 'add' | 'remove') {
+    const validation = validateTagName(batchTagInput)
+    if ('error' in validation) {
+      setBatchFeedback({ message: validation.error, error: true })
+      return
+    }
+    if (selectedIds.length === 0) {
+      setBatchFeedback({ message: '请先选择记录', error: true })
+      return
+    }
+    if (batchBusyRef.current) return
+    batchBusyRef.current = true
+    setBatchBusy(true)
+    try {
+      const result = await batchUpdateTag(selectedIds, mode, validation.tag)
+      const verb = mode === 'add' ? '添加' : '移除'
+      const message = result.updatedCount === 0
+        ? `所选记录无需${verb} #${validation.tag}`
+        : mode === 'add'
+          ? `已为 ${result.updatedCount} 条记录添加 #${validation.tag}`
+          : `已从 ${result.updatedCount} 条记录移除 #${validation.tag}`
+      const skipped = result.skippedCount > 0 ? `，跳过 ${result.skippedCount} 条` : ''
+      setBatchFeedback({ message: message + skipped, error: false })
+    } catch {
+      setBatchFeedback({ message: '批量操作失败，数据未修改。请重试。', error: true })
+    } finally {
+      batchBusyRef.current = false
+      setBatchBusy(false)
+    }
+  }
 
   async function handleDuplicate(id: string) {
     const copy = await duplicate(id)
@@ -159,20 +232,22 @@ export default function App() {
           : null,
       }, {
         isEditable: !!document.activeElement?.closest('input, textarea, select, [contenteditable]'),
-        panelOpen: menuOpen || statsOpen || keptEntryIds !== null,
+        panelOpen: menuOpen || statsOpen || keptEntryIds !== null || selectionMode,
         searchOpen: searching,
       })
       if (!action) return
       if (action === 'close-topmost') {
         const layer = escapeTarget({
           nativeDialogOpen: !!document.querySelector('dialog[open]'),
-          statsOpen, keptOpen: keptEntryIds !== null, menuOpen, searchOpen: searching,
+          statsOpen, keptOpen: keptEntryIds !== null, menuOpen,
+          selectionOpen: selectionMode, searchOpen: searching,
         })
         if (!layer) return
         event.preventDefault()
         if (layer === 'stats') closeStats()
         else if (layer === 'kept') setKeptEntryIds(null)
         else if (layer === 'menu') menuRef.current?.closeTopmost()
+        else if (layer === 'selection') closeSelection()
         else closeSearch()
       } else {
         event.preventDefault()
@@ -184,7 +259,7 @@ export default function App() {
     // 冒泡到 window 时，编辑器和标签候选已经有机会消费 Escape。
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [menuOpen, statsOpen, keptEntryIds, searching])
+  }, [menuOpen, statsOpen, keptEntryIds, selectionMode, searching])
 
   function viewKept(ids: string[]) {
     setMenuOpen(false)
@@ -214,7 +289,9 @@ export default function App() {
         weekCount={summary.thisWeek}
         total={summary.total}
         searching={searching}
+        selectionMode={selectionMode}
         onToggleSearch={searching ? closeSearch : () => setSearching(true)}
+        onToggleSelection={toggleSelection}
         onOpenMenu={() => setMenuOpen(true)}
       />
 
@@ -282,16 +359,38 @@ export default function App() {
               updateFilters({ tag })
             }}
             onTryRecord={() => captureInputRef.current?.focus()}
+            selectionMode={selectionMode}
+            selectedIds={new Set(selectedIds)}
+            onToggleSelect={toggleEntrySelection}
           />
         )}
       </main>
 
-      <CaptureBar
-        rankedTags={rankedTags}
-        snippets={snippets.snippets}
-        onAdd={add}
-        inputRef={captureInputRef}
-      />
+      {selectionMode ? (
+        <BatchTagBar
+          selectedCount={selectedIds.length}
+          visibleCount={filtered.length}
+          tags={editableTags}
+          tagInput={batchTagInput}
+          busy={batchBusy}
+          feedback={batchFeedback?.message}
+          feedbackError={batchFeedback?.error}
+          onTagInputChange={setBatchTagInput}
+          onTagSelect={setBatchTagInput}
+          onSelectAll={() => setSelectedIds(filtered.map((entry) => entry.id))}
+          onClear={() => setSelectedIds([])}
+          onAdd={() => void handleBatchTag('add')}
+          onRemove={() => void handleBatchTag('remove')}
+          onDone={closeSelection}
+        />
+      ) : (
+        <CaptureBar
+          rankedTags={rankedTags}
+          snippets={snippets.snippets}
+          onAdd={add}
+          inputRef={captureInputRef}
+        />
+      )}
 
       <UndoBar pending={pendingRemoval} onUndo={() => void undoRemove()} />
 

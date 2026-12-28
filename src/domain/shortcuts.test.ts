@@ -98,4 +98,12 @@ describe('escapeTarget', () => {
     expect(escapeTarget(base)).toBe('search')
     expect(escapeTarget({ ...base, searchOpen: false })).toBeNull()
   })
+
+  it('多选优先于搜索，原生弹窗仍交给弹窗自己处理', () => {
+    expect(escapeTarget({ ...base, selectionOpen: true })).toBe('selection')
+    expect(escapeTarget({ ...base, selectionOpen: true, statsOpen: true })).toBe('stats')
+    expect(escapeTarget({ ...base, selectionOpen: true, keptOpen: true })).toBe('kept')
+    expect(escapeTarget({ ...base, selectionOpen: true, menuOpen: true })).toBe('menu')
+    expect(escapeTarget({ ...base, selectionOpen: true, nativeDialogOpen: true })).toBeNull()
+  })
 })

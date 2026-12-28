@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Entry } from '../domain/types'
 import { createEntry, duplicateEntry, editEntry, sortNewestFirst, toggleEntryPin } from '../domain/entries'
 import type { ParsedBackup } from '../domain/import'
-import { renameTagInEntries, type TagRenamePreview } from '../domain/tagManage'
+import {
+  batchUpdateTagInEntries,
+  renameTagInEntries,
+  type BatchTagMode,
+  type TagRenamePreview,
+} from '../domain/tagManage'
 import {
   commitRemoval,
   hideRemoval,
@@ -29,6 +34,10 @@ export interface UseEntries {
   update: (id: string, text: string) => Promise<void>
   togglePin: (id: string) => Promise<void>
   renameTag: (sourceTag: string, targetTag: string) => Promise<TagRenamePreview>
+  batchUpdateTag: (ids: readonly string[], mode: BatchTagMode, rawTag: string) => Promise<{
+    updatedCount: number
+    skippedCount: number
+  }>
   /** 删除：先隐藏 + 写墓碑，5 秒内可撤销，不立刻落库删除。 */
   remove: (id: string) => Promise<void>
   /** 撤销上一条待删除记录，原样恢复。 */
@@ -239,6 +248,29 @@ export function useEntries(store: EntryStore): UseEntries {
     [store, writer],
   )
 
+  const batchUpdateTag = useCallback(
+    (ids: readonly string[], mode: BatchTagMode, rawTag: string) =>
+      writer.run(async () => {
+        const current = state.current
+        const result = batchUpdateTagInEntries(current.entries, ids, mode, rawTag)
+        if (result.changed.length === 0) {
+          if (mounted.current) setError(null)
+          return { updatedCount: result.updatedCount, skippedCount: result.skippedCount }
+        }
+        publish({ ...current, entries: result.entries })
+        try {
+          await store.putMany(result.changed)
+          if (mounted.current) setError(null)
+          return { updatedCount: result.updatedCount, skippedCount: result.skippedCount }
+        } catch (cause) {
+          publish(current)
+          fail(cause)
+          throw cause
+        }
+      }),
+    [store, writer],
+  )
+
   const remove = useCallback(
     async (id: string) => {
       try {
@@ -319,6 +351,7 @@ export function useEntries(store: EntryStore): UseEntries {
       update,
       togglePin,
       renameTag,
+      batchUpdateTag,
       remove,
       undoRemove,
       pendingRemoval,
@@ -337,6 +370,7 @@ export function useEntries(store: EntryStore): UseEntries {
       update,
       togglePin,
       renameTag,
+      batchUpdateTag,
       remove,
       undoRemove,
       pendingRemoval,

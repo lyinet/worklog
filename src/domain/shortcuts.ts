@@ -23,6 +23,7 @@ interface EscapeContext {
   statsOpen: boolean
   keptOpen: boolean
   menuOpen: boolean
+  selectionOpen?: boolean
   searchOpen: boolean
 }
 
@@ -32,6 +33,7 @@ export function escapeTarget(context: EscapeContext) {
   if (context.statsOpen) return 'stats'
   if (context.keptOpen) return 'kept'
   if (context.menuOpen) return 'menu'
+  if (context.selectionOpen) return 'selection'
   if (context.searchOpen) return 'search'
   return null
 }
