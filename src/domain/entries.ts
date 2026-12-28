@@ -20,6 +20,16 @@ export function createEntry(draft: EntryDraft, now = Date.now()): Entry {
   }
 }
 
+export function duplicateEntry(entry: Entry, now = Date.now()): Entry {
+  return {
+    id: newId(),
+    text: entry.text,
+    tags: [...entry.tags],
+    createdAt: now,
+    updatedAt: now,
+  }
+}
+
 // 备份合并只接受更晚的版本，同毫秒操作或时钟回拨时也要递增。
 function nextUpdatedAt(entry: Entry, now: number): number {
   return Math.max(now, entry.updatedAt + 1, entry.createdAt)

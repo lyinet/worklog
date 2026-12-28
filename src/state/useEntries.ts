@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Entry } from '../domain/types'
-import { createEntry, editEntry, sortNewestFirst, toggleEntryPin } from '../domain/entries'
+import { createEntry, duplicateEntry, editEntry, sortNewestFirst, toggleEntryPin } from '../domain/entries'
 import type { ParsedBackup } from '../domain/import'
 import { renameTagInEntries, type TagRenamePreview } from '../domain/tagManage'
 import {
@@ -25,6 +25,7 @@ export interface UseEntries {
   status: LoadStatus
   error: string | null
   add: (text: string, source?: NotificationEntrySource) => Promise<Entry | null>
+  duplicate: (id: string) => Promise<Entry | null>
   update: (id: string, text: string) => Promise<void>
   togglePin: (id: string) => Promise<void>
   renameTag: (sourceTag: string, targetTag: string) => Promise<TagRenamePreview>
@@ -132,6 +133,26 @@ export function useEntries(store: EntryStore): UseEntries {
     }
   }, [pendingRemoval, commitExpired])
 
+  // 读取源记录、快照和乐观更新都排队，避免与其他写入互相覆盖。
+  const insert = useCallback(
+    (prepare: (entries: readonly Entry[]) => Entry | null) =>
+      writer.run(async () => {
+        const current = state.current
+        const entry = prepare(current.entries)
+        if (!entry) return null
+        publish({ ...current, entries: sortNewestFirst([entry, ...current.entries]) })
+        try {
+          await store.put(entry)
+          return entry
+        } catch (cause) {
+          publish(current)
+          fail(cause)
+          return null
+        }
+      }),
+    [store, writer],
+  )
+
   const add = useCallback(
     async (text: string, source?: NotificationEntrySource): Promise<Entry | null> => {
       if (source) {
@@ -151,21 +172,18 @@ export function useEntries(store: EntryStore): UseEntries {
       }
       if (!text.trim()) return null
       const entry = createEntry({ text })
-      // 快照和乐观更新也要排队，避免与批量修改互相覆盖回滚状态。
-      return writer.run(async () => {
-        const current = state.current
-        publish({ ...current, entries: sortNewestFirst([entry, ...current.entries]) })
-        try {
-          await store.put(entry)
-          return entry
-        } catch (cause) {
-          publish(current)
-          fail(cause)
-          return null
-        }
-      })
+      return insert(() => entry)
     },
-    [store, writer],
+    [insert, store, writer],
+  )
+
+  const duplicate = useCallback(
+    (id: string) =>
+      insert((entries) => {
+        const source = entries.find((entry) => entry.id === id)
+        return source ? duplicateEntry(source) : null
+      }),
+    [insert],
   )
 
   // 编辑和置顶都不改变 createdAt，原位替换即可。回滚时保留期间新增的其他记录。
@@ -297,6 +315,7 @@ export function useEntries(store: EntryStore): UseEntries {
       status,
       error,
       add,
+      duplicate,
       update,
       togglePin,
       renameTag,
@@ -314,6 +333,7 @@ export function useEntries(store: EntryStore): UseEntries {
       status,
       error,
       add,
+      duplicate,
       update,
       togglePin,
       renameTag,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { editEntry, isEntryPinned, sortNewestFirst, toggleEntryPin } from './entries'
+import { duplicateEntry, editEntry, isEntryPinned, sortNewestFirst, toggleEntryPin } from './entries'
 import type { Entry } from './types'
 
 const original: Entry = {
@@ -9,6 +9,42 @@ const original: Entry = {
   createdAt: 100,
   updatedAt: 120,
 }
+
+describe('duplicateEntry', () => {
+  it('未置顶的源记录复制后仍未置顶，省略时间时使用当前时间', () => {
+    const before = Date.now()
+    const copy = duplicateEntry(original)
+    const after = Date.now()
+    expect(copy.createdAt).toBeGreaterThanOrEqual(before)
+    expect(copy.createdAt).toBeLessThanOrEqual(after)
+    expect(copy.updatedAt).toBe(copy.createdAt)
+    expect(copy).not.toHaveProperty('pinned')
+    expect(duplicateEntry({ ...original, pinned: false })).not.toHaveProperty('pinned')
+  })
+
+  it('同一毫秒连续复制也生成独立的 ID 和标签数组', () => {
+    const first = duplicateEntry(original, 300)
+    const second = duplicateEntry(original, 300)
+    expect(new Set([original.id, first.id, second.id]).size).toBe(3)
+    expect(first.tags).not.toBe(second.tags)
+  })
+
+  it('原样复制正文和已有标签，使用新 ID 和当前时间，不继承置顶和待删除标记', () => {
+    const source = { ...original, text: '  登录联调 #api  ', tags: ['api', '旧标签'], pinned: true, deleteAfter: 400 }
+    const before = { ...source, tags: [...source.tags] }
+    const copy = duplicateEntry(source, 300)
+
+    expect(copy.id).toBeTruthy()
+    expect(copy.id).not.toBe(source.id)
+    expect(copy).toStrictEqual({
+      id: copy.id, text: before.text, tags: before.tags, createdAt: 300, updatedAt: 300,
+    })
+    expect(copy.tags).not.toBe(source.tags)
+    expect(copy).not.toHaveProperty('pinned')
+    expect(copy).not.toHaveProperty('deleteAfter')
+    expect(source).toStrictEqual(before)
+  })
+})
 
 describe('toggleEntryPin', () => {
   it('pins and unpins without changing the original entry or its capture time', () => {

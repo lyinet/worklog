@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import type { Entry } from '../domain/types'
 import { toJSON, toMarkdown } from '../domain/export'
 import type { BackupImportSummary } from '../state/importBackup'
@@ -11,7 +11,12 @@ import { SummarySheet } from './SummarySheet'
 import { SnippetManagerSheet, type SnippetManagerSheetProps } from './SnippetManagerSheet'
 import { TagManagerSheet, type TagManagerSheetProps } from './TagManagerSheet'
 
+export interface MenuSheetHandle {
+  closeTopmost: () => void
+}
+
 interface MenuSheetProps {
+  ref?: Ref<MenuSheetHandle>
   open: boolean
   entries: readonly Entry[]
   snippets: SnippetManagerSheetProps['snippets']
@@ -77,6 +82,7 @@ function minuteStamp(): string {
 }
 
 export function MenuSheet({
+  ref,
   open,
   entries,
   snippets,
@@ -95,15 +101,33 @@ export function MenuSheet({
   onDeleteSnippet,
   onMoveSnippet,
 }: MenuSheetProps) {
-  const [confirming, setConfirming] = useState(false)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [importing, setImporting] = useState(false)
-  const [sheet, setSheet] = useState<'summary' | 'tags' | 'snippets' | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const importButton = useRef<HTMLButtonElement>(null)
   const importSection = useRef<HTMLDivElement>(null)
-  const tagManagerButton = useRef<HTMLButtonElement>(null)
-  const snippetManagerButton = useRef<HTMLButtonElement>(null)
+  const triggers = {
+    tags: useRef<HTMLButtonElement>(null),
+    snippets: useRef<HTMLButtonElement>(null),
+    summary: useRef<HTMLButtonElement>(null),
+    'confirm-clear': useRef<HTMLButtonElement>(null),
+  }
+  const [sheet, setSheet] = useState<keyof typeof triggers | null>(null)
+
+  // 从遮罩、关闭按钮或其他入口离开菜单时，也不保留清空确认。
+  useEffect(() => {
+    if (!open) setSheet(null)
+  }, [open])
+
+  function closeSheet() {
+    if (!sheet) return
+    const trigger = triggers[sheet]
+    setSheet(null)
+    // 菜单随子面板切换而重新挂载，原生 dialog 无法自动还原到旧按钮。
+    requestAnimationFrame(() => trigger.current?.focus())
+  }
+
+  useImperativeHandle(ref, () => ({ closeTopmost: sheet ? closeSheet : onClose }))
 
   if (!open) return null
 
@@ -111,11 +135,7 @@ export function MenuSheet({
     return (
       <TagManagerSheet
         entries={entries}
-        onClose={() => {
-          setSheet(null)
-          // 菜单随子面板切换而重新挂载，原生 dialog 无法自动还原到旧按钮。
-          requestAnimationFrame(() => tagManagerButton.current?.focus())
-        }}
+        onClose={closeSheet}
         onRenameTag={onRenameTag}
       />
     )
@@ -125,7 +145,7 @@ export function MenuSheet({
     return (
       <SummarySheet
         entries={entries}
-        onClose={() => setSheet(null)}
+        onClose={closeSheet}
         onDownload={(markdown) => {
           downloadFile('工作周报-' + minuteStamp() + '.md', markdown, 'text/markdown')
           setSheet(null)
@@ -139,10 +159,7 @@ export function MenuSheet({
     return (
       <SnippetManagerSheet
         snippets={snippets}
-        onClose={() => {
-          setSheet(null)
-          requestAnimationFrame(() => snippetManagerButton.current?.focus())
-        }}
+        onClose={closeSheet}
         onAdd={onAddSnippet}
         onUpdate={onUpdateSnippet}
         onDelete={onDeleteSnippet}
@@ -156,7 +173,7 @@ export function MenuSheet({
     const input = fileRef.current
     if (typeof action !== 'string') {
       onDismissImportResult()
-      setConfirming(false)
+      setSheet(null)
       setImportResult(null)
     }
     setImporting(true)
@@ -203,7 +220,7 @@ export function MenuSheet({
 
           <button
             type="button"
-            ref={tagManagerButton}
+            ref={triggers.tags}
             onClick={() => setSheet('tags')}
             className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
           >
@@ -213,7 +230,7 @@ export function MenuSheet({
 
           <button
             type="button"
-            ref={snippetManagerButton}
+            ref={triggers.snippets}
             onClick={() => setSheet('snippets')}
             className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
           >
@@ -233,6 +250,7 @@ export function MenuSheet({
           </button>
 
           <button
+            ref={triggers.summary}
             onClick={() => setSheet('summary')}
             className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
           >
@@ -301,12 +319,12 @@ export function MenuSheet({
             )}
           </div>
 
-          {confirming ? (
+          {sheet === 'confirm-clear' ? (
             <div className="rounded-xl border border-[#5a2a2a] bg-[#1d1414] p-3">
               <p className="text-[14px] text-[#e8b4b4]">清空全部 {entries.length} 条记录？不可恢复。</p>
               <div className="mt-2 flex justify-end gap-2 text-[13px]">
                 <button
-                  onClick={() => setConfirming(false)}
+                  onClick={closeSheet}
                   className="rounded-lg px-3 py-1.5 text-[#8b8b90]"
                 >
                   取消
@@ -314,7 +332,7 @@ export function MenuSheet({
                 <button
                   onClick={() => {
                     void onClearAll()
-                    setConfirming(false)
+                    setSheet(null)
                     onClose()
                   }}
                   className="rounded-lg bg-[#e06c6c] px-3 py-1.5 font-medium text-[#150808]"
@@ -325,12 +343,20 @@ export function MenuSheet({
             </div>
           ) : (
             <button
-              onClick={() => setConfirming(true)}
+              ref={triggers['confirm-clear']}
+              onClick={() => setSheet('confirm-clear')}
               className="w-full rounded-xl border border-[#232326] px-3 py-3 text-left text-[15px] text-[#c98b8b]"
             >
               清空全部数据
             </button>
           )}
+        </div>
+
+        <div className="mt-4 px-1 text-[12px] leading-5 text-[#8b8b90]">
+          <p className="mb-1 text-[#a1a1a8]">桌面快捷键</p>
+          <p>/ 或 Ctrl/Cmd + K 搜索</p>
+          <p>n 新建记录</p>
+          <p>Esc 关闭面板或搜索</p>
         </div>
 
         <button

@@ -3,7 +3,7 @@ import { BackupImportResult } from './components/BackupImportResult'
 import { CaptureBar } from './components/CaptureBar'
 import { scheduleEntryJump, shouldClearFiltersForJump } from './components/entryJump'
 import { KeptEntriesSheet } from './components/KeptEntriesSheet'
-import { MenuSheet } from './components/MenuSheet'
+import { MenuSheet, type MenuSheetHandle } from './components/MenuSheet'
 import { SearchBar } from './components/SearchBar'
 import { StatsSheet } from './components/StatsSheet'
 import { Timeline, type TimelineHandle } from './components/Timeline'
@@ -18,6 +18,7 @@ import {
   searchFiltersAfterRename,
   type SearchFilters,
 } from './domain/search'
+import { escapeTarget, matchShortcut } from './domain/shortcuts'
 import { computeStats, summarize } from './domain/stats'
 import { rankTagSuggestions } from './domain/tagSuggest'
 import { useEntries } from './state/useEntries'
@@ -55,6 +56,7 @@ export default function App() {
     status,
     error,
     add,
+    duplicate,
     update,
     togglePin,
     renameTag,
@@ -73,6 +75,7 @@ export default function App() {
   const captureInputRef = useRef<HTMLInputElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<MenuSheetHandle>(null)
   const timelineRef = useRef<TimelineHandle>(null)
   const jumpAfterClose = useRef<string | null>(null)
 
@@ -93,6 +96,7 @@ export default function App() {
 
   const [searching, setSearching] = useState(false)
   const [filters, setFilters] = useState(EMPTY_FILTERS)
+  const [duplicateId, setDuplicateId] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [keptEntryIds, setKeptEntryIds] = useState<string[] | null>(null)
   // 仅开发期：?stats=1 直接展开统计面板，方便截图自查
@@ -110,6 +114,17 @@ export default function App() {
   const hasFilter = hasActiveFilters(filters)
   const highlightQuery = searching && filters.query.trim() ? filters.query : ''
 
+  async function handleDuplicate(id: string) {
+    const copy = await duplicate(id)
+    if (copy) setDuplicateId(copy.id)
+  }
+
+  useEffect(() => {
+    if (!duplicateId) return
+    const timer = window.setTimeout(() => setDuplicateId(null), 3000)
+    return () => window.clearTimeout(timer)
+  }, [duplicateId])
+
   function updateFilters(changes: Partial<SearchFilters>) {
     setFilters((current) => mergeSearchFilters(current, changes))
   }
@@ -117,6 +132,59 @@ export default function App() {
   function clearFilters() {
     setFilters(EMPTY_FILTERS)
   }
+
+  function openSearch() {
+    setSearching(true)
+    requestAnimationFrame(() => searchInputRef.current?.focus())
+  }
+
+  function closeSearch() {
+    setSearching(false)
+    clearFilters()
+  }
+
+  function closeStats() {
+    setStatsOpen(false)
+    // 菜单里的统计入口已卸载，返回仍在页面上的「更多」。
+    requestAnimationFrame(() => menuButtonRef.current?.focus())
+  }
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      const { key, metaKey, ctrlKey, altKey, shiftKey, isComposing, keyCode, defaultPrevented, target } = event
+      const action = matchShortcut({
+        key, metaKey, ctrlKey, altKey, shiftKey, isComposing, keyCode, defaultPrevented,
+        target: target instanceof HTMLElement
+          ? { tagName: target.tagName, isContentEditable: target.isContentEditable }
+          : null,
+      }, {
+        isEditable: !!document.activeElement?.closest('input, textarea, select, [contenteditable]'),
+        panelOpen: menuOpen || statsOpen || keptEntryIds !== null,
+        searchOpen: searching,
+      })
+      if (!action) return
+      if (action === 'close-topmost') {
+        const layer = escapeTarget({
+          nativeDialogOpen: !!document.querySelector('dialog[open]'),
+          statsOpen, keptOpen: keptEntryIds !== null, menuOpen, searchOpen: searching,
+        })
+        if (!layer) return
+        event.preventDefault()
+        if (layer === 'stats') closeStats()
+        else if (layer === 'kept') setKeptEntryIds(null)
+        else if (layer === 'menu') menuRef.current?.closeTopmost()
+        else closeSearch()
+      } else {
+        event.preventDefault()
+        if (action === 'open-search') openSearch()
+        else captureInputRef.current?.focus()
+      }
+    }
+
+    // 冒泡到 window 时，编辑器和标签候选已经有机会消费 Escape。
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [menuOpen, statsOpen, keptEntryIds, searching])
 
   function viewKept(ids: string[]) {
     setMenuOpen(false)
@@ -126,8 +194,7 @@ export default function App() {
 
   function jumpToKept(id: string) {
     if (shouldClearFiltersForJump(id, filtered)) {
-      clearFilters()
-      setSearching(false)
+      closeSearch()
     }
     jumpAfterClose.current = id
     setKeptEntryIds(null)
@@ -147,10 +214,7 @@ export default function App() {
         weekCount={summary.thisWeek}
         total={summary.total}
         searching={searching}
-        onToggleSearch={() => {
-          setSearching((v) => !v)
-          if (searching) clearFilters()
-        }}
+        onToggleSearch={searching ? closeSearch : () => setSearching(true)}
         onOpenMenu={() => setMenuOpen(true)}
       />
 
@@ -165,6 +229,12 @@ export default function App() {
           hasActiveFilter={hasFilter}
           onClearFilters={clearFilters}
         />
+      )}
+
+      {duplicateId && (
+        <p role="status" className="mx-4 mb-2 text-[12px] text-[#7ee2a8]">
+          已复制为新记录{hasFilter && !filtered.some((entry) => entry.id === duplicateId) && '，当前筛选下不可见'}
+        </p>
       )}
 
       {notificationReplyMessage && (
@@ -204,6 +274,7 @@ export default function App() {
             rankedTags={rankedTags}
             onUpdate={update}
             onTogglePin={togglePin}
+            onDuplicate={handleDuplicate}
             onDelete={remove}
             highlightQuery={highlightQuery}
             onTagClick={(tag) => {
@@ -239,6 +310,7 @@ export default function App() {
       )}
 
       <MenuSheet
+        ref={menuRef}
         open={menuOpen}
         entries={entries}
         snippets={snippets.snippets}
@@ -278,14 +350,9 @@ export default function App() {
           onSearch={(target) => {
             setFilters(mergeSearchFilters(EMPTY_FILTERS, target))
             setStatsOpen(false)
-            setSearching(true)
-            requestAnimationFrame(() => searchInputRef.current?.focus())
+            openSearch()
           }}
-          onClose={() => {
-            setStatsOpen(false)
-            // 菜单里的统计入口已卸载，返回仍在页面上的「更多」。
-            requestAnimationFrame(() => menuButtonRef.current?.focus())
-          }}
+          onClose={closeStats}
         />
       )}
     </div>

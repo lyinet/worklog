@@ -24,6 +24,7 @@ function renderTimeline(entries: Entry[], highlightQuery = '') {
     rankedTags: [],
     onUpdate: vi.fn(),
     onTogglePin: vi.fn(),
+    onDuplicate: vi.fn(),
     onDelete: vi.fn(),
     onTagClick: vi.fn(),
     onTryRecord: vi.fn(),

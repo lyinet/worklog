@@ -53,9 +53,6 @@ export function SummarySheet({ entries, onClose, onDownload }: SummarySheetProps
       role="dialog"
       aria-modal="true"
       aria-labelledby="summary-title"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') onClose()
-      }}
     >
       <button
         type="button"

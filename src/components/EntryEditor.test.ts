@@ -36,6 +36,7 @@ describe('编辑框和记录栏', () => {
     expect(html).not.toContain('常用')
     expect(html).toContain('>保存</button>')
     expect(html).toContain('>取消</button>')
+    expect(html).not.toContain('复制为新记录')
   })
 
   it('记录栏仍是单行 combobox，初始空草稿不能提交', () => {
@@ -199,7 +200,11 @@ describe('编辑框补全交互', () => {
   })
 
   it('连续两次 Escape 先关闭再退出，原地 selectionchange 不重新展开', () => {
-    const { onCancel, suggest } = renderSteps('edit', press('Escape').run, selectAt(cursor), press('Escape').run)
+    const dismiss = press('Escape')
+    const cancel = press('Escape')
+    const { onCancel, suggest } = renderSteps('edit', dismiss.run, selectAt(cursor), cancel.run)
+    expect(dismiss.preventDefault).toHaveBeenCalledOnce()
+    expect(cancel.preventDefault).toHaveBeenCalledOnce()
     expect(suggest.inputProps['aria-expanded']).toBe(false)
     expect(onCancel).toHaveBeenCalledOnce()
   })
@@ -314,8 +319,10 @@ describe('记录栏补全回归', () => {
   })
 
   it('Esc 后保留原草稿，下一次 Enter 可提交', () => {
+    const escape = press('Escape')
     const enter = press('Enter')
-    const { suggest } = renderSteps('capture', change('完成 #ap'), press('Escape').run, enter.run)
+    const { suggest } = renderSteps('capture', change('完成 #ap'), escape.run, enter.run)
+    expect(escape.preventDefault).toHaveBeenCalledOnce()
     expect(enter.preventDefault).not.toHaveBeenCalled()
     expect(suggest.text).toBe('完成 #ap')
     expect(suggest.listProps.suggestions).toEqual([])

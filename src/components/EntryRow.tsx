@@ -4,6 +4,7 @@ import type { TagSuggestion } from '../domain/tagSuggest'
 import type { Entry } from '../domain/types'
 import { formatClock } from '../domain/time'
 import { EntryEditor } from './EntryEditor'
+import { EntryRowActions } from './EntryRowActions'
 import { RichText } from './RichText'
 
 interface EntryRowProps {
@@ -11,6 +12,7 @@ interface EntryRowProps {
   rankedTags: readonly TagSuggestion[]
   onUpdate: (id: string, text: string) => Promise<void>
   onTogglePin: (id: string) => Promise<void>
+  onDuplicate: (id: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
   onTagClick: (tag: string) => void
   highlightQuery?: string
@@ -54,6 +56,7 @@ export function EntryRow({
   rankedTags,
   onUpdate,
   onTogglePin,
+  onDuplicate,
   onDelete,
   onTagClick,
   highlightQuery = '',
@@ -62,7 +65,6 @@ export function EntryRow({
   const [expanded, setExpanded] = useState(false)
   const { busy, runAction, save } = useEntryActions(entry, onUpdate, () => setMode('view'))
   const pinned = isEntryPinned(entry)
-  const pinLabel = pinned ? '取消置顶' : '置顶'
 
   if (mode === 'edit') {
     return (
@@ -125,47 +127,27 @@ export function EntryRow({
       </div>
 
       {expanded && (
-        <div className="mb-2 flex flex-wrap gap-1.5 pl-[52px] text-[13px] *:disabled:opacity-40">
-          <button
-            type="button"
-            aria-label={pinLabel}
-            aria-pressed={pinned}
-            disabled={busy}
-            onClick={() => void runAction(onTogglePin)}
-            className="min-h-11 min-w-18 rounded-lg border border-[#2a2a2e] px-2 text-[#9a9aa2] aria-pressed:border-[#2f4a3c] aria-pressed:bg-[#14201a] aria-pressed:text-[#7ee2a8]"
-          >
-            {pinLabel}
-          </button>
-          <button
-            disabled={busy}
-            onClick={() => {
-              setExpanded(false)
-              setMode('edit')
-            }}
-            className="rounded-lg border border-[#2a2a2e] px-2.5 py-1.5 text-[#9a9aa2]"
-          >
-            编辑
-          </button>
-          <button
-            onClick={() => {
-              void navigator.clipboard?.writeText(entry.text)
-              setExpanded(false)
-            }}
-            className="rounded-lg border border-[#2a2a2e] px-2.5 py-1.5 text-[#9a9aa2]"
-          >
-            复制
-          </button>
-          <button
-            disabled={busy}
-            onClick={() => {
-              setExpanded(false)
-              setMode('delete')
-            }}
-            className="rounded-lg border border-[#3a2626] px-2.5 py-1.5 text-[#c98b8b]"
-          >
-            删除
-          </button>
-        </div>
+        <EntryRowActions
+          pinned={pinned}
+          busy={busy}
+          onTogglePin={() => void runAction(onTogglePin)}
+          onEdit={() => {
+            setExpanded(false)
+            setMode('edit')
+          }}
+          onCopy={() => {
+            void navigator.clipboard?.writeText(entry.text)
+            setExpanded(false)
+          }}
+          onDuplicate={() => void runAction(async (id) => {
+            await onDuplicate(id)
+            setExpanded(false)
+          })}
+          onDelete={() => {
+            setExpanded(false)
+            setMode('delete')
+          }}
+        />
       )}
     </div>
   )

@@ -18,6 +18,7 @@ interface TimelineProps {
   rankedTags: readonly TagSuggestion[]
   onUpdate: (id: string, text: string) => Promise<void>
   onTogglePin: (id: string) => Promise<void>
+  onDuplicate: (id: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
   onTagClick: (tag: string) => void
   onTryRecord: () => void
@@ -30,6 +31,7 @@ export function Timeline({
   rankedTags,
   onUpdate,
   onTogglePin,
+  onDuplicate,
   onDelete,
   onTagClick,
   onTryRecord,
@@ -107,6 +109,7 @@ export function Timeline({
                   rankedTags={rankedTags}
                   onUpdate={onUpdate}
                   onTogglePin={onTogglePin}
+                  onDuplicate={onDuplicate}
                   onDelete={onDelete}
                   onTagClick={onTagClick}
                   highlightQuery={highlightQuery}
