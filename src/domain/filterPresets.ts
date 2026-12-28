@@ -6,6 +6,7 @@ import {
   type SearchFilters,
 } from './search'
 import type { TagRenamePreview } from './tagManage'
+import { isValidDayRange } from './time'
 
 export interface FilterPreset {
   id: string
@@ -18,6 +19,7 @@ export type FilterPresetMoveDirection = 'up' | 'down'
 export type FilterPresetError =
   | 'empty-name'
   | 'empty-filter'
+  | 'invalid-range'
   | 'limit-reached'
   | 'duplicate-name'
   | 'duplicate-filter'
@@ -90,7 +92,13 @@ export function normalizeSearchFilter(filter: Partial<SearchFilters> | undefined
     tagMatchMode: tags.length >= 2 && source.tagMatchMode === 'all' ? 'all' : 'any',
     dateRange,
   }
-  if (typeof source.dayKey === 'string') normalized.dayKey = source.dayKey
+  if (isValidDayRange(source.customRange)) {
+    const { start, end } = source.customRange
+    normalized.customRange = { start, end }
+    normalized.dateRange = 'all'
+  } else if (typeof source.dayKey === 'string') {
+    normalized.dayKey = source.dayKey
+  }
   if (source.pinnedOnly === true) normalized.pinnedOnly = true
   if (source.untaggedOnly === true) normalized.untaggedOnly = true
 
@@ -119,6 +127,10 @@ function effectiveTags(filter: SearchFilters): string[] {
 }
 
 export function areSearchFiltersEqual(left: SearchFilters, right: SearchFilters): boolean {
+  // 尚未填完的区间也属于自选日期，不能高亮只含其他条件的预设。
+  if (left.customRange?.start !== right.customRange?.start || left.customRange?.end !== right.customRange?.end) {
+    return false
+  }
   const a = normalizeSearchFilter(left)
   const b = normalizeSearchFilter(right)
   const aTags = effectiveTags(a)
@@ -145,6 +157,7 @@ export function createFilterPreset(
   const normalizedName = typeof name === 'string' ? truncateName(name.trim()) : ''
   if (!normalizedName) return failure(presets, 'empty-name')
   const normalizedFilter = normalizeSearchFilter(filter)
+  if (filter.customRange !== undefined && !normalizedFilter.customRange) return failure(presets, 'invalid-range')
   if (!hasActiveFilters(normalizedFilter)) return failure(presets, 'empty-filter')
   if (presets.length >= MAX_FILTER_PRESETS) return failure(presets, 'limit-reached')
   if (presets.some((preset) => truncateName(preset.name.trim()) === normalizedName)) {

@@ -50,8 +50,8 @@ function expectTimeButtons(html: string, selected?: string) {
   const group = html.match(/<div role="group" aria-label="按时间筛选"[^>]*>.*?<\/div>/)?.[0] ?? ''
   expect(group).toContain('grid-cols-3')
   expect(group).not.toContain('overflow-x-auto')
-  const labels = ['全部', '今天', '昨天', '最近 7 天', '上周', '本周', '本月', '上月', '今年', '去年']
-  expect(group.match(/<button\b/g)).toHaveLength(10)
+  const labels = ['全部', '今天', '昨天', '最近 7 天', '上周', '本周', '本月', '上月', '今年', '去年', '自选日期']
+  expect(group.match(/<button\b/g)).toHaveLength(labels.length)
   const buttons = group.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g)
   expect(Array.from(buttons, ([, pressed, label]) => [label, pressed])).toEqual(
     labels.map((label) => [label, String(label === selected)]),
@@ -65,9 +65,76 @@ describe('SearchBar', () => {
     ['lastMonth', '上月'],
     ['thisYear', '今年'],
     ['lastYear', '去年'],
-  ] as const)('十个时间按钮按顺序排列，选择 %s 时仅对应按钮高亮', (dateRange, label) => {
+  ] as const)('自选日期排在去年之后，选择 %s 时仅对应按钮高亮', (dateRange, label) => {
     const html = renderSearchBar({ query: '', tag: null, dateRange })
     expectTimeButtons(html, label)
+    expect(html).not.toContain('type="date"')
+  })
+
+  it('从精确日切到自选日期只高亮自选，显示两端日期和命中数', () => {
+    const customRange = { start: '2026-03-01', end: '2026-03-02' }
+    const filters = mergeSearchFilters({ ...EMPTY_FILTERS, dayKey: '2026-03-03' }, { customRange })
+    const html = renderSearchBar(filters)
+    expectTimeButtons(html, '自选日期')
+    expect(html).not.toContain('清除日期筛选')
+    expect(html).toContain('开始日期')
+    expect(html).toContain('结束日期')
+    const inputs = html.match(/<input\b[^>]*type="date"[^>]*>/g) ?? []
+    expect(inputs).toHaveLength(2)
+    expect(inputs[0]).toContain('value="2026-03-01"')
+    expect(inputs[1]).toContain('value="2026-03-02"')
+    for (const input of inputs) {
+      expect(input).toContain('w-full min-w-0')
+      expect(input).toContain('[color-scheme:dark]')
+    }
+    expect(html).not.toContain('请选择有效日期')
+    expect(html).toContain('找到 2 条')
+    expect(html).toContain('保存当前筛选')
+    const cleared = renderSearchBar(mergeSearchFilters(filters, dateRangeChange('all')))
+    expectTimeButtons(cleared, '全部')
+    expect(cleared).not.toContain('type="date"')
+    expect(cleared).not.toContain('找到')
+  })
+
+  it('自选日期切到去年再重新进入时不恢复旧区间，退出日期和清空全部互不混淆', () => {
+    const other = { ...EMPTY_FILTERS, query: '联调', pinnedOnly: true, untaggedOnly: true }
+    const custom = { ...other, customRange: { start: '2026-03-01', end: '2026-03-02' } }
+    const preset = mergeSearchFilters(custom, dateRangeChange('lastYear'))
+    expect(preset).not.toHaveProperty('customRange')
+    const year = renderSearchBar(preset)
+    expectTimeButtons(year, '去年')
+    expect(year).not.toContain('type="date"')
+
+    const reopened = mergeSearchFilters(preset, { customRange: { start: '', end: '' } })
+    expect(reopened.dateRange).toBe('all')
+    const html = renderSearchBar(reopened)
+    expectTimeButtons(html, '自选日期')
+    expect(html.match(/<input\b[^>]*type="date"[^>]*value=""[^>]*>/g)).toHaveLength(2)
+
+    const exited = mergeSearchFilters(reopened, dateRangeChange('all'))
+    expect(exited).toStrictEqual(other)
+    const cleared = mergeSearchFilters(reopened, EMPTY_FILTERS)
+    expect(cleared).not.toHaveProperty('customRange')
+    const reset = renderSearchBar(cleared)
+    expectTimeButtons(reset, '全部')
+    expect(reset).not.toContain('type="date"')
+    expect(reset).not.toContain('aria-label="清空全部筛选"')
+  })
+
+  it.each([
+    { start: '', end: '' },
+    { start: '2026-03-01', end: '' },
+    { start: '2026-03-03', end: '2026-03-01' },
+    { start: '2026-02-30', end: '2026-03-02' },
+  ])('自选日期 %o 无效时显示提示和零条命中，仍可清空', (customRange) => {
+    const html = renderSearchBar({ ...EMPTY_FILTERS, customRange })
+    expectTimeButtons(html, '自选日期')
+    expect(html).toContain('请选择有效日期，结束日期不能早于开始日期。')
+    expect(html).toContain('找到 0 条')
+    expect(html).toContain('aria-label="清空全部筛选"')
+    expect(html).toMatch(/<button\b[^>]*disabled=""[^>]*>保存当前筛选<\/button>/)
+    expect(copyButton(html)).toContain('disabled=""')
+    expect(plainCopyButton(html)).toContain('disabled=""')
   })
 
   it.each(['lastWeek', 'thisYear', 'lastYear'] as const)('指定精确日时 %s 不高亮，置顶和无标签仍可选中', (dateRange) => {

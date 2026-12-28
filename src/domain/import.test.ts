@@ -72,6 +72,20 @@ describe('parseBackup', () => {
     expect(JSON.parse(toJSON([]))).not.toHaveProperty('filterPresets')
   })
 
+  it('JSON 备份往返保留自选日期，损坏的区间不影响其他条件', () => {
+    const customRange = { start: '2026-12-03', end: '2026-12-18' }
+    const filterPresets = [
+      { id: 'custom', name: '自选', filter: { customRange } },
+      { id: 'partial', name: '联调', filter: { query: '联调', customRange: { start: 1 } } },
+    ]
+    const parsed = parseBackup(JSON.stringify({ version: 1, entries: [], filterPresets }), now)
+    expect(parsed.filterPresetsInvalid).toBe(0)
+    expect(parsed.filterPresets?.[0]?.filter.customRange).toEqual(customRange)
+    expect(parsed.filterPresets?.[1]?.filter.query).toBe('联调')
+    expect(parsed.filterPresets?.[1]?.filter).not.toHaveProperty('customRange')
+    expect(parseBackup(toJSON([], undefined, parsed.filterPresets), now)).toEqual(parsed)
+  })
+
   it('备份往返保留去年、今年和旧预设的时间范围，未知范围回退为全部', () => {
     const filterPresets = [
       { id: 'last', name: '上周', filter: { dateRange: 'lastWeek' } },

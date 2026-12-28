@@ -8,7 +8,7 @@ import {
   toMarkdown,
   toPlainText,
 } from './export'
-import { formatSearchResultsMarkdown, formatSearchResultsPlainText } from './summary'
+import { describeSearchFilters, formatSearchResultsMarkdown, formatSearchResultsPlainText } from './summary'
 
 function entry(partial: Partial<Entry> & Pick<Entry, 'id' | 'text'>): Entry {
   const at = partial.createdAt ?? new Date(2026, 4, 6, 10, 0).getTime()
@@ -153,6 +153,23 @@ describe('toFilteredMarkdown', () => {
     const description = `筛选：${label} · 共 1 条`
     expect(toFilteredMarkdown([bug], filters).split('\n')[1]).toBe(description)
     expect(toFilteredPlainText([bug], filters).split('\n')[0]).toBe(description)
+  })
+
+  it('自选日期的两种复制和导出都只列出命中记录，并注明起止日和条数', () => {
+    const filters = { query: '', tag: null, customRange: { start: '2026-05-05', end: '2026-05-06' } }
+    const outside = entry({ id: '3', text: '区间外', createdAt: new Date(2026, 4, 7).getTime() })
+    const visible = applyFilters([bug, outside], filters)
+    for (const format of [formatSearchResultsMarkdown, formatSearchResultsPlainText, toFilteredMarkdown, toFilteredPlainText]) {
+      const text = format(visible, filters)
+      expect(text).toContain('筛选：2026-05-05 ~ 2026-05-06 · 共 1 条')
+      expect(text).toContain(bug.text)
+      expect(text).not.toContain(outside.text)
+    }
+  })
+
+  it('无效自选日期仍有明确的筛选说明', () => {
+    const filters = { query: '', tag: null, customRange: { start: '2026-05-06', end: '' } }
+    expect(describeSearchFilters(filters, 0)).toBe('筛选：自选日期（无效） · 共 0 条')
   })
 
   it('组合筛选说明沿用搜索结果的条件顺序和文字', () => {

@@ -1,7 +1,7 @@
 import { isEntryPinned } from './entries'
 import type { TagRenamePreview } from './tagManage'
-import { dayKey, startOfDay, startOfMonth, startOfWeek } from './time'
-import type { Entry } from './types'
+import { dayKey, isInDayRange, isValidDayRange, startOfDay, startOfMonth, startOfWeek } from './time'
+import type { DayRange, Entry } from './types'
 
 export type SearchDateRange =
   | 'all'
@@ -25,6 +25,8 @@ export interface SearchFilters {
   dateRange?: SearchDateRange
   /** 本地日历日 YYYY-MM-DD。只有 undefined 表示未筛选，非法值无匹配。 */
   dayKey?: string
+  /** 自选日期模式。填写中的空值也保留，区间无效时无匹配。 */
+  customRange?: DayRange
   pinnedOnly?: boolean
   untaggedOnly?: boolean
 }
@@ -65,6 +67,16 @@ export function mergeSearchFilters(
   changes: Partial<SearchFilters>,
 ): SearchFilters {
   const next = { ...current, ...changes }
+  // 自选日期独占日期条件。旧调用只改 dateRange 时保留精确日，搜索栏切预设会显式清空它。
+  if (changes.customRange !== undefined) {
+    next.dateRange = 'all'
+    delete next.dayKey
+  } else if (changes.dateRange !== undefined || 'dayKey' in changes) {
+    delete next.customRange
+    if (changes.dayKey !== undefined) next.dateRange = 'all'
+    else if ('dayKey' in changes) delete next.dayKey
+  }
+
   // 同一次更新同时指定无标签和具体标签时，无标签优先。
   if (changes.untaggedOnly) {
     next.tags = []
@@ -167,7 +179,8 @@ export function hasActiveFilters(filters: SearchFilters): boolean {
     query.trim().length > 0 ||
     selectedSearchTags(filters).length > 0 ||
     dateRange !== 'all' ||
-    exactDay !== undefined
+    exactDay !== undefined ||
+    filters.customRange !== undefined
   )
 }
 
@@ -193,11 +206,20 @@ export function applyFilters(
   entries: readonly Entry[],
   filters: SearchFilters & { now?: number },
 ): Entry[] {
-  const { query, dateRange = 'all', dayKey: exactDay, pinnedOnly, untaggedOnly, now } = filters
-  // 直接比对本地日键，不解析输入，避免不存在的日期被自动顺延到下月。
-  if (exactDay !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(exactDay)) return []
+  const { query, dateRange = 'all', dayKey: exactDay, customRange, pinnedOnly, untaggedOnly, now } = filters
+  if (customRange !== undefined) {
+    if (!isValidDayRange(customRange)) return []
+  } else if (exactDay !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(exactDay)) {
+    return []
+  }
   const bounds = searchDateBounds(dateRange, now)
   const tags = selectedSearchTags(filters)
+  function matchesDate(entry: Entry): boolean {
+    if (customRange) return isInDayRange(entry.createdAt, customRange)
+    // 旧筛选可能同时保存了预设和精确日，继续取交集。
+    return createdInRange(entry, bounds) && (exactDay === undefined || dayKey(entry.createdAt) === exactDay)
+  }
+
   function matchesTags(entry: Entry): boolean {
     if (untaggedOnly) return entry.tags.length === 0
     if (!tags.length) return true
@@ -208,8 +230,7 @@ export function applyFilters(
   return entries.filter(
     (e) =>
       (!pinnedOnly || isEntryPinned(e)) &&
-      createdInRange(e, bounds) &&
-      (exactDay === undefined || dayKey(e.createdAt) === exactDay) &&
+      matchesDate(e) &&
       matchesTags(e) &&
       matchesQuery(e, query),
   )

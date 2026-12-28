@@ -1,3 +1,5 @@
+import type { DayRange } from './types'
+
 const DAY_MS = 24 * 60 * 60 * 1000
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const
 
@@ -9,6 +11,24 @@ function pad(n: number): string {
 export function dayKey(ms: number): string {
   const d = new Date(ms)
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function isLocalDay(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  // 用本地日键回读，拒绝 2 月 30 日等会被 Date 自动进位的日期。
+  const ms = new Date(value + 'T00:00:00').getTime()
+  return Number.isFinite(ms) && dayKey(ms) === value
+}
+
+export function isValidDayRange(range: unknown): range is DayRange {
+  if (!range || typeof range !== 'object' || !('start' in range) || !('end' in range)) return false
+  return isLocalDay(range.start) && isLocalDay(range.end) && range.start <= range.end
+}
+
+/** 调用方先校验一次区间，再逐条比对本地日键。 */
+export function isInDayRange(ms: number, range: DayRange): boolean {
+  const key = dayKey(ms)
+  return key >= range.start && key <= range.end
 }
 
 /** Epoch ms of local midnight for the given moment. */

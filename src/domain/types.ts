@@ -64,6 +64,12 @@ export interface BackupDiff {
   filterPresets?: FilterPresetDiff | null
 }
 
+/** 本地日历日 YYYY-MM-DD，包含起止两天。 */
+export interface DayRange {
+  start: string
+  end: string
+}
+
 export type DayGroup<T> = {
   /** Local calendar day, `YYYY-MM-DD`. */
   key: string

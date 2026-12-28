@@ -11,6 +11,7 @@ import {
   moveFilterPreset,
   normalizeFilterPreset,
   normalizeFilterPresetQuery,
+  normalizeSearchFilter,
   parseFilterPresets,
   presetToFilters,
   renameFilterPreset,
@@ -212,6 +213,54 @@ describe('filter presets', () => {
     expect(presetToFilters(saved).dateRange).toBe(dateRange)
     expect(isPresetActive(saved, range)).toBe(true)
     expect(isPresetActive(saved, EMPTY_FILTERS)).toBe(false)
+  })
+
+  it('规范化自选日期只保留起止日，清除旧精确日和预设范围', () => {
+    const customRange = { start: '2026-12-03', end: '2026-12-18', extra: '忽略' }
+    const result = normalizeSearchFilter({ customRange, dayKey: '2026-12-01', dateRange: 'today' })
+    expect(result.dateRange).toBe('all')
+    expect(result).not.toHaveProperty('dayKey')
+    expect(result.customRange).toEqual({ start: '2026-12-03', end: '2026-12-18' })
+  })
+
+  it('自选日期可单独保存、序列化和应用，任一端不同时不算重复', () => {
+    const customRange = { start: '2024-02-29', end: '2024-03-05' }
+    const current = filter({ customRange })
+    const created = createFilterPreset([], '跨月', current)
+    expect(created.ok).toBe(true)
+    const restored = parseFilterPresets(serializeFilterPresets(created.presets))
+    expect(restored).toHaveLength(1)
+    const saved = restored[0]!
+    expect(presetToFilters(saved).customRange).toEqual(customRange)
+    expect(isPresetActive(saved, current)).toBe(true)
+    expect(isPresetActive(saved, EMPTY_FILTERS)).toBe(false)
+    expect(createFilterPreset(restored, '相同', current).error).toBe('duplicate-filter')
+    for (const changed of [{ start: '2024-02-28' }, { end: '2024-03-06' }]) {
+      const other = filter({ customRange: { ...customRange, ...changed } })
+      expect(isPresetActive(saved, other)).toBe(false)
+      expect(createFilterPreset(restored, '不同', other).ok).toBe(true)
+    }
+  })
+
+  it('填写中的自选区间不命中同关键词的预设，也不能丢掉日期后保存', () => {
+    const draft = filter({ query: '联调', customRange: { start: '2026-12-03', end: '' } })
+    expect(areSearchFiltersEqual(draft, filter({ query: '联调' }))).toBe(false)
+    expect(createFilterPreset([], '联调', draft).error).toBe('invalid-range')
+  })
+
+  it('存储中损坏的区间单独丢弃，其他条件和旧预设仍可读取', () => {
+    const damaged = [
+      null, '2026-12-03', { start: '2026-12-03' },
+      { start: ['2026-12-03'], end: '2026-12-18' },
+      { start: '2026-02-30', end: '2026-12-18' },
+      { start: '2026-12-18', end: '2026-12-03' },
+    ].map((customRange, i) => ({ id: String(i), name: String(i), filter: { query: String(i), customRange } }))
+    const legacy = preset('旧', { dateRange: 'yesterday' })
+    const raw = JSON.stringify([...damaged, { id: '空', name: '空', filter: { customRange: {} } }, legacy])
+    expect(tryParseFilterPresets(raw)).toEqual([
+      ...damaged.map(({ id }) => preset(id, { query: id })),
+      legacy,
+    ])
   })
 
   it('标签顺序不同的筛选视为等价，单标签 all 也回到 any', () => {

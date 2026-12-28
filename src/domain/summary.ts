@@ -1,8 +1,8 @@
-import type { DayGroup, Entry } from './types'
+import type { DayGroup, DayRange, Entry } from './types'
 import { selectedSearchTags, type SearchDateRange, type SearchFilters } from './search'
 import { groupByDay } from './grouping'
 import { normalizeTag } from './tags'
-import { dayKey, formatClock, startOfDay } from './time'
+import { dayKey, formatClock, isInDayRange, isValidDayRange, startOfDay } from './time'
 
 export type SummaryPreset =
   | 'thisWeek'
@@ -13,10 +13,7 @@ export type SummaryPreset =
   | 'thisYear'
   | 'lastYear'
 
-export interface SummaryRange {
-  start: string
-  end: string
-}
+export type SummaryRange = DayRange
 
 export interface SummaryTagOption {
   tag: string
@@ -91,19 +88,8 @@ export function summaryRange(preset: SummaryPreset, now = Date.now()): SummaryRa
   return { start: dayKey(start.getTime()), end: dayKey(end.getTime()) }
 }
 
-function validDay(key: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false
-  const date = new Date(key + 'T00:00:00')
-  return Number.isFinite(date.getTime()) && dayKey(date.getTime()) === key
-}
-
 export function isSummaryRangeValid(range: SummaryRange): boolean {
-  return validDay(range.start) && validDay(range.end) && range.start <= range.end
-}
-
-function inRange(entry: Entry, range: SummaryRange): boolean {
-  const key = dayKey(entry.createdAt)
-  return key >= range.start && key <= range.end
+  return isValidDayRange(range)
 }
 
 export function normalizeSummaryTag(raw: string): string {
@@ -154,7 +140,7 @@ export function collectSummaryTags(entries: readonly Entry[], range: SummaryRang
 
   const counts = new Map<string, number>()
   for (const entry of entries) {
-    if (!inRange(entry, range)) continue
+    if (!isInDayRange(entry.createdAt, range)) continue
     for (const tag of summaryTags(entry)) {
       counts.set(tag, (counts.get(tag) ?? 0) + 1)
     }
@@ -179,7 +165,7 @@ export function createSummary(
   const selected: Entry[] = []
   const buckets = new Map<string | null, Entry[]>()
   for (const entry of entries) {
-    if (!inRange(entry, range)) continue
+    if (!isInDayRange(entry.createdAt, range)) continue
     const tags = summaryTags(entry)
     if (
       filterTags.length > 0 &&
@@ -260,7 +246,7 @@ const RANGE_LABELS: Record<Exclude<SearchDateRange, 'all'>, string> = {
 }
 
 export function describeSearchFilters(filters: SearchFilters, count: number): string | null {
-  const { query, dateRange = 'all', dayKey: exactDay, pinnedOnly, untaggedOnly } = filters
+  const { query, dateRange = 'all', dayKey: exactDay, customRange, pinnedOnly, untaggedOnly } = filters
   const tags = selectedSearchTags(filters).map((tag) => '#' + tag)
   const conditions: string[] = []
   if (query.trim()) conditions.push('关键词 ' + JSON.stringify(query.trim()))
@@ -273,8 +259,12 @@ export function describeSearchFilters(filters: SearchFilters, count: number): st
   } else if (tags[0]) {
     conditions.push(tags[0])
   }
-  if (dateRange !== 'all') conditions.push(RANGE_LABELS[dateRange])
-  if (exactDay !== undefined) conditions.push(exactDay)
+  if (customRange !== undefined) {
+    conditions.push(isValidDayRange(customRange) ? `${customRange.start} ~ ${customRange.end}` : '自选日期（无效）')
+  } else {
+    if (dateRange !== 'all') conditions.push(RANGE_LABELS[dateRange])
+    if (exactDay !== undefined) conditions.push(exactDay)
+  }
   if (pinnedOnly) conditions.push('仅看置顶')
   if (untaggedOnly) conditions.push('无标签')
   return conditions.length ? `筛选：${conditions.join(' · ')} · 共 ${count} 条` : null

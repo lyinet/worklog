@@ -7,6 +7,7 @@ import {
 } from '../domain/filterPresets'
 import { selectedSearchTags, toggleSearchTag, type SearchDateRange, type SearchFilters } from '../domain/search'
 import { formatSearchResultsMarkdown, formatSearchResultsPlainText } from '../domain/summary'
+import { isValidDayRange } from '../domain/time'
 import type { Entry } from '../domain/types'
 import { useCopyFeedback, type CopyFeedback } from './clipboard'
 
@@ -23,13 +24,18 @@ const DATE_RANGES = [
   ['lastYear', '去年'],
 ] as const
 
+const CUSTOM_DATE_FIELDS = [
+  ['start', '开始日期'],
+  ['end', '结束日期'],
+] as const
+
 const TAG_MATCH_MODES = [
   ['any', '满足任意'],
   ['all', '满足全部'],
 ] as const
 
 export function dateRangeChange(dateRange: SearchDateRange): Partial<SearchFilters> {
-  return { dateRange, dayKey: undefined }
+  return { dateRange, dayKey: undefined, customRange: undefined }
 }
 
 function chipClass(active: boolean): string {
@@ -84,6 +90,7 @@ export function presetErrorMessage(error: FilterPresetMutationResult['error']): 
   switch (error) {
     case 'empty-name': return '请输入名称'
     case 'empty-filter': return '请先设置筛选'
+    case 'invalid-range': return '请选择有效日期'
     case 'limit-reached': return '最多保存 20 个'
     case 'duplicate-name': return '名称已存在'
     case 'duplicate-filter': return '筛选已保存'
@@ -108,7 +115,9 @@ export function SearchBar({
   onDeletePreset,
   onManagePresets,
 }: SearchBarProps) {
-  const { query, dateRange = 'all', dayKey, pinnedOnly = false, untaggedOnly = false } = filters
+  const { query, dateRange = 'all', customRange, pinnedOnly = false, untaggedOnly = false } = filters
+  const dayKey = customRange ? undefined : filters.dayKey
+  const invalidCustomRange = customRange !== undefined && !isValidDayRange(customRange)
   const selectedTags = selectedSearchTags(filters)
   const allTags = !untaggedOnly && selectedTags.length === 0
   const lastSelectedTag = selectedTags.at(-1)
@@ -146,7 +155,7 @@ export function SearchBar({
   }
 
   function savePreset() {
-    if (!onSavePreset) return
+    if (!onSavePreset || invalidCustomRange) return
     const result = onSavePreset(presetName, filters)
     if (result.ok) {
       setSavingPreset(false)
@@ -224,7 +233,7 @@ export function SearchBar({
           className="grid grid-cols-3 gap-1.5 [&>button]:px-1.5"
         >
           {DATE_RANGES.map(([range, label]) => {
-            const active = dayKey === undefined && dateRange === range
+            const active = !customRange && dayKey === undefined && dateRange === range
             return (
               <button
                 key={range}
@@ -237,7 +246,37 @@ export function SearchBar({
               </button>
             )
           })}
+          <button
+            type="button"
+            aria-pressed={customRange !== undefined}
+            onClick={() => onChange(customRange ? dateRangeChange('all') : { customRange: { start: '', end: '' } })}
+            className={chipClass(customRange !== undefined)}
+          >
+            自选日期
+          </button>
         </div>
+        {customRange && (
+          <div className="mt-2 min-w-0 space-y-2">
+            {CUSTOM_DATE_FIELDS.map(([field, label]) => (
+              <label key={field} className="block min-w-0 text-[13px] text-[#8b8b90]">
+                {label}
+                <input
+                  type="date"
+                  value={customRange[field]}
+                  min={field === 'end' ? customRange.start || undefined : undefined}
+                  aria-invalid={invalidCustomRange}
+                  onChange={(event) => onChange({ customRange: { ...customRange, [field]: event.target.value } })}
+                  className="mt-1 block w-full min-w-0 rounded-xl border border-[#232326] bg-[#1b1b1f] px-3 py-3 text-[15px] text-[#e6e6e8] [color-scheme:dark]"
+                />
+              </label>
+            ))}
+            {invalidCustomRange && (
+              <p role="status" className="text-[13px] text-[#e8b4b4]">
+                请选择有效日期，结束日期不能早于开始日期。
+              </p>
+            )}
+          </div>
+        )}
         <div className="no-scrollbar mt-1.5 flex gap-1.5 overflow-x-auto">
           <button
             type="button"
@@ -296,8 +335,9 @@ export function SearchBar({
           {hasActiveFilter && !savingPreset && (
             <button
               type="button"
+              disabled={invalidCustomRange}
               onClick={beginSavingPreset}
-              className={chipClass(false)}
+              className={`${chipClass(false)} disabled:opacity-40`}
             >
               保存当前筛选
             </button>
@@ -317,7 +357,14 @@ export function SearchBar({
                 autoFocus
                 className="w-24 rounded-lg border border-[#3a3a40] bg-[#131315] px-2 py-1 text-[12px] text-[#ededed] outline-none focus:border-[#7ee2a8]"
               />
-              <button type="button" onClick={savePreset} className={chipClass(true)}>保存</button>
+              <button
+                type="button"
+                disabled={invalidCustomRange}
+                onClick={savePreset}
+                className={`${chipClass(true)} disabled:opacity-40`}
+              >
+                保存
+              </button>
               <button type="button" onClick={cancelSavingPreset} className={chipClass(false)}>取消</button>
             </span>
           )}

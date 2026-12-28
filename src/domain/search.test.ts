@@ -21,6 +21,20 @@ function entry(id: string, createdAt: number, text = '', tags: string[] = []): E
   return { id, text, tags, createdAt, updatedAt: createdAt }
 }
 
+function withNewYorkTimezone(run: () => void) {
+  const nodeProcess = (globalThis as typeof globalThis & {
+    process: { env: Record<string, string | undefined> }
+  }).process
+  const previousTimezone = nodeProcess.env.TZ
+  nodeProcess.env.TZ = 'America/New_York'
+  try {
+    run()
+  } finally {
+    if (previousTimezone === undefined) delete nodeProcess.env.TZ
+    else nodeProcess.env.TZ = previousTimezone
+  }
+}
+
 describe('matchesQuery', () => {
   // 标签单独提供，避免正文匹配掩盖标签分支。
   const record = entry('a', 0, '修复 Safari 登录超时', ['api'])
@@ -162,12 +176,7 @@ describe('getSearchDateRangeStart / matchesDateRange', () => {
   })
 
   it('纽约时区跨夏令时时仍使用本地月初边界', () => {
-    const nodeProcess = (globalThis as typeof globalThis & {
-      process: { env: Record<string, string | undefined> }
-    }).process
-    const previousTimezone = nodeProcess.env.TZ
-    nodeProcess.env.TZ = 'America/New_York'
-    try {
+    withNewYorkTimezone(() => {
       const now = Date.parse('2024-04-15T12:00:00-04:00')
       const start = Date.parse('2024-03-01T00:00:00-05:00')
       const end = Date.parse('2024-04-01T00:00:00-04:00')
@@ -176,10 +185,7 @@ describe('getSearchDateRangeStart / matchesDateRange', () => {
       expect(matchesDateRange(entry('start-before', start - 1), 'lastMonth', now)).toBe(false)
       expect(matchesDateRange(entry('end-before', end - 1), 'lastMonth', now)).toBe(true)
       expect(matchesDateRange(entry('end', end), 'lastMonth', now)).toBe(false)
-    } finally {
-      if (previousTimezone === undefined) delete nodeProcess.env.TZ
-      else nodeProcess.env.TZ = previousTimezone
-    }
+    })
   })
 
   it.each([2024, 2026])('今年按本地年初划分，包含年内未来记录，排除次年（%i）', (year) => {
@@ -264,6 +270,34 @@ describe('mergeSearchFilters', () => {
   it('统计面板钻取具体日期时不启用标签或相对时间范围', () => {
     const dayKey = '2026-05-06'
     expect(mergeSearchFilters(EMPTY_FILTERS, { dayKey })).toEqual({ ...EMPTY_FILTERS, dayKey })
+  })
+
+  it('只改 dateRange 时保留已有精确日，仍按两者的交集匹配', () => {
+    const now = new Date(2026, 4, 6, 12).getTime()
+    const yesterday = entry('yesterday', new Date(2026, 4, 5, 12).getTime())
+    const list = [yesterday, entry('today', now)]
+    const exact = { ...EMPTY_FILTERS, dayKey: '2026-05-05' }
+    const week = mergeSearchFilters(exact, { dateRange: 'thisWeek' })
+    expect(week.dayKey).toBe(exact.dayKey)
+    expect(applyFilters(list, { ...week, now })).toEqual([yesterday])
+    const today = mergeSearchFilters(week, { dateRange: 'today' })
+    expect(applyFilters(list, { ...today, now })).toEqual([])
+  })
+
+  it('自选日期与预设、精确日双向互斥，切换时保留其他条件', () => {
+    const customRange = { start: '2026-12-03', end: '2026-12-18' }
+    const dayKey = '2026-05-06'
+    const preset = mergeSearchFilters(multi, { dateRange: 'lastYear' })
+    const exact = mergeSearchFilters(preset, { dayKey })
+    expect(exact).toEqual({ ...multi, dateRange: 'all', dayKey })
+    const custom = mergeSearchFilters(exact, { customRange })
+    expect(custom).toEqual({ ...multi, dateRange: 'all', customRange })
+    expect(mergeSearchFilters(preset, { customRange })).toEqual(custom)
+    expect(mergeSearchFilters(custom, { dateRange: 'lastYear' })).toEqual(preset)
+    expect(mergeSearchFilters(custom, { dayKey })).toEqual(exact)
+    expect(mergeSearchFilters(custom, { query: '回归' })).toEqual({ ...custom, query: '回归' })
+    expect(mergeSearchFilters(custom, { dayKey: undefined })).toEqual({ ...multi, dateRange: 'all' })
+    expect(mergeSearchFilters(custom, EMPTY_FILTERS)).toEqual(EMPTY_FILTERS)
   })
 
   it('时间线单选替换多选，保留关键词、日期和置顶', () => {
@@ -665,6 +699,78 @@ describe('applyFilters', () => {
     const yesterday = { ...exact, dayKey: '2026-05-05' }
     expect(applyFilters(list, yesterday).map((e) => e.id)).toEqual(['yesterday'])
     expect(applyFilters(list, { ...yesterday, dateRange: 'today' })).toEqual([])
+  })
+
+  it('自选日期包含开始日零点和结束日最后一毫秒，排除前后两天', () => {
+    const start = new Date(2026, 11, 3).getTime()
+    const after = new Date(2026, 11, 19).getTime()
+    const list = [
+      entry('before', start - 1),
+      entry('start', start),
+      entry('middle', new Date(2026, 11, 10, 12).getTime()),
+      entry('end', after - 1),
+      entry('after', after),
+    ]
+    const customRange = { start: '2026-12-03', end: '2026-12-18' }
+    const result = applyFilters(list, { ...EMPTY_FILTERS, customRange })
+    expect(result.map((item) => item.id)).toEqual(['start', 'middle', 'end'])
+  })
+
+  it('纽约时区跨夏令时结束的自选区间包含首尾及两次出现的凌晨 1:30', () => {
+    withNewYorkTimezone(() => {
+      const start = Date.parse('2026-10-31T00:00:00-04:00')
+      const after = Date.parse('2026-11-03T00:00:00-05:00')
+      const list = [
+        entry('before', start - 1),
+        entry('start', start),
+        entry('first', Date.parse('2026-11-01T01:30:00-04:00')),
+        entry('second', Date.parse('2026-11-01T01:30:00-05:00')),
+        entry('end', after - 1),
+        entry('after', after),
+      ]
+      const customRange = { start: '2026-10-31', end: '2026-11-02' }
+      const result = applyFilters(list, { ...EMPTY_FILTERS, customRange })
+      expect(result.map((item) => item.id)).toEqual(['start', 'first', 'second', 'end'])
+    })
+  })
+
+  it.each([
+    ['2024-02-29', 2024, 1, 29],
+    ['2026-03-08', 2026, 2, 8],
+    ['2026-11-01', 2026, 10, 1],
+  ] as const)('单日自选 %s 按本地日历覆盖闰日或夏令时切换日', (key, year, month, date) => {
+    const start = new Date(year, month, date).getTime()
+    const after = new Date(year, month, date + 1).getTime()
+    const list = [
+      entry('before', start - 1),
+      entry('start', start),
+      entry('end', after - 1),
+      entry('after', after),
+    ]
+    const customRange = { start: key, end: key }
+    expect(applyFilters(list, { ...EMPTY_FILTERS, customRange }).map((item) => item.id)).toEqual(['start', 'end'])
+  })
+
+  it.each([
+    { start: '', end: '' },
+    { start: '', end: '2026-05-07' },
+    { start: '2026-05-01', end: '' },
+    { start: '2026-05-07', end: '2026-05-01' },
+    { start: '2026-02-30', end: '2026-05-07' },
+    { start: '2026-05-01', end: '2026-06-31' },
+    { start: '2025-02-29', end: '2026-05-07' },
+    { start: '2026-05-01', end: '2026-5-7' },
+  ])('自选日期 %o 无效时仍激活筛选且无匹配', (customRange) => {
+    const invalid = { ...EMPTY_FILTERS, customRange }
+    expect(hasActiveFilters(invalid)).toBe(true)
+    expect(applyFilters(entries, invalid)).toEqual([])
+  })
+
+  it('自选日期和关键词、标签、置顶取交集', () => {
+    const customRange = { start: '2026-05-06', end: '2026-05-07' }
+    const list = entries.map((item) => ({ ...item, pinned: item !== first }))
+    const result = applyFilters(list, { ...filters, customRange, pinnedOnly: true })
+    expect(result.map((item) => item.id)).toEqual(['b'])
   })
 
   it('精确日按本地创建时间筛选，包含午夜和当天最后一毫秒', () => {
