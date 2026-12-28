@@ -34,22 +34,25 @@ function renderTimeline(entries: Entry[]) {
 }
 
 type Bar = ReturnType<typeof useDayJumpBar>
+type ListData = { groups: DayGroup<Entry>[]; dayNotes: ReadonlyMap<string, DayNote> }
+type ListStep = (bar: Bar, update: (changes: Partial<ListData>) => void) => void
 
-// 先展开，再逐次执行交互，最后用与跳转栏相同的 props 渲染列表。
+// 先打开列表，再逐次执行交互或更新外部数据，最后用跳转栏的实际 props 渲染列表。
 function renderList(groups: DayGroup<Entry>[], options: {
   notes?: DayNote[]
   onJump?: (dayKey: string) => void
-  steps?: ((bar: Bar) => void)[]
+  steps?: ListStep[]
 } = {}) {
   const dayNotes = indexDayNotes(options.notes ?? [])
   const onJump = options.onJump ?? vi.fn()
-  const steps = [(bar: Bar) => bar.toggle(), ...(options.steps ?? [])]
+  const steps: ListStep[] = [bar => bar.toggle(), ...(options.steps ?? [])]
   function Probe() {
     const [step, setStep] = useState(0)
-    const bar = useDayJumpBar({ groups, dayNotes, onJump })
+    const [data, setData] = useState<ListData>({ groups, dayNotes })
+    const bar = useDayJumpBar({ ...data, onJump })
     const action = steps[step]
     if (action) {
-      action(bar)
+      action(bar, changes => setData(current => ({ ...current, ...changes })))
       setStep(step + 1)
       return null
     }
@@ -165,16 +168,141 @@ describe('跳转列表的每日备注', () => {
     { day: '2026-12-18', text: 'API  联调', updatedAt: now },
   ]
   const groups = groupByDay(entries, now, 'newest', ['2026-12-19'])
+  const without20 = groups.filter(group => group.key !== '2026-12-20')
   const all = ['2026-12-20 · 2 条', '2026-12-18 · 1 条', '2026-12-17 · 1 条']
+  const toggleFirstNote = (bar: Bar) => bar.list!.items[0]!.toggleFullText!()
 
   it('按回看顺序展示日期和单行备注，无备注不留空行，只有备注的分组不参与跳转', () => {
     const html = renderList(groups, { notes })
     expect(rowLabels(html)).toEqual(all)
     expect(html).toMatch(/>2026-12-20 · 2 条<span[^>]*>完成 API 联调验收<\/span><\/button>/)
-    expect(html).toContain('>2026-12-17 · 1 条</button>')
+    expect(html).toMatch(/<li><button[^>]*>2026-12-18 · 1 条<span[^>]*block truncate[^>]*>API  联调<\/span><\/button><\/li>/)
+    expect(html).toMatch(/<li><button[^>]*>2026-12-17 · 1 条<\/button><\/li>/)
     expect(html).not.toMatch(/2026-12-19|只有备注/)
     const oldest = groupByDay(entries, now, 'oldest', ['2026-12-19'])
     expect(rowLabels(renderList(oldest, { notes }))).toEqual([...all].reverse())
+  })
+
+  it('单行备注按 Unicode 码点区分 18 和 19 个字，短备注有内部换行也能展开', () => {
+    const html = renderList(groups, { notes: [
+      { day: '2026-12-20', text: '🙂'.repeat(18), updatedAt: now },
+      { day: '2026-12-18', text: '🙂'.repeat(19), updatedAt: now },
+      { day: '2026-12-17', text: '甲\n乙', updatedAt: now },
+    ] })
+    expect(rowLabels(html)).toEqual(all)
+    expect(html.match(/aria-label="展开 [^"]+ 备注全文"/g)).toEqual([
+      'aria-label="展开 2026-12-18 备注全文"',
+      'aria-label="展开 2026-12-17 备注全文"',
+    ])
+    const targets = Array.from(html.matchAll(/aria-controls="([^"]+)"/g), match => match[1])
+    expect(new Set(targets).size).toBe(2)
+    for (const id of targets) expect(html).toContain(`<span id="${id}"`)
+  })
+
+  it('展开与跳转按钮并列，切换只替换预览和原文，保留 CRLF、换行和内部空行', () => {
+    const text = '完成 API\r\n联调\n\n验收'
+    const onJump = vi.fn()
+    const options = { notes: [{ day: '2026-12-20', text, updatedAt: now }], onJump }
+    const closed = renderList(groups, options)
+    const opened = renderList(groups, { ...options, steps: [toggleFirstNote] })
+    const closedAgain = renderList(groups, { ...options, steps: [toggleFirstNote, toggleFirstNote] })
+
+    const id = closed.match(/aria-controls="([^"]+)"/)?.[1]
+    expect(id).toBeTruthy()
+    expect(id).not.toMatch(/^(day|entry)-/)
+    for (const [html, action] of [[closed, '展开'], [opened, '收起']] as const) {
+      expect(rowLabels(html)).toEqual(all)
+      expect(html).toContain(`<span id="${id}"`)
+      const control = html.match(/<\/span><\/button>(<button[^>]*>[^<]+<\/button>)<\/li>/)?.[1]
+      expect(control).toContain(`aria-controls="${id}"`)
+      expect(control).toContain(`aria-label="${action} 2026-12-20 备注全文"`)
+      expect(control).toContain(`aria-expanded="${action === '收起'}"`)
+      expect(control).toContain(`>${action}</button>`)
+    }
+    expect(closed).toMatch(/<span[^>]*block truncate[^>]*>完成 API 联调 验收<\/span>/)
+    expect(opened).toMatch(/<span[^>]*whitespace-pre-wrap break-all[^>]*>完成 API\r\n联调\n\n验收<\/span>/)
+    expect(opened).not.toContain('truncate')
+    expect(closedAgain).toBe(closed)
+    expect(onJump).not.toHaveBeenCalled()
+  })
+
+  it('展开另一行自动收起前一行，日期、条数和顺序不变', () => {
+    const html = renderList(groups, {
+      notes: [...notes, { day: '2026-12-18', text: '评审\n通过', updatedAt: now + 1 }],
+      steps: [
+        toggleFirstNote,
+        bar => {
+          expect(bar.list!.items.map(item => item.expanded)).toEqual([true, false, false])
+          bar.list!.items[1]!.toggleFullText!()
+        },
+      ],
+    })
+    expect(rowLabels(html)).toEqual(all)
+    expect(html).toContain('aria-label="展开 2026-12-20 备注全文"')
+    expect(html).toContain('>完成 API 联调验收</span>')
+    expect(html).toContain('aria-label="收起 2026-12-18 备注全文"')
+    expect(html).toContain('>评审\n通过</span>')
+    expect(html).not.toContain('2026-12-19')
+  })
+
+  it('仍有两个记录日时列表保持打开，移出的日期恢复后只显示预览', () => {
+    const html = renderList(groups, { notes, steps: [
+      bar => bar.list!.onQueryChange('API'),
+      toggleFirstNote,
+      (bar, update) => {
+        expect(bar.list!.items[0]!.expanded).toBe(true)
+        update({ groups: without20 })
+      },
+      (bar, update) => {
+        expect(bar.days).toHaveLength(2)
+        expect(bar.list?.query).toBe('API')
+        expect(bar.list?.items.map(item => item.dayKey)).toEqual(['2026-12-18'])
+        update({ groups })
+      },
+    ] })
+    expect(rowLabels(html)).toEqual(all.slice(0, 2))
+    expect(html).toContain('value="API"')
+    expect(html).toContain('aria-label="展开 2026-12-20 备注全文"')
+    expect(html).toContain('>完成 API 联调验收</span>')
+  })
+
+  it('移除其他日期后，仍在列表中的展开行换了位置也保持全文', () => {
+    const html = renderList(groups, {
+      notes: [...notes, { day: '2026-12-18', text: '评审\n通过', updatedAt: now + 1 }],
+      steps: [
+        bar => bar.list!.items[1]!.toggleFullText!(),
+        (bar, update) => {
+          expect(bar.list!.items[1]!.expanded).toBe(true)
+          update({ groups: without20 })
+        },
+      ],
+    })
+    expect(rowLabels(html)).toEqual(all.slice(1))
+    expect(html).toContain('aria-label="收起 2026-12-18 备注全文"')
+    expect(html).toContain('>评审\n通过</span>')
+  })
+
+  it.each([
+    { change: '变短', text: '验收', previews: ['验收'] },
+    { change: '不再匹配查找', text: '评审\n通过', previews: [] },
+  ])('展开的备注$change，恢复原文后仍保持收起和原查询', ({ text, previews }) => {
+    const html = renderList(groups, { notes, steps: [
+      bar => bar.list!.onQueryChange('验收'),
+      toggleFirstNote,
+      (bar, update) => {
+        expect(bar.list!.items[0]!.expanded).toBe(true)
+        update({ dayNotes: indexDayNotes([...notes, { day: '2026-12-20', text, updatedAt: now + 1 }]) })
+      },
+      (bar, update) => {
+        expect(bar.list?.items.map(item => item.preview)).toEqual(previews)
+        expect(bar.list!.items[0]?.toggleFullText).toBeFalsy()
+        update({ dayNotes: indexDayNotes(notes) })
+      },
+    ] })
+    expect(rowLabels(html)).toEqual([all[0]])
+    expect(html).toContain('value="验收"')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('>完成 API 联调验收</span>')
   })
 
   it('只有一个记录日时，即使另有备注命中日也不显示跳转栏', () => {
@@ -184,40 +312,50 @@ describe('跳转列表的每日备注', () => {
     }))).toBe('')
   })
 
-  it('查找中时间线缩到一个记录日，恢复多天后列表仍收起，重开时已清空查找', () => {
+  it('查找中时间线缩到一个记录日，恢复多天后列表仍收起，重开时已清空查找并收起全文', () => {
     const single = groupByDay([entry('a', 20)], now, 'newest', ['2026-12-19'])
-    const dayNotes = indexDayNotes(notes)
     const onJump = vi.fn()
-    function Probe() {
-      const [step, setStep] = useState(0)
-      const { days, list, toggle } = useDayJumpBar({
-        groups: step === 3 ? single : groups, dayNotes, onJump,
-      })
-      if (step === 0) toggle()
-      if (step === 1) list!.onQueryChange('验收')
-      if (step === 2) expect(list?.items).toHaveLength(1)
-      if (step === 3) expect(days).toHaveLength(1)
-      if (step === 4) {
-        expect(list).toBeNull()
-        toggle()
-      }
-      if (step === 5) return list && createElement(DayJumpList, { id: 'days', ...list })
-      setStep(step + 1)
-      return null
-    }
-    const html = renderToStaticMarkup(createElement(Probe))
+    const html = renderList(groups, { notes, onJump, steps: [
+      bar => bar.list!.onQueryChange('验收'),
+      toggleFirstNote,
+      (bar, update) => {
+        expect(bar.list?.items).toHaveLength(1)
+        expect(bar.list!.items[0]!.expanded).toBe(true)
+        update({ groups: single })
+      },
+      (bar, update) => {
+        expect(bar.days).toHaveLength(1)
+        update({ groups })
+      },
+      bar => {
+        expect(bar.list).toBeNull()
+        bar.toggle()
+      },
+    ] })
     expect(html).toContain('value=""')
+    expect(html).toContain('aria-expanded="false"')
     expect(rowLabels(html)).toEqual(all)
     expect(onJump).not.toHaveBeenCalled()
   })
 
-  it('窄屏列表跨两列，输入框和行可收缩，长备注只在视觉上截断', () => {
+  it('390px 下列表跨两列，输入框和日期行可收缩，长备注预览截断、展开后可断行', () => {
     const text = 'A'.repeat(200)
-    const html = renderList(groups, { notes: [{ day: '2026-12-20', text, updatedAt: now }] })
+    const longNotes = [{ day: '2026-12-20', text, updatedAt: now }]
+    const html = renderList(groups, { notes: longNotes })
     expect(html).toMatch(/<div[^>]*col-span-2[^>]*min-w-0/)
     expect(html).toMatch(/<input[^>]*aria-label="查找备注"[^>]*min-w-0 flex-1/)
-    expect(html).toMatch(/<button[^>]*w-full min-w-0[^>]*>2026-12-20 · 2 条<span[^>]*block truncate/)
+    expect(html).toMatch(/<button[^>]*min-w-0 flex-1[^>]*>2026-12-20 · 2 条<span[^>]*block truncate/)
     expect(html).toContain(`>${text}</span>`)
+    const opened = renderList(groups, { notes: longNotes, steps: [toggleFirstNote] })
+    expect(opened).toMatch(/<li[^>]*flex min-w-0[^>]*><button[^>]*min-w-0 flex-1[^>]*>2026-12-20 · 2 条/)
+    expect(opened).toContain('whitespace-pre-wrap break-all')
+    expect(opened).toContain(`>${text}</span>`)
+    for (const markup of [html, opened]) {
+      const button = markup.match(/<button[^>]*>(展开|收起)<\/button>/)?.[0]
+      expect(button).toContain('h-9 shrink-0')
+      expect(button).toContain('whitespace-nowrap')
+      expect(button).toContain('focus-visible:outline-2')
+    }
   })
 
   it('查找只匹配单行备注，清空后恢复全部日期，未命中时保留查找框并提示', () => {
@@ -234,14 +372,64 @@ describe('跳转列表的每日备注', () => {
     expect(empty).toContain('没有匹配的备注')
   })
 
-  it('收起再展开不保留查询，也不读写本地存储', () => {
+  it('跨行命中单行预览后可展开原文，不改变查找内容和结果，也不高亮', () => {
+    const html = renderList(groups, { notes, steps: [
+      bar => bar.list!.onQueryChange('api 联调'),
+      toggleFirstNote,
+    ] })
+    expect(rowLabels(html)).toEqual([all[0]])
+    expect(html).toContain('value="api 联调"')
+    expect(html).toContain('>完成 API\r\n联调验收</span>')
+    expect(html).not.toMatch(/<mark|2026-12-19/)
+  })
+
+  it('查找值未变时保留展开的全文', () => {
+    const html = renderList(groups, { notes, steps: [
+      bar => bar.list!.onQueryChange('验收'),
+      toggleFirstNote,
+      bar => bar.list!.onQueryChange('验收'),
+    ] })
+    expect(rowLabels(html)).toEqual([all[0]])
+    expect(html).toContain('value="验收"')
+    expect(html).toContain('aria-label="收起 2026-12-20 备注全文"')
+    expect(html).toContain('>完成 API\r\n联调验收</span>')
+  })
+
+  it.each([
+    ['', '验收'],
+    ['验收', '联调'],
+    ['api 联调', 'API 联调'],
+    ['验收', ''],
+  ])('查找从「%s」变为「%s」时，仍然命中的行也收起', (before, after) => {
+    const html = renderList(groups, { notes, steps: [
+      bar => bar.list!.onQueryChange(before),
+      toggleFirstNote,
+      bar => {
+        expect(bar.list!.items[0]!.expanded).toBe(true)
+        bar.list!.onQueryChange(after)
+      },
+    ] })
+    expect(html).toContain(`value="${after}"`)
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('>完成 API 联调验收</span>')
+    if (!after) expect(rowLabels(html)).toEqual(all)
+  })
+
+  it('关闭列表后重开不保留查询和展开状态，展开与收起不读写本地存储', () => {
     const storage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() }
     vi.stubGlobal('localStorage', storage)
     try {
+      const opened = renderList(groups, { notes, steps: [toggleFirstNote] })
+      expect(opened).toContain('aria-expanded="true"')
+      const closed = renderList(groups, { notes, steps: [toggleFirstNote, toggleFirstNote] })
+      expect(closed).toContain('aria-expanded="false"')
+
       const html = renderList(groups, { notes, steps: [
         bar => bar.list!.onQueryChange('验收'),
+        toggleFirstNote,
         bar => {
           expect(bar.list?.items).toHaveLength(1)
+          expect(bar.list!.items[0]!.expanded).toBe(true)
           bar.toggle()
         },
         bar => {
@@ -250,6 +438,7 @@ describe('跳转列表的每日备注', () => {
         },
       ] })
       expect(html).toContain('value=""')
+      expect(html).toContain('aria-expanded="false"')
       expect(rowLabels(html)).toEqual(all)
       for (const method of Object.values(storage)) expect(method).not.toHaveBeenCalled()
     } finally {
@@ -266,9 +455,11 @@ describe('跳转列表的每日备注', () => {
     }
     const html = renderList(groups, { notes, steps: [
       bar => bar.list!.onQueryChange('验收'),
+      toggleFirstNote,
       bar => bar.onKeyDown(escape(true)),
       bar => {
         expect(bar.list?.query).toBe('验收')
+        expect(bar.list!.items[0]!.expanded).toBe(true)
         expect(preventDefault).not.toHaveBeenCalled()
         bar.onKeyDown(escape())
       },
@@ -279,6 +470,7 @@ describe('跳转列表的每日备注', () => {
       },
     ] })
     expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(html).toContain('aria-expanded="false"')
     expect(rowLabels(html)).toEqual(all)
   })
 
@@ -294,6 +486,26 @@ describe('跳转列表的每日备注', () => {
       },
     ] })
     expect(onJump).toHaveBeenCalledExactlyOnceWith('2026-12-18')
+    expect(rowLabels(html)).toEqual(all)
+  })
+
+  it('点击已展开的日期行只跳转一次，关闭列表并在重开时恢复预览', () => {
+    const onJump = vi.fn()
+    const html = renderList(groups, { notes, onJump, steps: [
+      toggleFirstNote,
+      bar => {
+        expect(onJump).not.toHaveBeenCalled()
+        expect(bar.list!.items[0]!.expanded).toBe(true)
+        bar.list!.items[0]!.jump()
+      },
+      bar => {
+        expect(bar.list).toBeNull()
+        bar.toggle()
+      },
+    ] })
+    expect(onJump).toHaveBeenCalledExactlyOnceWith('2026-12-20')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('>完成 API 联调验收</span>')
     expect(rowLabels(html)).toEqual(all)
   })
 

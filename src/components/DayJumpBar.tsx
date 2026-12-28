@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { getAvailableDays, getDayJumpRows, resolveNearestDayKey } from '../domain/dateJump'
+import { canExpandDayNote } from '../domain/dayNotes'
 import type { DayGroup, DayNote, Entry } from '../domain/types'
 import { DayJumpList } from './DayJumpList'
 
@@ -8,6 +9,11 @@ interface DayJumpBarProps {
   groups: readonly DayGroup<Entry>[]
   dayNotes?: ReadonlyMap<string, DayNote>
   onJump: (dayKey: string) => void
+}
+
+interface ListState {
+  query: string
+  expandedDay: string | null
 }
 
 const controlStyle = 'h-10 w-full min-w-0 rounded-lg border border-[#2f4a3c] bg-[#0b0b0c] px-1.5 text-[13px] tabular-nums [color-scheme:dark] focus-visible:outline-2 focus-visible:outline-[#7ee2a8]'
@@ -20,11 +26,9 @@ export function scheduleDayJumpDismiss(dismiss: () => void) {
 export function useDayJumpBar({ groups, dayNotes, onJump }: DayJumpBarProps) {
   const days = useMemo(() => getAvailableDays(groups), [groups])
   const buttonRef = useRef<HTMLButtonElement>(null)
-  // null 表示收起，空字符串表示展开且未筛选。
-  const [query, setQuery] = useState<string | null>(null)
+  // 关闭列表时一起丢弃查找内容和展开的日期。
+  const [listState, setListState] = useState<ListState | null>(null)
   const [fallback, setFallback] = useState<{ dayKey: string; days: typeof days } | null>(null)
-
-  if (days.length < 2 && query !== null) setQuery(null)
 
   useEffect(() => {
     if (!fallback) return
@@ -39,27 +43,50 @@ export function useDayJumpBar({ groups, dayNotes, onJump }: DayJumpBarProps) {
     const match = resolveNearestDayKey(value, days.map((day) => day.dayKey))
     if (!match) return
     // jumpToDay 会立即滚动到标题，先让收起后的布局生效。
-    if (query !== null) flushSync(() => setQuery(null))
+    if (listState) flushSync(() => setListState(null))
     setFallback(match.exact ? null : { dayKey: match.dayKey, days })
     onJump(match.dayKey)
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (query === null || event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (!listState || event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return
     // 让全局快捷键跳过这次 Escape，保留时间线搜索和多选状态。
     event.preventDefault()
-    setQuery(null)
+    setListState(null)
     buttonRef.current?.focus()
   }
 
-  const toggle = () => setQuery(value => value === null ? '' : null)
-  const list = query === null ? null : {
-    query,
-    onQueryChange: setQuery,
-    items: getDayJumpRows(days, dayNotes, query).map(row => ({
-      ...row,
-      jump: () => select(row.dayKey),
-    })),
+  function toggleFullText(dayKey: string) {
+    setListState(current => current && {
+      ...current,
+      expandedDay: current.expandedDay === dayKey ? null : dayKey,
+    })
+  }
+
+  const toggle = () => setListState(current => current ? null : { query: '', expandedDay: null })
+  const list = listState && {
+    query: listState.query,
+    onQueryChange: (query: string) => {
+      setListState(current => current && current.query !== query ? { query, expandedDay: null } : current)
+    },
+    items: getDayJumpRows(days, dayNotes, listState.query).map(row => {
+      const text = dayNotes?.get(row.dayKey)?.text ?? ''
+      const expandable = !!text && canExpandDayNote(text)
+      return {
+        ...row,
+        text,
+        expanded: expandable && listState.expandedDay === row.dayKey,
+        toggleFullText: expandable ? () => toggleFullText(row.dayKey) : null,
+        jump: () => select(row.dayKey),
+      }
+    }),
+  }
+
+  if (days.length < 2 && listState) {
+    setListState(null)
+  } else if (listState?.expandedDay && !list?.items.some(item => item.expanded)) {
+    // 日期移出结果或备注不再可展开时，丢弃旧选择，避免恢复后自动展开。
+    setListState({ ...listState, expandedDay: null })
   }
 
   // 筛选结果变化后，即使原目标仍在列表里，旧提示也不再适用。
