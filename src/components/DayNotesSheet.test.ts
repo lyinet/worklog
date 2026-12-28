@@ -328,16 +328,22 @@ describe('每日备注总览日期范围', () => {
   })
 
   it.each([
-    { preset: 'thisMonth', days: newest },
-    { preset: 'lastMonth', days: ['2026-11-30'] },
-    { preset: 'thisYear', days: [...newest, '2026-11-30'] },
-    { preset: 'lastYear', days: ['2025-12-31'] },
-  ] as const)('本地年末选择 $preset 只显示并统计范围内的备注，切回全部撤销筛选', ({ preset, days }) => {
+    { preset: 'thisMonth', days: newest, description: '范围：2026-12-01 ~ 2026-12-31' },
+    { preset: 'lastMonth', days: ['2026-11-30'], description: '范围：2026-11-01 ~ 2026-11-30' },
+    { preset: 'thisYear', days: [...newest, '2026-11-30'], description: '范围：2026-01-01 ~ 2026-12-31' },
+    { preset: 'lastYear', days: ['2025-12-31'], description: '范围：2025-01-01 ~ 2025-12-31' },
+  ] as const)('本地年末选择 $preset 后按范围显示和计数，两种导出都写明完整范围', ({ preset, days, description }) => {
     vi.spyOn(Date, 'now').mockReturnValue(new Date(2027, 0, 1).getTime() - 1)
     const props = sheetProps(acrossYears)
-    const filtered = renderList(props, chooseRange(preset))
+    const filtered = renderList(props, chooseRange(preset), list => {
+      for (const action of list.exportActions) action.download()
+    })
     expect(rowDays(filtered)).toEqual(days)
     expect(filtered).toContain('显示 ' + days.length + ' 条备注')
+    expect(props.onDownload.mock.calls.map(([content]) => content.split('\n').slice(0, 3))).toEqual([
+      ['# 每日备注', description, ''],
+      ['每日备注', description, ''],
+    ])
     expect(renderList(props, chooseRange(preset), chooseRange('all'))).toBe(renderList(props))
   })
 
@@ -351,15 +357,20 @@ describe('每日备注总览日期范围', () => {
     vi.spyOn(Date, 'now').mockReturnValue(now)
     const props = sheetProps(acrossYears)
     const steps = [chooseRange('lastMonth'), ...customDates(start, end)]
-    const invalid = renderList(props, ...steps)
+    const download: Step = list => list.exportActions[0]!.download()
+    const invalid = renderList(props, ...steps, download)
     expect(invalid).toContain(warning)
     expect(invalid.match(/aria-invalid="true"/g)).toHaveLength(2)
     expect(rowDays(invalid)).toEqual(['2026-11-30'])
     expect(invalid).toContain('显示 1 条备注')
-    const valid = renderList(props, ...steps, changeDate('start', today), changeDate('end', today))
+    const valid = renderList(props, ...steps, changeDate('start', today), changeDate('end', today), download)
     expect(valid).not.toContain(warning)
     expect(valid.match(/aria-invalid="false"/g)).toHaveLength(2)
     expect(rowDays(valid)).toEqual([today])
+    expect(props.onDownload.mock.calls).toEqual([
+      ['# 每日备注\n范围：2026-11-01 ~ 2026-11-30\n\n- 2026-11-30 上月发布\n', 'markdown'],
+      ['# 每日备注\n范围：2026-12-28 ~ 2026-12-28\n\n- 2026-12-28 发布 验收\n', 'markdown'],
+    ])
   })
 
   it('从全部进入空自选时不显示条数，查找仍生效，切回预设后移除提示', () => {
@@ -404,7 +415,7 @@ describe('每日备注总览日期范围', () => {
     expect(rowDays(html)).toEqual(['2026-12-24', today])
     expect(html).toContain('显示 2 条备注')
     expect(props.onDownload).toHaveBeenCalledExactlyOnceWith(
-      '每日备注\n\n2026-12-24 发布准备\n2026-12-28 发布 验收\n', 'plain',
+      '每日备注\n范围：2026-12-24 ~ 2026-12-28；查找：发布\n\n2026-12-24 发布准备\n2026-12-28 发布 验收\n', 'plain',
     )
   })
 
@@ -496,6 +507,36 @@ describe('导出当前显示的每日备注', () => {
     }
   })
 
+  it('一月选择上月后切换排序，保留跨年的范围和查找原文，只改变行顺序', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2027, 0, 1).getTime())
+    const props = sheetProps([
+      { day: '2026-12-31', text: 'LOG 总结', updatedAt: now },
+      { day: '2026-12-01', text: 'Log 计划', updatedAt: now },
+      { day: '2027-01-01', text: 'LOG 新年', updatedAt: now },
+    ])
+    const download: Step = list => list.exportActions[1]!.download()
+    const html = renderList(props, chooseRange('lastMonth'), search('　LoG '), download,
+      list => list.setOrder('oldest'), download)
+    expect(rowDays(html)).toEqual(['2026-12-01', '2026-12-31'])
+    const header = '每日备注\n范围：2026-12-01 ~ 2026-12-31；查找：LoG\n\n'
+    expect(props.onDownload.mock.calls).toEqual([
+      [header + '2026-12-31 LOG 总结\n2026-12-01 Log 计划\n', 'plain'],
+      [header + '2026-12-01 Log 计划\n2026-12-31 LOG 总结\n', 'plain'],
+    ])
+  })
+
+  it('显示行不变时，切回全部只保留查找，空白查找和未生效的自选恢复原格式', () => {
+    const props = sheetProps([{ day: today, text: '出差上海', updatedAt: now }])
+    const download: Step = list => list.exportActions[0]!.download()
+    renderList(props, ...customDates(today, today), search(' 上海 '), download,
+      chooseRange('all'), download, search('　 '), chooseRange('custom'), changeDate('start', today), download)
+    expect(props.onDownload.mock.calls).toEqual([
+      ['# 每日备注\n范围：2026-12-28 ~ 2026-12-28；查找：上海\n\n- 2026-12-28 出差上海\n', 'markdown'],
+      ['# 每日备注\n查找：上海\n\n- 2026-12-28 出差上海\n', 'markdown'],
+      ['# 每日备注\n\n- 2026-12-28 出差上海\n', 'markdown'],
+    ])
+  })
+
   it.each(['newest', 'oldest'] as const)('按 %s 显示、复制和下载范围与查找的交集', async order => {
     const props = sheetProps([
       { day: '2026-12-24', text: '发布准备', updatedAt: now },
@@ -519,8 +560,9 @@ describe('导出当前显示的每日备注', () => {
     }
     const lines = ['2026-12-25 发布计划', '2026-12-28 发布 验收']
     if (order === 'newest') lines.reverse()
-    const markdown = '# 每日备注\n\n- ' + lines.join('\n- ') + '\n'
-    const plain = '每日备注\n\n' + lines.join('\n') + '\n'
+    const description = '范围：2026-12-25 ~ 2026-12-28；查找：发布'
+    const markdown = '# 每日备注\n' + description + '\n\n- ' + lines.join('\n- ') + '\n'
+    const plain = '每日备注\n' + description + '\n\n' + lines.join('\n') + '\n'
     expect(copied).toEqual([markdown, plain])
     expect(props.onDownload.mock.calls).toEqual([[markdown, 'markdown'], [plain, 'plain']])
   })
@@ -542,8 +584,8 @@ describe('导出当前显示的每日备注', () => {
       await action.copy()
       action.download()
     }
-    const markdown = '# 每日备注\n\n- 2026-12-25 发布计划\n- 2026-12-28 发布 验收\n'
-    const plain = '每日备注\n\n2026-12-25 发布计划\n2026-12-28 发布 验收\n'
+    const markdown = '# 每日备注\n查找：发布\n\n- 2026-12-25 发布计划\n- 2026-12-28 发布 验收\n'
+    const plain = '每日备注\n查找：发布\n\n2026-12-25 发布计划\n2026-12-28 发布 验收\n'
     expect(writeText.mock.calls).toEqual([[markdown], [plain]])
     expect(props.onDownload.mock.calls).toEqual([[markdown, 'markdown'], [plain, 'plain']])
     expect(props.onSaveDayNote).not.toHaveBeenCalled()
@@ -562,9 +604,9 @@ describe('导出当前显示的每日备注', () => {
       editDay('2026-12-27'), clear, downloadPlain,
     )
     expect(props.onDownload.mock.calls).toEqual([
-      ['每日备注\n\n2026-12-27 联调计划\n2026-12-25 联调准备\n', 'plain'],
-      ['每日备注\n\n2026-12-27 联调计划\n2026-12-25 联调 完成\n', 'plain'],
-      ['每日备注\n\n2026-12-25 联调 完成\n', 'plain'],
+      ['每日备注\n查找：联调\n\n2026-12-27 联调计划\n2026-12-25 联调准备\n', 'plain'],
+      ['每日备注\n查找：联调\n\n2026-12-27 联调计划\n2026-12-25 联调 完成\n', 'plain'],
+      ['每日备注\n查找：联调\n\n2026-12-25 联调 完成\n', 'plain'],
     ])
     expect(rowDays(html)).toEqual([noteOnly])
   })
@@ -878,7 +920,8 @@ describe('总览新增每日备注', () => {
     expect(html).toContain('显示 3 条备注')
     expect(html).not.toContain(hidden)
     expect(props.onDownload).toHaveBeenCalledExactlyOnceWith(
-      '每日备注\n\n2026-12-25 LOG 验收开始\n2026-12-26 WorkLog 验收\n2026-12-28 LOG 验收结束\n', 'plain',
+      '每日备注\n范围：2026-12-25 ~ 2026-12-28；查找：log 验收\n\n' +
+      '2026-12-25 LOG 验收开始\n2026-12-26 WorkLog 验收\n2026-12-28 LOG 验收结束\n', 'plain',
     )
   })
 

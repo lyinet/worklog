@@ -88,11 +88,15 @@ describe('每日备注日期范围', () => {
     { preset: 'thisYear', now: newYear - 1, before: '2025-12-31', start: '2026-01-01', end: '2026-12-31', after: '2027-01-01' },
     { preset: 'lastYear', now: newYear - 1, before: '2024-12-31', start: '2025-01-01', end: '2025-12-31', after: '2026-01-01' },
     { preset: 'lastMonth', now: newYear, before: '2026-11-30', start: '2026-12-01', end: '2026-12-31', after: '2027-01-01' },
-  ] as const)('$preset 包含本地 $start 至 $end，排除相邻两天', ({ preset, now, before, start, end, after }) => {
+  ] as const)('$preset 筛选和导出都用本地 $start 至 $end，排除相邻两天', ({ preset, now, before, start, end, after }) => {
     const range = dayNotePresetRange(preset, now)
     expect(range).toEqual({ start, end })
     const rows = getDayNoteRows([before, start, end, after].map(day => ({ ...local, day, updatedAt: now })), [])
-    expect(filterDayNoteRows(rows, '', range).map(row => row.dayKey)).toEqual([end, start])
+    const matches = filterDayNoteRows(rows, '', range)
+    expect(matches.map(row => row.dayKey)).toEqual([end, start])
+    const description = '范围：' + start + ' ~ ' + end
+    expect(dayNotesMarkdown(matches, { range }).split('\n')[1]).toBe(description)
+    expect(dayNotesPlainText(matches, { range }).split('\n')[1]).toBe(description)
   })
 
   it('本地元旦零点切换月份和年份，范围包含当月和当年尚未到来的日期', () => {
@@ -126,6 +130,38 @@ describe('每日备注日期范围', () => {
     const previews = ['WorkLog 验收', 'Log 验收完成']
     expect(matches.map(row => row.preview)).toEqual(order === 'oldest' ? previews : previews.reverse())
     expect(rows).toEqual(before)
+  })
+})
+
+describe('每日备注导出的筛选说明', () => {
+  const rows = [{ dayKey: '2026-11-15', preview: '出差上海 WorkLog' }]
+  const november = { start: '2026-11-01', end: '2026-11-30' }
+
+  it.each([
+    { range: november, query: ' \t　', expected: '范围：2026-11-01 ~ 2026-11-30' },
+    { range: { start: '2026-11-15', end: '2026-11-15' }, query: '', expected: '范围：2026-11-15 ~ 2026-11-15' },
+    { range: null, query: '　上海 ', expected: '查找：上海' },
+    { range: null, query: '\t上海 WoRkLoG　', expected: '查找：上海 WoRkLoG' },
+    { range: november, query: ' 上海 ', expected: '范围：2026-11-01 ~ 2026-11-30；查找：上海' },
+  ])('两种格式都只在标题下增加一行「$expected」', ({ range, query, expected }) => {
+    const markdown = dayNotesMarkdown(rows, { range, query })
+    const plain = dayNotesPlainText(rows, { range, query })
+    expect(markdown).toBe('# 每日备注\n' + expected + '\n\n- 2026-11-15 出差上海 WorkLog\n')
+    expect(plain).toBe('每日备注\n' + expected + '\n\n2026-11-15 出差上海 WorkLog\n')
+    expect(plain).not.toContain('#')
+    expect(plain).not.toContain('- ')
+  })
+
+  it.each(['', ' \t\n　'])('全部日期且查找为 %j 时保留原格式', query => {
+    const filters = { range: null, query }
+    expect(dayNotesMarkdown(rows, filters)).toBe('# 每日备注\n\n- 2026-11-15 出差上海 WorkLog\n')
+    expect(dayNotesPlainText(rows, filters)).toBe('每日备注\n\n2026-11-15 出差上海 WorkLog\n')
+  })
+
+  it('空列表即使有范围和查找也不导出标题或说明', () => {
+    const filters = { range: november, query: '北京' }
+    expect(dayNotesMarkdown([], filters)).toBe('')
+    expect(dayNotesPlainText([], filters)).toBe('')
   })
 })
 

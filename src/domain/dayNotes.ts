@@ -115,19 +115,30 @@ export function filterDayNoteRows(
 }
 
 type DayNotePreview = { dayKey: string; preview: string }
+type DayNoteExportFilters = { range?: DayRange | null; query?: string }
 
-function formatDayNoteRows(rows: readonly DayNotePreview[], title: string, prefix: string): string {
+function formatDayNoteRows(
+  rows: readonly DayNotePreview[],
+  title: string,
+  prefix: string,
+  { range, query = '' }: DayNoteExportFilters = {},
+): string {
   if (!rows.length) return ''
+  const keyword = query.trim()
+  const filters: string[] = []
+  if (range) filters.push(`范围：${range.start} ~ ${range.end}`)
+  if (keyword) filters.push(`查找：${keyword}`)
+  const description = filters.length ? `\n${filters.join('；')}` : ''
   const lines = rows.map(({ dayKey, preview }) => `${prefix}${dayKey} ${preview}`)
-  return `${title}\n\n${lines.join('\n')}\n`
+  return `${title}${description}\n\n${lines.join('\n')}\n`
 }
 
-export function dayNotesMarkdown(rows: readonly DayNotePreview[]): string {
-  return formatDayNoteRows(rows, '# 每日备注', '- ')
+export function dayNotesMarkdown(rows: readonly DayNotePreview[], filters?: DayNoteExportFilters): string {
+  return formatDayNoteRows(rows, '# 每日备注', '- ', filters)
 }
 
-export function dayNotesPlainText(rows: readonly DayNotePreview[]): string {
-  return formatDayNoteRows(rows, '每日备注', '')
+export function dayNotesPlainText(rows: readonly DayNotePreview[], filters?: DayNoteExportFilters): string {
+  return formatDayNoteRows(rows, '每日备注', '', filters)
 }
 
 export function mergeDayNotes(local: readonly DayNote[], incoming: readonly DayNote[]) {

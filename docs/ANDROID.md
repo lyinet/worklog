@@ -195,7 +195,7 @@ android/app/build/outputs/apk/debug/app-debug.apk
 
 发新版前，将 `package.json` 的 `version` 和 `android/app/build.gradle` 的
 `appVersionName` 设为同一版本，并将 `versionCode` 加 1。
-当前版本为 `1.24.0`，`versionCode` 为 `25`。
+当前版本为 `1.25.0`，`versionCode` 为 `26`。
 
 `build.gradle` 在配置阶段会用 `JsonSlurper` 读根目录 `package.json` 的
 `version` 做校验，不一致直接 `GradleException` 终止构建，避免 APK 版本和

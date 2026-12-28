@@ -98,12 +98,13 @@ export function useDayNotesList({
   const exportActions = exportFormats.map(({ format, copyLabel, downloadLabel, toText }) => {
     const key = copyKeys[format]
     const copied = feedback?.key === key ? feedback.ok : null
+    const content = () => toText(rows, { range: range.applied, query })
     return {
       format, downloadLabel,
       copyLabel: copied === null ? copyLabel : copied ? '已复制' : '复制失败，请重试',
       copyFailed: copied === false,
-      copy: () => copy(toText(rows), key),
-      download: () => onDownload(toText(rows), format),
+      copy: () => copy(content(), key),
+      download: () => onDownload(content(), format),
     }
   })
 
