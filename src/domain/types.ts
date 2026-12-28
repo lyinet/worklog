@@ -24,6 +24,26 @@ export interface EntryDraft {
   createdAt?: number
 }
 
+/** 预览按 id 计数，坏条目和同 id 多出的备份行另计。 */
+export interface BackupDiff {
+  /** 本机没有，导入时新增。 */
+  added: number
+  /** 备份的 updatedAt 严格更晚，覆盖本机版本。 */
+  updated: number
+  /** 备份不比本机新（含时间相等），保留本机版本。 */
+  unchanged: number
+  /** 未出现在有效备份里的本机可见记录，导入不影响它们。 */
+  localOnly: number
+  /** 备份中命中墓碑或待撤销删除的 id，无论新旧都不会恢复。 */
+  blocked: number
+  invalid: number
+  duplicates: number
+  /** 与导入结果一致，等于 unchanged + blocked + invalid + duplicates。 */
+  skipped: number
+  addedSamples: Entry[]
+  updatedSamples: { local: Entry; incoming: Entry }[]
+}
+
 export type DayGroup<T> = {
   /** Local calendar day, `YYYY-MM-DD`. */
   key: string

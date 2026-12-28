@@ -2,6 +2,8 @@ import { useRef, useState } from 'react'
 import type { Entry } from '../domain/types'
 import type { ImportSummary } from '../domain/import'
 import { toJSON, toMarkdown } from '../domain/export'
+import type { UseEntries } from '../state/useEntries'
+import { BackupImportPreview } from './BackupImportPreview'
 import { CaptureNotificationSetting } from './CaptureNotificationSetting'
 import { SummarySheet } from './SummarySheet'
 import { SnippetManagerSheet, type SnippetManagerSheetProps } from './SnippetManagerSheet'
@@ -14,14 +16,38 @@ interface MenuSheetProps {
   onClose: () => void
   onClearAll: () => Promise<void>
   onOpenStats: () => void
-  onImportBackup: (text: string) => Promise<ImportSummary>
+  onPreviewBackup: UseEntries['previewBackup']
+  onImportBackup: UseEntries['importBackup']
   onRenameTag: TagManagerSheetProps['onRenameTag']
   onAddSnippet: SnippetManagerSheetProps['onAdd']
   onUpdateSnippet: SnippetManagerSheetProps['onUpdate']
   onDeleteSnippet: SnippetManagerSheetProps['onDelete']
 }
 
-type ImportResult = { kind: 'ok'; summary: ImportSummary } | { kind: 'error'; message: string }
+type ImportResult =
+  | { kind: 'preview'; preview: Awaited<ReturnType<UseEntries['previewBackup']>> }
+  | { kind: 'ok'; summary: ImportSummary }
+  | { kind: 'error'; message: string }
+
+type ImportAction = Pick<File, 'text'> | 'cancel' | 'confirm'
+
+/** 文件只用于预览，确认只能提交当前预览中已校验的内容。 */
+export async function nextImportResult(
+  current: ImportResult | null,
+  action: ImportAction,
+  { onPreviewBackup, onImportBackup }: Pick<MenuSheetProps, 'onPreviewBackup' | 'onImportBackup'>,
+): Promise<ImportResult | null> {
+  if (action === 'cancel') return null
+  try {
+    if (action === 'confirm') {
+      if (current?.kind !== 'preview') return current
+      return { kind: 'ok', summary: await onImportBackup(current.preview.parsed) }
+    }
+    return { kind: 'preview', preview: await onPreviewBackup(await action.text()) }
+  } catch (cause) {
+    return { kind: 'error', message: cause instanceof Error ? cause.message : String(cause) }
+  }
+}
 
 function downloadFile(filename: string, content: string, mime: string): void {
   const blob = new Blob([content], { type: `${mime};charset=utf-8` })
@@ -50,6 +76,7 @@ export function MenuSheet({
   onClose,
   onClearAll,
   onOpenStats,
+  onPreviewBackup,
   onImportBackup,
   onRenameTag,
   onAddSnippet,
@@ -61,6 +88,7 @@ export function MenuSheet({
   const [importing, setImporting] = useState(false)
   const [sheet, setSheet] = useState<'summary' | 'tags' | 'snippets' | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const importButton = useRef<HTMLButtonElement>(null)
   const tagManagerButton = useRef<HTMLButtonElement>(null)
   const snippetManagerButton = useRef<HTMLButtonElement>(null)
 
@@ -109,19 +137,22 @@ export function MenuSheet({
     )
   }
 
-  async function handleFile(file: File | undefined) {
-    if (!file || importing) return
-    setImporting(true)
-    setImportResult(null)
-    try {
-      const summary = await onImportBackup(await file.text())
-      setImportResult({ kind: 'ok', summary })
-    } catch (cause) {
-      setImportResult({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) })
-    } finally {
-      setImporting(false)
-      if (fileRef.current) fileRef.current.value = ''
+  async function handleImport(action: ImportAction) {
+    if (importing) return
+    const input = fileRef.current
+    if (typeof action !== 'string') {
+      setConfirming(false)
+      setImportResult(null)
     }
+    setImporting(true)
+    const result = await nextImportResult(importResult, action, { onPreviewBackup, onImportBackup })
+    // 读文件期间可能已关闭菜单或切到其他面板，不在下次打开时弹出旧预览。
+    if (fileRef.current === input) {
+      setImportResult(result)
+      // 读取期间按钮被禁用，原生对话框无法自动把焦点还给它。
+      if (result?.kind !== 'preview') requestAnimationFrame(() => importButton.current?.focus())
+    }
+    setImporting(false)
   }
 
   return (
@@ -203,16 +234,16 @@ export function MenuSheet({
             <div className="flex items-center justify-between gap-2">
               <span className="text-[15px] text-[#e6e6e8]">从 JSON 备份恢复</span>
               <button
+                ref={importButton}
                 disabled={importing}
                 onClick={() => fileRef.current?.click()}
                 className="shrink-0 rounded-lg border border-[#2f4a3c] bg-[#14201a] px-3 py-2 text-[13px] font-medium text-[#7ee2a8] disabled:opacity-40"
               >
-                {importing ? '导入中…' : '选择文件'}
+                {importing ? '读取中…' : '选择文件'}
               </button>
             </div>
             <p className="mt-1.5 text-[12px] leading-5 text-[#8b8b90]">
-              导入是<strong className="font-medium text-[#c9c9ce]">合并，不是覆盖</strong>
-              ：现有记录不会被清空，同 id 保留较新的那条。
+              先预览差异，确认后合并。同一条记录保留较新版本，现有记录不会被清空。
             </p>
             <input
               ref={fileRef}
@@ -220,16 +251,28 @@ export function MenuSheet({
               accept="application/json,.json"
               aria-label="选择 JSON 备份文件"
               className="hidden"
-              onChange={(e) => void handleFile(e.target.files?.[0])}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0]
+                event.currentTarget.value = ''
+                if (file) void handleImport(file)
+              }}
             />
+            {importResult?.kind === 'preview' && (
+              <BackupImportPreview
+                diff={importResult.preview.diff}
+                busy={importing}
+                onCancel={() => void handleImport('cancel')}
+                onConfirm={() => void handleImport('confirm')}
+              />
+            )}
             {importResult?.kind === 'ok' && (
-              <p data-testid="import-result" className="mt-2 rounded-lg bg-[#14201a] px-3 py-2 text-[13px] text-[#7ee2a8]">
+              <p role="status" data-testid="import-result" className="mt-2 rounded-lg bg-[#14201a] px-3 py-2 text-[13px] text-[#7ee2a8]">
                 导入完成 · 新增 {importResult.summary.added} 条 · 更新 {importResult.summary.updated} 条 · 跳过{' '}
                 {importResult.summary.skipped} 条
               </p>
             )}
             {importResult?.kind === 'error' && (
-              <p data-testid="import-result" className="mt-2 rounded-lg bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">
+              <p role="alert" data-testid="import-result" className="mt-2 break-words rounded-lg bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">
                 导入失败：{importResult.message}
               </p>
             )}

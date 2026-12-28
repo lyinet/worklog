@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Entry } from '../domain/types'
 import { createEntry, editEntry, sortNewestFirst, toggleEntryPin } from '../domain/entries'
-import type { ImportSummary } from '../domain/import'
+import type { ImportSummary, ParsedBackup } from '../domain/import'
 import { renameTagInEntries, type TagRenamePreview } from '../domain/tagManage'
 import {
   commitRemoval,
@@ -14,7 +14,7 @@ import {
   type RemovalState,
 } from '../domain/removal'
 import type { EntryStore } from '../storage/types'
-import { applyBackup } from './importBackup'
+import { applyParsedBackup, previewBackup as readBackupPreview } from './importBackup'
 import { applyTransition, RemovalWriter } from './removalEffects'
 import { saveNotificationEntry, type NotificationEntrySource } from './notificationEntries'
 
@@ -35,11 +35,10 @@ export interface UseEntries {
   /** 当前可撤销的窗口，null 表示没有。 */
   pendingRemoval: PendingRemoval | null
   clearAll: () => Promise<void>
-  /**
-   * 从 JSON 备份合并记录（不覆盖、不清空）。解析/结构错误直接抛出，
-   * 由调用方显示给用户；落库失败时抛错且不改界面状态。
-   */
-  importBackup: (text: string) => Promise<ImportSummary>
+  /** 只读预览，解析或结构错误交给菜单显示。 */
+  previewBackup: (text: string) => ReturnType<typeof readBackupPreview>
+  /** 确认后合并已校验的备份，写入成功后刷新列表。 */
+  importBackup: (parsed: ParsedBackup) => Promise<ImportSummary>
   reload: () => Promise<void>
 }
 
@@ -264,10 +263,17 @@ export function useEntries(store: EntryStore): UseEntries {
     [store, writer],
   )
 
-  const importBackup = useCallback(
+  // 菜单里的 entries 不含墓碑。预览也排在先前的写任务之后，读取最新的撤销窗口。
+  const previewBackup = useCallback(
     (text: string) =>
+      writer.run(() => readBackupPreview(store, text, state.current.pending?.entry.id ?? null)),
+    [store, writer],
+  )
+
+  const importBackup = useCallback(
+    (parsed: ParsedBackup) =>
       writer.run(async () => {
-        const summary = await applyBackup(store, text, state.current.pending?.entry.id ?? null)
+        const summary = await applyParsedBackup(store, parsed, state.current.pending?.entry.id ?? null)
         await refreshFromStore()
         return summary
       }),
@@ -287,6 +293,7 @@ export function useEntries(store: EntryStore): UseEntries {
       undoRemove,
       pendingRemoval,
       clearAll,
+      previewBackup,
       importBackup,
       reload,
     }),
@@ -302,6 +309,7 @@ export function useEntries(store: EntryStore): UseEntries {
       undoRemove,
       pendingRemoval,
       clearAll,
+      previewBackup,
       importBackup,
       reload,
     ],

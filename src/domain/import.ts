@@ -106,18 +106,23 @@ export function parseBackup(json: string, now = Date.now()): ParsedBackup {
   return { entries, invalid }
 }
 
+/** 同一 id 取更新时间最晚的版本。时间相同时保留先出现的条目。 */
+export function latestEntriesById(entries: readonly Entry[]): Map<string, Entry> {
+  const byId = new Map<string, Entry>()
+  for (const entry of entries) {
+    const prev = byId.get(entry.id)
+    if (!prev || entry.updatedAt > prev.updatedAt) byId.set(entry.id, entry)
+  }
+  return byId
+}
+
 /**
  * 按 id 去重合并；同 id 保留 updatedAt 较新的那条（相等时保留现有，避免无谓写库）。
  * 胜出的现有条目保持原对象引用，调用方可以据此只写回真正变化的记录。
  */
 export function mergeEntries(existing: readonly Entry[], incoming: readonly Entry[]): MergeResult {
-  const byId = new Map<string, Entry>()
-  const existingIds = new Set<string>()
-  for (const entry of existing) {
-    const prev = byId.get(entry.id)
-    if (!prev || entry.updatedAt > prev.updatedAt) byId.set(entry.id, entry)
-    existingIds.add(entry.id)
-  }
+  const byId = latestEntriesById(existing)
+  const existingIds = new Set(byId.keys())
 
   // 恒等式：added + updated + skipped === incoming.length。
   // 每个 id 只记一次新增或更新；同一 id 的其余备份行都算 skipped，

@@ -8,8 +8,8 @@
 只解决一件事：让你在想记的那一秒，记录不被界面耽误。
 
 ![CI](https://github.com/lyinet/worklog/actions/workflows/ci.yml/badge.svg)
-![version](https://img.shields.io/badge/version-1.6.0-7ee2a8)
-![tests](https://img.shields.io/badge/tests-549%20passed-7ee2a8)
+![version](https://img.shields.io/badge/version-1.7.0-7ee2a8)
+![tests](https://img.shields.io/badge/tests-647%20passed-7ee2a8)
 ![platform](https://img.shields.io/badge/Android-7.0%2B%20%C2%B7%20PWA-3ddc84)
 ![license](https://img.shields.io/badge/license-MIT-4b8bbe)
 ![deps](https://img.shields.io/badge/dependencies-7-informational)
@@ -49,6 +49,7 @@
 - 打开即输入态：启动直接聚焦输入框，回车提交
 - 行内 `#标签`：自动识别、高亮、点击即筛选，写入时已归一化
 - 输入栏 `#标签` 自动补全，支持键盘和触控选择，中文输入法选词时不抢按键。常用标签可直接点选
+- 在「更多 → 常用片段」里可保存、编辑和删除片段，最多保存 30 条。点输入栏上方的片段名，把正文插入光标处或替换选中文字。草稿可继续修改，按回车再提交
 - 编辑已有记录时，光标在 `#标签` 词元内也会出现同样的标签补全，键盘和触控都能选择，中文输入法选词时不抢按键
 - 桌面小部件 2×1：点一下直达输入态，键盘自动弹起
 - 通知栏快捷记录：常驻静音通知，点通知或「记一笔」按钮直达输入态（[docs/NOTIFICATION.md](docs/NOTIFICATION.md)）
@@ -58,6 +59,7 @@
 **回看**
 
 - 时间线按天分组（今天 / 昨天 / 前天 / 具体日期）
+- 当前时间线至少有两天的记录时，可从「跳到某天」列表选择，也可直接选日期。当天没有记录时，会跳到当前结果里最近的有记录日期并提示。前后两天距离相同，优先选较晚的一天
 - 在记录的「⋯」菜单里置顶或取消置顶。时间线仍按时间排列，搜索时可选「仅看置顶」，也能叠加关键词、标签和日期筛选
 - 时间线上方的「置顶」快捷区只列出当前筛选结果里的置顶记录，最新在前，超过 3 条可展开全部。原记录仍留在各自的日期分组里。点摘要可跳转到原记录并短暂高亮，也可以在快捷区直接取消置顶
 - 在时间线上一键复制当日记录为 Markdown，筛选后只复制命中的记录
@@ -74,7 +76,12 @@
 - 在「更多 → 标签管理」里重命名标签，或将它合并到已有标签。确认前可预览影响范围
 - 导出 Markdown（按天分组，直接贴周报）与 JSON 备份（文件名精确到分钟）
 - 周报可选本周 / 上周 / 最近 7 天 / 本月或自选日期，按标签归组，附按天时间线。支持按标签筛选、折叠预览、一键复制 Markdown 或下载文件（[docs/SUMMARY.md](docs/SUMMARY.md)）
-- 从 JSON 备份恢复：**合并**而非覆盖，同 id 保留 `updatedAt` 较新的那条
+- 在「更多 → 从 JSON 备份恢复」选择文件后，先按记录 ID 预览差异。新增和更新各展示最多 3 条样例，更新可对照本机与备份内容
+  - **新增**本机没有的记录
+  - **更新**同一 ID 下备份修改时间（`updatedAt`）更晚的记录，正文和置顶状态一起替换
+  - **无变化**表示备份较旧或修改时间相同，保留本机版本
+  - **保留本地**表示本机可见的记录未出现在有效备份中，导入后原样保留
+- 预览单列坏条目、同一 ID 多出的备份行和因删除保护不会恢复的记录。点「确认导入」才会按本机最新数据合并，点「取消」或按 Escape 不改数据。常用片段单独保存在本机，不随记录导出
 
 **装得上**
 
@@ -97,7 +104,7 @@
 ```bash
 pnpm install
 pnpm dev      # http://localhost:5199
-pnpm test     # 549 个测试
+pnpm test     # 647 个测试
 pnpm build    # tsc -b + vite build
 ```
 
@@ -110,9 +117,11 @@ pnpm build    # tsc -b + vite build
 ```
 src/
   domain/        纯逻辑：不 import React、不碰 DOM、不摸 window，能在 Node 里跑测试
-    types.ts       Entry / DayGroup
+    types.ts       Entry / DayGroup / BackupDiff
     entries.ts     新建、编辑、置顶与取消置顶
     pinnedStrip.ts 置顶记录排序、折叠与单行摘要
+    dateJump.ts    当前时间线可跳转的日期、最近日期匹配
+    snippets.ts    常用片段校验、增删改与光标位置插入
     tags.ts        #标签 解析、剥离、分词、增删
     tagSuggest.ts  #标签 自动补全与常用标签排序
     tagManage.ts   标签重命名与合并、变更预览、当前筛选同步
@@ -122,11 +131,18 @@ src/
     stats.ts       连续天数、周对比、月度对比、每日条数与标签分布
     summary.ts     周报按标签归组、按天时间线、日报 Markdown
     export.ts      Markdown / JSON 导出
-    import.ts      备份校验 + 按 id 合并
+    import.ts      校验 JSON 备份、按 ID 和修改时间合并、汇总导入结果
+    backupDiff.ts  排除受删除保护的记录，计算写入列表、差异计数与样例
     removal.ts     删除的「5 秒可撤销」状态机
   storage/        EntryStore 接口 + IndexedDB 实现（换 SQLite 只改这层）
-  state/          记录与标签的乐观更新、失败回滚、导入落库
+  state/          记录与标签的乐观更新、失败回滚
+    importBackup.ts  只读预览，确认时复用解析结果，重读全量记录后写入
   components/     UI，深色移动优先
+    DayJumpBar.tsx       选择日期跳转到当前时间线中的日期分组
+    CaptureBar.tsx       输入记录、快捷插入常用片段
+    SnippetManagerSheet.tsx  管理本机常用片段
+    MenuSheet.tsx        选择 JSON 文件、确认导入并显示结果
+    BackupImportPreview.tsx  显示差异计数、样例及确认与取消按钮
     TagManagerSheet.tsx  预览并确认标签重命名或合并
     StatsSheet.tsx       展示统计，点标签或有记录的日期跳转搜索
     SearchBar.tsx        组合筛选、清除精确日、查看命中条数与复制筛选结果
@@ -150,7 +166,7 @@ src/
 
 ## 质量与已验证的部分
 
-- **549 个测试**覆盖记录置顶与快捷区跳转、标签解析、输入和编辑时的标签补全、重命名与合并、时间分组、精确日与组合筛选、筛选结果复制、跨年和闰年月度对比、热力图空日禁用及统计面板文案。还覆盖导入导出、删除撤销、周报与日报 Markdown、语音文本、通知设置和回复落库。
+- **647 个测试**覆盖时间线按日期跳转、常用片段管理与插入、备份差异预览和导入确认。还覆盖记录置顶与快捷区跳转、标签解析与补全、标签重命名与合并、时间分组、精确日与组合筛选、筛选结果复制、跨年和闰年月度对比、热力图空日禁用、统计面板文案、导出、删除撤销、周报与日报 Markdown、语音文本、通知设置和回复落库。
 - **设备实测**（Android 16 模拟器，emulator-5554）：输入聚焦、标签筛选、统计、删除撤销、小部件点击进输入态、语音权限与错误链路、通知栏点击进输入态与开机恢复。截图在 [docs/screenshots](docs/screenshots)。
 - **release 包单独实测**：minify 打开后 Capacitor 插件仍正常注册，通知链路可用。
 
@@ -192,6 +208,9 @@ src/
 - [x] v1.6.0 筛选结果复制为 Markdown
 - [x] v1.6.0 编辑记录时 #标签 自动补全
 - [x] v1.6.0 时间线置顶快捷区
+- [x] v1.7.0 时间线按日期跳转
+- [x] v1.7.0 常用片段管理与快捷插入
+- [x] v1.7.0 导入 JSON 备份前预览差异并确认
 - [x] release 签名发布流程自动化
 - [x] CI：测试 + 构建 + 出 debug APK 产物
 - [ ] 真机上的语音识别实测与错误文案打磨

@@ -54,6 +54,7 @@ export default function App() {
     undoRemove,
     pendingRemoval,
     clearAll,
+    previewBackup,
     importBackup,
   } = useEntries(store)
   const snippets = useSnippets()
@@ -192,6 +193,7 @@ export default function App() {
         snippets={snippets.snippets}
         onClose={() => setMenuOpen(false)}
         onClearAll={clearAll}
+        onPreviewBackup={previewBackup}
         onImportBackup={importBackup}
         onRenameTag={async (source, target) => {
           const result = await renameTag(source, target)
