@@ -35,6 +35,15 @@ export function tryLoadFilterPresets(storage?: FilterPresetStorage): FilterPrese
   return readFilterPresets(tryParseFilterPresets, storage)
 }
 
+/** 撤回前保留原始字段和顺序，避免规范化、去重或过滤坏项掩盖后续修改。 */
+export function tryLoadRawFilterPresets(storage?: FilterPresetStorage): unknown[] | null {
+  return readFilterPresets((raw) => {
+    if (raw === null) return []
+    const list: unknown = JSON.parse(raw)
+    return Array.isArray(list) ? list : null
+  }, storage)
+}
+
 export function loadFilterPresets(storage?: FilterPresetStorage): FilterPreset[] {
   return tryLoadFilterPresets(storage) ?? []
 }

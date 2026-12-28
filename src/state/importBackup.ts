@@ -1,14 +1,22 @@
 import { backupDiff, planBackup } from '../domain/backupDiff'
+import { filterPresetFields, mergeFilterPresets } from '../domain/filterPresets'
 import { parseBackup, type ImportSummary, type ParsedBackup } from '../domain/import'
 import {
   planImportUndo,
+  sameFilterPresets,
   sameSnippets,
   snapshotImport,
   type ImportUndoResult,
   type ImportUndoSnapshot,
 } from '../domain/importUndo'
 import { mergeSnippets, snippetFields } from '../domain/snippets'
-import type { Entry, SnippetDiff } from '../domain/types'
+import type { Entry, FilterPresetDiff, SnippetDiff } from '../domain/types'
+import {
+  saveFilterPresets,
+  tryLoadFilterPresets,
+  tryLoadRawFilterPresets,
+  type FilterPresetStorage,
+} from '../storage/filterPresets'
 import { saveSnippets, tryLoadRawSnippets, tryLoadSnippets, type SnippetStorage } from '../storage/snippets'
 import { applyEntryChanges, type EntryStore } from '../storage/types'
 
@@ -43,6 +51,17 @@ function issueImportUndo(store: EntryStore, snapshot: ImportUndoSnapshot): Impor
     }
     Object.freeze(snapshot.snippets)
   }
+  if (snapshot.filterPresets) {
+    for (const list of [snapshot.filterPresets.before, snapshot.filterPresets.after]) {
+      for (const preset of list) {
+        Object.freeze(preset.filter.tags)
+        Object.freeze(preset.filter)
+        Object.freeze(preset)
+      }
+      Object.freeze(list)
+    }
+    Object.freeze(snapshot.filterPresets)
+  }
   const token = Object.freeze({ ...snapshot, deadline: Date.now() + IMPORT_UNDO_WINDOW_MS })
   const id = Symbol()
   tokenIds.set(token, id)
@@ -54,8 +73,11 @@ export function expireImportUndo(token: ImportUndoToken): void {
   tokenIds.delete(token)
 }
 
+type SaveResult<T> = (T & { status: 'saved' | 'unchanged' }) | { status: 'failed' }
+
 export interface BackupImportSummary extends ImportSummary {
-  snippets?: (SnippetDiff & { status: 'saved' | 'unchanged' }) | { status: 'failed' }
+  snippets?: SaveResult<SnippetDiff>
+  filterPresets?: SaveResult<FilterPresetDiff>
   undo?: ImportUndoToken
 }
 
@@ -67,17 +89,28 @@ function planSnippets(parsed: ParsedBackup, storage?: SnippetStorage) {
   return { local, merged, diff: { ...counts, invalid: parsed.snippetsInvalid ?? 0 } }
 }
 
+function planFilterPresets(parsed: ParsedBackup, storage?: FilterPresetStorage) {
+  if (!parsed.filterPresets) return
+  const local = tryLoadFilterPresets(storage)
+  if (!local) return { diff: null }
+  const { merged, ...counts } = mergeFilterPresets(local, parsed.filterPresets)
+  return { local, merged, diff: { ...counts, invalid: parsed.filterPresetsInvalid ?? 0 } }
+}
+
 /** 先校验，再只读全量记录（含墓碑）。保留解析结果，确认时无需再读文件。 */
 export async function previewBackup(
   store: Pick<EntryStore, 'all'>,
   text: string,
   pendingId: string | null,
   snippetStorage?: SnippetStorage,
+  filterPresetStorage?: FilterPresetStorage,
 ) {
   const parsed = parseBackup(text)
   const diff = backupDiff(await store.all(), parsed, pendingId)
   const snippets = planSnippets(parsed, snippetStorage)
   if (snippets) diff.snippets = snippets.diff
+  const filterPresets = planFilterPresets(parsed, filterPresetStorage)
+  if (filterPresets) diff.filterPresets = filterPresets.diff
   return { parsed, diff }
 }
 
@@ -87,6 +120,7 @@ export async function applyParsedBackup(
   parsed: ParsedBackup,
   pendingId: string | null,
   snippetStorage?: SnippetStorage,
+  filterPresetStorage?: FilterPresetStorage,
 ): Promise<BackupImportSummary> {
   const { summary, snapshot } = await applyEntryChanges(store, (existing) => {
     const { writes, summary } = planBackup(existing, parsed, pendingId)
@@ -112,6 +146,23 @@ export async function applyParsedBackup(
     }
   }
 
+  const presets = planFilterPresets(parsed, filterPresetStorage)
+  if (presets) {
+    const { local, merged, diff } = presets
+    if (diff && !diff.added) {
+      result.filterPresets = { ...diff, status: 'unchanged' }
+    } else if (!diff || !saveFilterPresets(merged, filterPresetStorage)) {
+      result.filterPresets = { status: 'failed' }
+    } else {
+      result.filterPresets = { ...diff, status: 'saved' }
+      undo ??= { added: [], updated: [] }
+      undo.filterPresets = {
+        before: local.map(filterPresetFields),
+        after: merged.map(filterPresetFields),
+      }
+    }
+  }
+
   if (undo) result.undo = issueImportUndo(store, undo)
   return result
 }
@@ -122,6 +173,7 @@ export async function undoBackup(
   undo: ImportUndoToken | undefined,
   pendingId: string | null = null,
   snippetStorage?: SnippetStorage,
+  filterPresetStorage?: FilterPresetStorage,
 ): Promise<ImportUndoResult | null> {
   if (!undo) return null
   const id = tokenIds.get(undo)
@@ -139,12 +191,18 @@ export async function undoBackup(
     result.keptEntryIds = plan.keptEntryIds
   }
 
-  // 记录落库期间片段也可能被编辑，紧挨着写回再同步读取和比较。
+  // 记录落库期间片段和筛选也可能被编辑，紧挨着写回再同步读取和比较。
   if (undo.snippets) {
     const current = tryLoadRawSnippets(snippetStorage)
     if (!current) result.snippets = 'failed'
     else if (!sameSnippets(current, undo.snippets.after)) result.snippets = 'skipped'
     else result.snippets = saveSnippets(undo.snippets.before, snippetStorage) ? 'restored' : 'failed'
+  }
+  if (undo.filterPresets) {
+    const current = tryLoadRawFilterPresets(filterPresetStorage)
+    if (!current) result.filterPresets = 'failed'
+    else if (!sameFilterPresets(current, undo.filterPresets.after)) result.filterPresets = 'skipped'
+    else result.filterPresets = saveFilterPresets(undo.filterPresets.before, filterPresetStorage) ? 'restored' : 'failed'
   }
   return result
 }
@@ -154,6 +212,7 @@ export async function applyBackup(
   text: string,
   pendingId: string | null,
   snippetStorage?: SnippetStorage,
+  filterPresetStorage?: FilterPresetStorage,
 ): Promise<BackupImportSummary> {
-  return applyParsedBackup(store, parseBackup(text), pendingId, snippetStorage)
+  return applyParsedBackup(store, parseBackup(text), pendingId, snippetStorage, filterPresetStorage)
 }

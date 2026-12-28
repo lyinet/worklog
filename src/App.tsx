@@ -78,7 +78,7 @@ export default function App() {
   } = useEntries(store)
   const snippets = useSnippets()
   const filterPresets = useFilterPresets()
-  const backup = useImportUndo(importBackup, undoImport, snippets.reload)
+  const backup = useImportUndo(importBackup, undoImport, snippets.reload, filterPresets.reload)
   const notificationReplyMessage = useNotificationReplies(add, status, !(store instanceof MemoryStore))
 
   const captureInputRef = useRef<HTMLInputElement>(null)
@@ -459,6 +459,7 @@ export default function App() {
         open={menuOpen}
         entries={entries}
         snippets={snippets.snippets}
+        filterPresets={filterPresets.presets}
         onClose={() => setMenuOpen(false)}
         onClearAll={clearAll}
         onPreviewBackup={previewBackup}

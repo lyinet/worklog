@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { backupDiff } from '../domain/backupDiff'
+import { toJSON } from '../domain/export'
 import type { BackupDiff, Entry } from '../domain/types'
 import { applyParsedBackup, previewBackup } from '../state/importBackup'
 import type { UseEntries } from '../state/useEntries'
@@ -52,6 +53,17 @@ describe('BackupImportPreview', () => {
     expect(html).toContain('无效片段 1 条，已忽略')
   })
 
+  it('展示常用筛选变化和无效项', () => {
+    const html = render({
+      ...preview.diff,
+      filterPresets: { added: 2, unchanged: 3, skipped: 4, invalid: 1 },
+    })
+    expect(html).toContain('常用筛选')
+    expect(html).toContain('新增 2 · 无变化 3')
+    expect(html).toContain('跳过 4 条（重复或已满 20 个）')
+    expect(html).toContain('无效常用筛选 1 条，已忽略')
+  })
+
   it('旧备份和非数组片段隐藏摘要，空数组显示零条变化', async () => {
     const store = new MemoryStore()
     const storage = { getItem: vi.fn(() => null), setItem: vi.fn() }
@@ -70,6 +82,31 @@ describe('BackupImportPreview', () => {
     expect(empty).toContain('新增 0 · 更新 0 · 无变化 0')
     expect(empty).not.toMatch(/重复或已满|无效片段/)
     expect(storage.setItem).not.toHaveBeenCalled()
+  })
+
+  it('旧备份不读取筛选，空筛选数组显示零变化且不写入', async () => {
+    const store = new MemoryStore()
+    const storage = { getItem: vi.fn(() => null), setItem: vi.fn() }
+    const old = await previewBackup(store, toJSON([]), null, undefined, storage)
+    expect(old.diff).not.toHaveProperty('filterPresets')
+    expect(render(old.diff)).not.toContain('常用筛选')
+    expect(storage.getItem).not.toHaveBeenCalled()
+
+    const empty = await previewBackup(store, toJSON([], undefined, []), null, undefined, storage)
+    const html = render(empty.diff)
+    expect(html).toContain('新增 0 · 无变化 0')
+    expect(html).toContain('常用筛选')
+    expect(storage.getItem).toHaveBeenCalledTimes(1)
+    expect(storage.setItem).not.toHaveBeenCalled()
+  })
+
+  it('本机常用筛选读取失败时提示确认重试', async () => {
+    const store = new MemoryStore()
+    const storage = { getItem: vi.fn(() => { throw new Error('读取失败') }), setItem: vi.fn() }
+    const { diff } = await previewBackup(
+      store, JSON.stringify({ version: 1, entries: [], filterPresets: [] }), null, undefined, storage,
+    )
+    expect(render(diff)).toContain('无法读取本机常用筛选，确认时会重试')
   })
 
   it('本机片段读取失败时提示重试，保留记录预览', () => {
@@ -160,6 +197,49 @@ describe('导入结果与撤回', () => {
       expect(html).toContain('aria-label="关闭撤回结果"')
       expect(html).not.toContain('>撤回本次导入<')
     }
+  })
+
+  it('结果显示常用筛选新增数和保存失败', () => {
+    const html = renderToStaticMarkup(createElement(BackupImportResult, {
+      feedback: {
+        kind: 'imported',
+        summary: {
+          ...counts,
+          filterPresets: { added: 2, unchanged: 0, skipped: 0, invalid: 0, status: 'saved' },
+        },
+        busy: false,
+      },
+      compact: false, onUndo: vi.fn(), onViewKept: vi.fn(), onDismiss: vi.fn(),
+    }))
+    expect(html).toContain('常用筛选新增 2 个')
+    expect(renderToStaticMarkup(createElement(BackupImportResult, {
+      feedback: {
+        kind: 'imported',
+        summary: { ...counts, filterPresets: { status: 'failed' } },
+        busy: false,
+      },
+      compact: false, onUndo: vi.fn(), onViewKept: vi.fn(), onDismiss: vi.fn(),
+    }))).toContain('常用筛选保存失败，本机筛选未变')
+  })
+
+  it('旧备份结果省略筛选，已有等价预设时显示新增 0 个且不写入', async () => {
+    const store = new MemoryStore()
+    const preset = { id: 'p', name: '联调', filter: { query: '联调', tag: null } }
+    const storage = { getItem: vi.fn(() => JSON.stringify([preset])), setItem: vi.fn() }
+    async function importResult(text: string) {
+      const { parsed } = await previewBackup(store, text, null, undefined, storage)
+      const summary = await applyParsedBackup(store, parsed, null, undefined, storage)
+      return renderToStaticMarkup(createElement(BackupImportResult, {
+        feedback: { kind: 'imported', busy: false, summary },
+        onUndo: vi.fn(), onViewKept: vi.fn(), onDismiss: vi.fn(),
+      }))
+    }
+    expect(await importResult(toJSON([]))).not.toContain('常用筛选')
+    expect(storage.getItem).not.toHaveBeenCalled()
+    const html = await importResult(toJSON([], undefined, [preset]))
+    expect(html).toContain('常用筛选新增 0 个')
+    expect(html).not.toContain('撤回本次导入')
+    expect(storage.setItem).not.toHaveBeenCalled()
   })
 })
 

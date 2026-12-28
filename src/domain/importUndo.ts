@@ -1,3 +1,4 @@
+import type { FilterPreset } from './filterPresets'
 import { latestEntriesById } from './import'
 import type { Snippet } from './snippets'
 import type { Entry } from './types'
@@ -6,6 +7,7 @@ export interface ImportUndoSnapshot {
   added: Entry[]
   updated: { before: Entry; after: Entry }[]
   snippets?: { before: Snippet[]; after: Snippet[] }
+  filterPresets?: { before: FilterPreset[]; after: FilterPreset[] }
 }
 
 export interface ImportUndoResult {
@@ -14,6 +16,7 @@ export interface ImportUndoResult {
   skippedModified: number
   keptEntryIds: string[]
   snippets?: 'restored' | 'skipped' | 'failed'
+  filterPresets?: 'restored' | 'skipped' | 'failed'
 }
 
 function copyEntry(entry: Entry): Entry {
@@ -68,14 +71,26 @@ export function planImportUndo(
   return { deletes, writes, skippedModified: kept.size, keptEntryIds: [...kept] }
 }
 
+/** 按快照逐层核对原始 JSON，数组顺序和额外字段都算变动。 */
+function sameStoredValue(current: unknown, saved: unknown): boolean {
+  if (current === saved) return true
+  if (!current || typeof current !== 'object' || !saved || typeof saved !== 'object') return false
+  if (Array.isArray(saved)) {
+    return Array.isArray(current) && current.length === saved.length &&
+      saved.every((item, i) => sameStoredValue(current[i], item))
+  }
+  const fields = Object.entries(saved)
+  return !Array.isArray(current) && Object.keys(current).length === fields.length &&
+    fields.every(([key, value]) => Object.hasOwn(current, key) &&
+      sameStoredValue((current as Record<string, unknown>)[key], value))
+}
+
 export function sameSnippets(current: readonly unknown[], after: readonly Snippet[]): boolean {
-  return current.length === after.length && after.every((saved, i) => {
-    const item = current[i]
-    if (!item || typeof item !== 'object') return false
-    const keys = Object.keys(saved) as (keyof Snippet)[]
-    return Object.keys(item).length === keys.length &&
-      keys.every((key) => (item as Partial<Snippet>)[key] === saved[key])
-  })
+  return sameStoredValue(current, after)
+}
+
+export function sameFilterPresets(current: readonly unknown[], after: readonly FilterPreset[]): boolean {
+  return sameStoredValue(current, after)
 }
 
 export function formatImportUndoResult(result: ImportUndoResult | null): string {
@@ -85,5 +100,8 @@ export function formatImportUndoResult(result: ImportUndoResult | null): string 
   if (result.snippets === 'restored') text += '。常用片段已恢复'
   if (result.snippets === 'skipped') text += '。常用片段有变动，已保留'
   if (result.snippets === 'failed') text += '。常用片段读写失败，未恢复'
+  if (result.filterPresets === 'restored') text += '。常用筛选已恢复'
+  if (result.filterPresets === 'skipped') text += '。常用筛选有变动，已保留'
+  if (result.filterPresets === 'failed') text += '。常用筛选读写失败，未恢复'
   return text
 }

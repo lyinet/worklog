@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { formatImportUndoResult, planImportUndo, sameSnippets, snapshotImport } from './importUndo'
+import {
+  formatImportUndoResult, planImportUndo, sameFilterPresets, sameSnippets, snapshotImport,
+} from './importUndo'
 import type { Entry } from './types'
 
 const before: Entry = { id: 'a', text: '旧', tags: [], createdAt: 1, updatedAt: 2, pinned: true }
@@ -85,6 +87,32 @@ describe('sameSnippets', () => {
     for (const change of [{ id: 'x' }, { label: '新' }, { body: '新' }, { createdAt: 2 }, { updatedAt: 3 }]) {
       expect(sameSnippets([{ ...item, ...change }], [item])).toBe(false)
     }
+    expect(sameSnippets([{ ...item, extra: true }], [item])).toBe(false)
+    expect(sameSnippets([null], [item])).toBe(false)
+    expect(sameSnippets(['片段'], [item])).toBe(false)
+  })
+})
+
+describe('sameFilterPresets', () => {
+  const preset = {
+    id: 'p',
+    name: '筛选',
+    filter: {
+      query: '联调', tag: 'api', tags: ['api', 'web'], tagMatchMode: 'all' as const,
+      dayKey: '2026-12-28', pinnedOnly: true,
+    },
+  }
+
+  it('比较筛选内部字段、标签顺序、可选字段和预设顺序', () => {
+    expect(sameFilterPresets([structuredClone(preset)], [preset])).toBe(true)
+    expect(sameFilterPresets([{ ...preset, filter: { ...preset.filter, tags: ['web', 'api'] } }], [preset])).toBe(false)
+    expect(sameFilterPresets([{ ...preset, filter: { ...preset.filter, pinnedOnly: false } }], [preset])).toBe(false)
+    expect(sameFilterPresets([{ ...preset, filter: { ...preset.filter, untaggedOnly: false } }], [preset])).toBe(false)
+    expect(sameFilterPresets([{ ...preset, filter: { ...preset.filter, dayKey: '2026-12-27' } }], [preset])).toBe(false)
+    expect(sameFilterPresets([preset, { ...preset, id: 'q' }], [preset])).toBe(false)
+    const other = { ...preset, id: 'q', filter: { query: '', tag: null, untaggedOnly: true } }
+    expect(sameFilterPresets([other, preset], [preset, other])).toBe(false)
+    expect(sameFilterPresets([{ ...other, filter: { query: '', tag: null } }], [other])).toBe(false)
   })
 })
 
@@ -102,5 +130,11 @@ describe('formatImportUndoResult', () => {
     expect(formatImportUndoResult({ ...counts, snippets: 'restored' })).toContain('常用片段已恢复')
     expect(formatImportUndoResult({ ...counts, snippets: 'skipped' })).toContain('常用片段有变动，已保留')
     expect(formatImportUndoResult({ ...counts, snippets: 'failed' })).toContain('常用片段读写失败，未恢复')
+  })
+
+  it('区分常用筛选恢复、内容变化和存储失败', () => {
+    expect(formatImportUndoResult({ ...counts, filterPresets: 'restored' })).toContain('常用筛选已恢复')
+    expect(formatImportUndoResult({ ...counts, filterPresets: 'skipped' })).toContain('常用筛选有变动，已保留')
+    expect(formatImportUndoResult({ ...counts, filterPresets: 'failed' })).toContain('常用筛选读写失败，未恢复')
   })
 })

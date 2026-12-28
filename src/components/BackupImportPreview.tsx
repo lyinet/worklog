@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { MAX_FILTER_PRESETS } from '../domain/filterPresets'
 import { MAX_SNIPPETS } from '../domain/snippets'
 import type { BackupDiff, Entry } from '../domain/types'
 
@@ -59,7 +60,8 @@ export function BackupImportPreview({ diff, busy, onCancel, onConfirm }: BackupI
         <header className="mb-3 px-1">
           <h2 id="backup-preview-title" className="text-[17px] font-semibold">导入预览</h2>
           <p className="mt-1 text-[13px] leading-5 text-[#a1a1a8]">
-            按记录 ID 比较，正文和置顶状态一起合并。确认时会重新核对本机记录{diff.snippets && '和片段'}。
+            按记录 ID 比较，正文和置顶状态一起合并。确认时会重新核对本机记录
+            {diff.snippets && (diff.filterPresets ? '、片段' : '和片段')}{diff.filterPresets && '和常用筛选'}。
           </p>
         </header>
 
@@ -98,6 +100,28 @@ export function BackupImportPreview({ diff, busy, onCancel, onConfirm }: BackupI
               )}
               {diff.snippets.invalid > 0 && (
                 <p className="text-[#bdbdc4]">无效片段 {diff.snippets.invalid} 条，已忽略</p>
+              )}
+            </section>
+          )}
+
+          {diff.filterPresets === null && (
+            <p className="px-1 text-[#e8b4b4]">无法读取本机常用筛选，确认时会重试</p>
+          )}
+          {diff.filterPresets && (
+            <section className="space-y-1 rounded-xl bg-[#1b1b1f] px-3 py-2.5">
+              <h3 className="font-medium text-[#7ee2a8]">常用筛选</h3>
+              <p className="tabular-nums">
+                新增 {diff.filterPresets.added} · 无变化 {diff.filterPresets.unchanged}
+              </p>
+              {diff.filterPresets.skipped > 0 && (
+                <p className="text-[#bdbdc4]">
+                  跳过 {diff.filterPresets.skipped} 条（重复或已满 {MAX_FILTER_PRESETS} 个）
+                </p>
+              )}
+              {diff.filterPresets.invalid > 0 && (
+                <p className="text-[#bdbdc4]">
+                  无效常用筛选 {diff.filterPresets.invalid} 条，已忽略
+                </p>
               )}
             </section>
           )}

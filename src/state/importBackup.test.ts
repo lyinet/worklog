@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { editEntry, toggleEntryPin } from '../domain/entries'
 import { toJSON } from '../domain/export'
+import type { FilterPreset } from '../domain/filterPresets'
 import { moveSnippet } from '../domain/snippets'
 import type { Entry } from '../domain/types'
+import { FILTER_PRESETS_STORAGE_KEY, loadFilterPresets, saveFilterPresets } from '../storage/filterPresets'
 import { loadSnippets, saveSnippets, SNIPPETS_STORAGE_KEY } from '../storage/snippets'
 import { MemoryStore } from '../storage/types'
 import { applyBackup, applyParsedBackup, IMPORT_UNDO_WINDOW_MS, previewBackup, undoBackup } from './importBackup'
@@ -491,6 +493,186 @@ describe('常用片段备份', () => {
     const text = toJSON([makeEntry('a', '记录')], [added])
     await expect(applyBackup(store, text, null, storage)).rejects.toThrow('记录写入失败')
     expect(storage.setItem).not.toHaveBeenCalled()
+  })
+})
+
+describe('常用筛选备份', () => {
+  const local: FilterPreset = {
+    id: 'local', name: '本机筛选', filter: {
+      query: '本机', tag: null, tags: [], tagMatchMode: 'any', dateRange: 'all',
+    },
+  }
+  const incoming: FilterPreset = {
+    id: 'incoming', name: '备份筛选', filter: {
+      query: '备份', tag: null, tags: [], tagMatchMode: 'any', dateRange: 'all',
+    },
+  }
+
+  function filterPresetStorage() {
+    let raw = JSON.stringify([local])
+    return {
+      getItem: vi.fn(() => raw),
+      setItem: vi.fn((_key: string, value: string) => { raw = value }),
+    }
+  }
+
+  it('导入后能撤回到原预设，只有筛选变化时也会生成令牌', async () => {
+    const store = new MemoryStore()
+    const storage = filterPresetStorage()
+    const { parsed, diff } = await previewBackup(
+      store,
+      toJSON([], undefined, [incoming]),
+      null,
+      undefined,
+      storage,
+    )
+    expect(diff.filterPresets).toEqual({ added: 1, unchanged: 0, skipped: 0, invalid: 0 })
+
+    const result = await applyParsedBackup(store, parsed, null, undefined, storage)
+    expect(result.filterPresets).toMatchObject({ added: 1, status: 'saved' })
+    expect(loadFilterPresets(storage)).toEqual([local, incoming])
+    expect(result.undo?.filterPresets?.before).toEqual([local])
+    expect(result.undo?.filterPresets?.after).toEqual([local, incoming])
+    expect(() => result.undo?.filterPresets?.before.pop()).toThrow(TypeError)
+    expect(() => result.undo?.filterPresets?.after[1]?.filter.tags?.push('修改')).toThrow(TypeError)
+    parsed.filterPresets?.[0]?.filter.tags?.push('不影响快照')
+    expect(await undoBackup(store, result.undo, null, undefined, storage)).toMatchObject({
+      filterPresets: 'restored',
+    })
+    expect(storage.setItem).toHaveBeenLastCalledWith(FILTER_PRESETS_STORAGE_KEY, JSON.stringify([local]))
+    expect(loadFilterPresets(storage)).toEqual([local])
+  })
+
+  it('坏筛选不影响记录和片段导入，确认时重读筛选并保留预览后的改名', async () => {
+    const store = new MemoryStore()
+    const storage = filterPresetStorage()
+    const snippets = { getItem: () => null, setItem: vi.fn() }
+    const entries = [makeEntry('a', '新记录')]
+    const snippet = { id: 's', label: '例会', body: '进度', createdAt: 1, updatedAt: 1 }
+    const text = JSON.stringify({
+      version: 1, entries, snippets: [snippet, null],
+      filterPresets: [null, { id: '缺字段' }, { ...local, name: ' ' }, { ...local, filter: {} }, local, incoming],
+    })
+    const { parsed, diff } = await previewBackup(store, text, null, snippets, storage)
+    expect(diff.filterPresets).toEqual({ added: 1, unchanged: 1, skipped: 0, invalid: 4 })
+    expect(diff.snippets).toMatchObject({ added: 1, invalid: 1 })
+    expect(storage.setItem).not.toHaveBeenCalled()
+    const renamed = { ...local, name: '预览后改名' }
+    saveFilterPresets([renamed], storage)
+    const result = await applyParsedBackup(store, parsed, null, snippets, storage)
+    expect(result.filterPresets).toEqual({ status: 'saved', added: 1, unchanged: 0, skipped: 1, invalid: 4 })
+    expect(result.snippets).toMatchObject({ status: 'saved', added: 1, invalid: 1 })
+    expect(await store.all()).toEqual(entries)
+    expect(loadFilterPresets(storage)).toEqual([renamed, incoming])
+    expect(result.undo?.filterPresets?.before).toEqual([renamed])
+  })
+
+  it('导入后改动预设时撤回保留当前内容', async () => {
+    const store = new MemoryStore()
+    const storage = filterPresetStorage()
+    const { parsed } = await previewBackup(store, toJSON([], undefined, [incoming]), null, undefined, storage)
+    const result = await applyParsedBackup(store, parsed, null, undefined, storage)
+    saveFilterPresets([incoming, { ...local, name: '后来改名' }], storage)
+
+    expect(await undoBackup(store, result.undo, null, undefined, storage)).toMatchObject({
+      filterPresets: 'skipped',
+    })
+    expect(loadFilterPresets(storage)).toEqual([incoming, { ...local, name: '后来改名' }])
+  })
+
+  it.each([
+    { action: '重命名', changed: [local, { ...incoming, name: '后来改名' }] },
+    { action: '排序', changed: [incoming, local] },
+    { action: '删除', changed: [local] },
+    { action: '添加会被规范化掉的字段', changed: [local, {
+      ...incoming, filter: { ...incoming.filter, untaggedOnly: false },
+    }] },
+  ])('$action 后撤回保留原始存储', async ({ changed }) => {
+    const store = new MemoryStore()
+    const storage = filterPresetStorage()
+    const { undo } = await applyBackup(store, toJSON([], undefined, [incoming]), null, undefined, storage)
+    storage.setItem(FILTER_PRESETS_STORAGE_KEY, JSON.stringify(changed))
+    storage.setItem.mockClear()
+    expect(await undoBackup(store, undo, null, undefined, storage)).toMatchObject({ filterPresets: 'skipped' })
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(storage.getItem()).toBe(JSON.stringify(changed))
+  })
+
+  it.each(['读取', '写入'])('撤回筛选时%s失败，保留已导入的筛选', async (action) => {
+    const store = new MemoryStore()
+    const storage = filterPresetStorage()
+    const { undo } = await applyBackup(store, toJSON([], undefined, [incoming]), null, undefined, storage)
+    const fail = () => { throw new Error(action + '失败') }
+    if (action === '读取') storage.getItem.mockImplementationOnce(fail)
+    else storage.setItem.mockImplementationOnce(fail)
+    expect(await undoBackup(store, undo, null, undefined, storage)).toMatchObject({ filterPresets: 'failed' })
+    expect(loadFilterPresets(storage)).toEqual([local, incoming])
+  })
+
+  it('旧备份和空筛选数组不写存储', async () => {
+    const oldStorage = filterPresetStorage()
+    const old = await applyParsedBackup(new MemoryStore(), { entries: [], invalid: 0 }, null, undefined, oldStorage)
+    expect(old).not.toHaveProperty('filterPresets')
+    expect(oldStorage.getItem).not.toHaveBeenCalled()
+    expect(oldStorage.setItem).not.toHaveBeenCalled()
+
+    const emptyStorage = filterPresetStorage()
+    const empty = await applyParsedBackup(
+      new MemoryStore(), { entries: [], invalid: 0, filterPresets: [], filterPresetsInvalid: 0 },
+      null, undefined, emptyStorage,
+    )
+    expect(empty.filterPresets).toMatchObject({ added: 0, unchanged: 0, status: 'unchanged' })
+    expect(empty.undo).toBeUndefined()
+    expect(emptyStorage.setItem).not.toHaveBeenCalled()
+  })
+
+  it('筛选读取失败时预览为 null，确认重试失败也不覆盖存储', async () => {
+    const readFailure = {
+      getItem: vi.fn(() => { throw new Error('读取失败') }), setItem: vi.fn(),
+    }
+    const store = new MemoryStore()
+    const entries = [makeEntry('a', '新记录')]
+    const { parsed, diff } = await previewBackup(store, toJSON(entries, undefined, [incoming]), null, undefined, readFailure)
+    expect(diff.filterPresets).toBeNull()
+    const failedRead = await applyParsedBackup(store, parsed, null, undefined, readFailure)
+    expect(failedRead.filterPresets).toEqual({ status: 'failed' })
+    expect(failedRead.undo).not.toHaveProperty('filterPresets')
+    expect(await store.all()).toEqual(entries)
+    expect(readFailure.getItem).toHaveBeenCalledTimes(2)
+    expect(readFailure.setItem).not.toHaveBeenCalled()
+  })
+
+  it('筛选写入失败时不生成撤回令牌', async () => {
+    const writeFailure = {
+      getItem: vi.fn(() => JSON.stringify([local])), setItem: vi.fn(() => { throw new Error('写入失败') }),
+    }
+    const failedWrite = await applyParsedBackup(
+      new MemoryStore(), { entries: [], invalid: 0, filterPresets: [incoming] },
+      null, undefined, writeFailure,
+    )
+    expect(failedWrite.filterPresets).toEqual({ status: 'failed' })
+    expect(failedWrite.undo).toBeUndefined()
+  })
+
+  it('撤回窗口过期后不再读取或覆盖导入后的预设', async () => {
+    const store = new MemoryStore()
+    const storage = filterPresetStorage()
+    const result = await applyParsedBackup(
+      store, { entries: [], invalid: 0, filterPresets: [incoming] }, null, undefined, storage,
+    )
+    const undo = result.undo
+    expect(undo).toBeDefined()
+    storage.getItem.mockClear()
+    storage.setItem.mockClear()
+    const now = vi.spyOn(Date, 'now').mockReturnValue(undo!.deadline)
+    try {
+      expect(await undoBackup(store, undo, null, undefined, storage)).toBeNull()
+    } finally {
+      now.mockRestore()
+    }
+    expect(storage.getItem).not.toHaveBeenCalled()
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(loadFilterPresets(storage)).toEqual([local, incoming])
   })
 })
 

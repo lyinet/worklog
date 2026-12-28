@@ -38,6 +38,13 @@ export function BackupImportResult({
               片段新增 {feedback.summary.snippets.added} 条 · 更新 {feedback.summary.snippets.updated} 条
             </span>
           )}
+          {feedback.summary.filterPresets?.status === 'failed' ? (
+            <span className="block text-[#e8b4b4]">常用筛选保存失败，本机筛选未变</span>
+          ) : feedback.summary.filterPresets && (
+            <span className="block">
+              常用筛选新增 {feedback.summary.filterPresets.added} 个
+            </span>
+          )}
         </p>
       )}
       {feedback.kind === 'result' && feedback.keptEntryIds.length > 0 && (

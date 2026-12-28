@@ -3,6 +3,7 @@ import type { Entry } from './types'
 import { toggleEntryPin } from './entries'
 import { toJSON } from './export'
 import { importSummary, mergeEntries, parseBackup } from './import'
+import { normalizeFilterPreset, type FilterPreset } from './filterPresets'
 
 const now = new Date(2026, 4, 6, 12, 0).getTime()
 const DAY = 24 * 60 * 60 * 1000
@@ -22,6 +23,54 @@ function backup(entries: unknown[], version: unknown = 1): string {
 }
 
 describe('parseBackup', () => {
+  it('导出常用筛选时只保留规范化字段，不传时省略字段', () => {
+    const preset: FilterPreset = normalizeFilterPreset({
+      id: 'p',
+      name: '  联调  ',
+      filter: { query: '  api ', tag: '接口', tags: ['接口'], tagMatchMode: 'any' },
+    })
+    expect(JSON.parse(toJSON([], undefined, [preset]))).toMatchObject({
+      filterPresets: [{
+        id: 'p', name: '联调',
+        filter: expect.objectContaining({ query: 'api', tags: ['接口'], tag: '接口' }),
+      }],
+    })
+    expect(parseBackup(toJSON([], undefined, [preset]), now)).toEqual({
+      entries: [], invalid: 0, filterPresets: [preset], filterPresetsInvalid: 0,
+    })
+    expect(JSON.parse(toJSON([]))).not.toHaveProperty('filterPresets')
+  })
+
+  it('空筛选数组和空片段数组都保留，非数组筛选不影响片段解析和计数', () => {
+    const json = toJSON([], [], [])
+    expect(JSON.parse(json)).toMatchObject({ snippets: [], filterPresets: [] })
+    expect(parseBackup(json)).toStrictEqual({
+      entries: [], invalid: 0, snippets: [], snippetsInvalid: 0, filterPresets: [], filterPresetsInvalid: 0,
+    })
+    const snippet = { id: 's', label: '项目', body: '进度', createdAt: 1, updatedAt: 2 }
+    for (const filterPresets of [null, true, '[]', {}]) {
+      const text = JSON.stringify({ version: 1, entries: [], snippets: [snippet, null], filterPresets })
+      expect(parseBackup(text)).toStrictEqual({ entries: [], invalid: 0, snippets: [snippet], snippetsInvalid: 1 })
+    }
+  })
+
+  it('旧备份没有筛选，坏筛选项单独忽略且记录照常解析', () => {
+    const valid = entry({ id: 'a' })
+    const good = normalizeFilterPreset({
+      id: 'p', name: '联调', filter: { query: 'api', tag: null },
+    })
+    expect(parseBackup(toJSON([valid]), now)).toEqual({ entries: [valid], invalid: 0 })
+    expect(parseBackup(JSON.stringify({
+      version: 1,
+      entries: [valid],
+      filterPresets: [good, null, { id: 'bad' }, { ...good, name: '' }, {
+        ...good, id: 'empty', name: '空筛选', filter: { query: '', tag: null },
+      }],
+    }), now)).toEqual({
+      entries: [valid], invalid: 0, filterPresets: [good], filterPresetsInvalid: 4,
+    })
+  })
+
   it('round-trips old and pinned records in the same version 1 export', () => {
     const legacy = entry({ id: 'a', text: '调通 #api', tags: ['api'] })
     const pinned = entry({ id: 'b', pinned: true })

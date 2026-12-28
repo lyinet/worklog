@@ -28,6 +28,7 @@ export function useImportUndo(
   importBackup: UseEntries['importBackup'],
   undoImport: UseEntries['undoImport'],
   reloadSnippets: () => void,
+  reloadFilterPresets: () => void = () => {},
 ) {
   const [feedback, setFeedback] = useState<ImportFeedback | null>(null)
   const undoing = useRef(false)
@@ -51,6 +52,7 @@ export function useImportUndo(
     const summary = await importBackup(parsed)
     // 预览后本机可能已被其他页面编辑，即使这次无需写入，也要同步最新内容。
     if (summary.snippets && summary.snippets.status !== 'failed') reloadSnippets()
+    if (summary.filterPresets && summary.filterPresets.status !== 'failed') reloadFilterPresets()
     setFeedback({ kind: 'imported', summary, busy: false })
     return summary
   }
@@ -65,6 +67,7 @@ export function useImportUndo(
     try {
       const result = await undoImport(feedback.summary.undo)
       if (result?.snippets === 'restored') reloadSnippets()
+      if (result?.filterPresets === 'restored') reloadFilterPresets()
       message = formatImportUndoResult(result)
       keptEntryIds = result?.keptEntryIds ?? []
     } catch (cause) {

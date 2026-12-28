@@ -1,5 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import type { Entry } from '../domain/types'
+import type { FilterPreset } from '../domain/filterPresets'
 import { toJSON, toMarkdown } from '../domain/export'
 import type { BackupImportSummary } from '../state/importBackup'
 import type { UseEntries } from '../state/useEntries'
@@ -20,6 +21,7 @@ interface MenuSheetProps {
   open: boolean
   entries: readonly Entry[]
   snippets: SnippetManagerSheetProps['snippets']
+  filterPresets?: readonly FilterPreset[]
   onClose: () => void
   onClearAll: () => Promise<void>
   onOpenStats: () => void
@@ -86,6 +88,7 @@ export function MenuSheet({
   open,
   entries,
   snippets,
+  filterPresets = [],
   onClose,
   onClearAll,
   onOpenStats,
@@ -260,13 +263,13 @@ export function MenuSheet({
 
           <button
             onClick={() => {
-              downloadFile(`worklog-${minuteStamp()}.json`, toJSON(entries, snippets), 'application/json')
+              downloadFile(`worklog-${minuteStamp()}.json`, toJSON(entries, snippets, filterPresets), 'application/json')
               onClose()
             }}
             className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
           >
             导出 JSON 备份
-            <span className="text-[12px] text-[#5d5d64]">记录 · 常用片段</span>
+            <span className="text-[12px] text-[#5d5d64]">记录 · 常用片段 · 常用筛选</span>
           </button>
 
           <div ref={importSection} className="rounded-xl border border-[#232326] p-3">

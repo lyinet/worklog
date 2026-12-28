@@ -286,3 +286,27 @@ export function filterPresetFields({ id, name, filter }: FilterPreset): FilterPr
 export function serializeFilterPresets(presets: readonly FilterPreset[]): string {
   return JSON.stringify(presets.map(filterPresetFields))
 }
+
+/** 两边均已规范化。本机顺序不变，按备份顺序追加，冲突或已满时跳过。 */
+export function mergeFilterPresets(existing: readonly FilterPreset[], incoming: readonly FilterPreset[]) {
+  const merged = [...existing]
+  // 同 id 只处理备份中的第一条有效项，即使它与本机冲突。
+  const seen = new Set<string>()
+  let unchanged = 0
+  for (const preset of incoming) {
+    if (merged.length >= MAX_FILTER_PRESETS) break
+    if (seen.has(preset.id)) continue
+    seen.add(preset.id)
+
+    const local = existing.find((item) => item.id === preset.id)
+    if (local) {
+      if (local.name === preset.name && areSearchFiltersEqual(local.filter, preset.filter)) unchanged++
+      continue
+    }
+    if (merged.some((item) => item.name === preset.name)) continue
+    if (hasSamePreset(merged, preset.filter)) continue
+    merged.push(preset)
+  }
+  const added = merged.length - existing.length
+  return { merged, added, unchanged, skipped: incoming.length - added - unchanged }
+}

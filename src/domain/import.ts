@@ -1,4 +1,5 @@
 import { sortNewestFirst } from './entries'
+import { storedFilterPreset, type FilterPreset } from './filterPresets'
 import { storedSnippet, type Snippet } from './snippets'
 import type { Entry } from './types'
 
@@ -15,6 +16,8 @@ export interface ParsedBackup {
   /** 仅备份带片段数组时提供，空数组也保留。 */
   snippets?: Snippet[]
   snippetsInvalid?: number
+  filterPresets?: FilterPreset[]
+  filterPresetsInvalid?: number
 }
 
 export interface MergeResult {
@@ -107,15 +110,17 @@ export function parseBackup(json: string, now = Date.now()): ParsedBackup {
     if (entry) entries.push(entry)
     else invalid++
   }
-  if (!Array.isArray(data.snippets)) return { entries, invalid }
-
   // 保留全部有效项，重复和容量限制留到合并时按本机数据判断。
-  const snippets: Snippet[] = []
-  for (const raw of data.snippets) {
-    const snippet = storedSnippet(raw)
-    if (snippet) snippets.push(snippet)
+  const parsed: ParsedBackup = { entries, invalid }
+  if (Array.isArray(data.snippets)) {
+    parsed.snippets = data.snippets.map(storedSnippet).filter((item) => item !== null)
+    parsed.snippetsInvalid = data.snippets.length - parsed.snippets.length
   }
-  return { entries, invalid, snippets, snippetsInvalid: data.snippets.length - snippets.length }
+  if (Array.isArray(data.filterPresets)) {
+    parsed.filterPresets = data.filterPresets.map(storedFilterPreset).filter((item) => item !== null)
+    parsed.filterPresetsInvalid = data.filterPresets.length - parsed.filterPresets.length
+  }
+  return parsed
 }
 
 /** 同一 id 取更新时间最晚的版本。时间相同时保留先出现的条目。 */

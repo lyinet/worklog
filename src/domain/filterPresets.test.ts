@@ -6,6 +6,7 @@ import {
   createFilterPreset,
   deleteFilterPreset,
   isPresetActive,
+  mergeFilterPresets,
   moveFilterPreset,
   normalizeFilterPreset,
   parseFilterPresets,
@@ -26,6 +27,78 @@ function preset(id: string, changes: Partial<SearchFilters> = {}, name = id): Fi
 }
 
 describe('filter presets', () => {
+  it('按 id、名称和等价筛选去重，并在 20 个上限后跳过', () => {
+    const local = [
+      preset('same-id', { query: '本机' }, '本机名称'),
+      preset('same-name', { query: '旧条件' }, '相同名称'),
+      preset('same-filter', { query: '等价' }, '本机筛选'),
+    ]
+    const incoming = [
+      preset('same-id', { query: '备份' }, '备份名称'),
+      preset('new-name', { query: '新条件' }, '相同名称'),
+      preset('new-filter', { query: '等价' }, '另一个名称'),
+      preset('new', { query: '新的' }, '新的'),
+      preset('new-duplicate', { query: '新的' }, '新的副本'),
+    ]
+    expect(mergeFilterPresets(local, incoming)).toEqual({
+      merged: [...local, incoming[3]],
+      added: 1,
+      unchanged: 0,
+      skipped: 4,
+    })
+
+    const full = Array.from({ length: MAX_FILTER_PRESETS }, (_, index) =>
+      preset(String(index), { query: String(index) }),
+    )
+    expect(mergeFilterPresets(full, [preset('extra', { query: '额外' })])).toMatchObject({
+      merged: full, added: 0, unchanged: 0, skipped: 1,
+    })
+    expect(mergeFilterPresets(full, full)).toEqual({
+      merged: full, added: 0, unchanged: 0, skipped: MAX_FILTER_PRESETS,
+    })
+
+    const almostFull = full.slice(0, MAX_FILTER_PRESETS - 1)
+    const last = preset('last', { query: '最后一个' })
+    const overflow = preset('overflow', { query: '超额' })
+    const limited = mergeFilterPresets(almostFull, [last, overflow])
+    expect(limited.merged).toEqual([...almostFull, last])
+    expect(limited).toMatchObject({ added: 1, unchanged: 0, skipped: 1 })
+    expect(limited.added + limited.unchanged + limited.skipped).toBe(2)
+  })
+
+  it('备份内每个 id 只处理第一项，首项冲突时也不会再导入同 id 的另一项', () => {
+    const local = preset('local', { query: '本机' }, '本机名称')
+    const first = preset('first', { query: '一' })
+    const last = preset('last', { query: '二' })
+    const incoming = [
+      preset('conflict', { query: '同名' }, local.name),
+      preset('conflict', { query: '换名称' }),
+      first,
+      preset('first', { query: '换条件' }, '另一项'),
+      preset('other', { query: '别的条件' }, first.name),
+      last,
+    ]
+    expect(mergeFilterPresets([local], incoming)).toEqual({
+      merged: [local, first, last], added: 2, unchanged: 0, skipped: 4,
+    })
+  })
+
+  it('只有同 id、同名且条件等价才记一次无变化，其余冲突均跳过', () => {
+    const tags = ['api', 'web']
+    const reversed = ['web', 'api']
+    const local = [preset('a', { tags }), preset('b', { query: '查询' }), preset('c', { pinnedOnly: true })]
+    const equivalent = preset('a', { tags: reversed })
+    const incoming = [
+      equivalent, equivalent,
+      preset('b', { query: '查询' }, '改名'),
+      preset('c', { pinnedOnly: true, query: '改条件' }),
+      preset('d', { tags: reversed }),
+    ]
+    expect(mergeFilterPresets(local, incoming)).toEqual({
+      merged: local, added: 0, unchanged: 1, skipped: 4,
+    })
+  })
+
   it('规范化名称、查询、标签、布尔值和日期字段', () => {
     const value = normalizeFilterPreset({
       id: 'a',
