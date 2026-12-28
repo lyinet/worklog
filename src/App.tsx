@@ -24,7 +24,7 @@ import {
 } from './domain/search'
 import { escapeTarget, matchShortcut } from './domain/shortcuts'
 import { computeStats, summarize } from './domain/stats'
-import { formatSelectedEntriesMarkdown } from './domain/summary'
+import { formatSelectedEntriesMarkdown, formatSelectedEntriesPlainText } from './domain/summary'
 import { rankTagSuggestions } from './domain/tagSuggest'
 import { decideEditDraftRecovery } from './domain/editDraftRecovery'
 import { useEntries } from './state/useEntries'
@@ -254,13 +254,16 @@ export default function App() {
     })
   }
 
-  function handleCopySelected() {
+  function handleCopySelected(format: 'markdown' | 'plain') {
     return runBatch(async () => {
       const selected = filtered.filter((entry) => selectedIdSet.has(entry.id))
-      const markdown = formatSelectedEntriesMarkdown(selected)
-      if (!markdown) return null
-      const copied = await copyTextToClipboard(markdown)
-      return copied ? `已复制 ${selected.length} 条记录` : null
+      const text = format === 'plain'
+        ? formatSelectedEntriesPlainText(selected)
+        : formatSelectedEntriesMarkdown(selected)
+      if (!text || !(await copyTextToClipboard(text))) return null
+      return format === 'plain'
+        ? `已复制 ${selected.length} 条记录的纯文本`
+        : `已复制 ${selected.length} 条记录`
     }, '复制失败，请重试。')
   }
 
@@ -501,7 +504,8 @@ export default function App() {
           onRemove={() => void handleBatchTag('remove')}
           onPin={() => void handleBatchPin(true)}
           onUnpin={() => void handleBatchPin(false)}
-          onCopySelected={() => void handleCopySelected()}
+          onCopySelected={() => void handleCopySelected('markdown')}
+          onCopySelectedPlainText={() => void handleCopySelected('plain')}
           onRequestDelete={() => setDeleteSelection(selectedIds)}
           onDeleteSelected={() => void handleDeleteSelected()}
           onDone={closeSelection}

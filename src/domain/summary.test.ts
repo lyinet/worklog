@@ -5,9 +5,11 @@ import {
   collectSummaryTags,
   createSummary,
   dayToMarkdown,
+  dayToPlainText,
   formatSearchResultsMarkdown,
   formatSearchResultsPlainText,
   formatSelectedEntriesMarkdown,
+  formatSelectedEntriesPlainText,
   isSummaryRangeValid,
   reconcileSummaryTags,
   summaryBody,
@@ -569,6 +571,59 @@ describe('dayToMarkdown', () => {
   })
 })
 
+describe('dayToPlainText', () => {
+  const day: DayGroup<Entry> = { key: '2026-11-14', label: '11月14日 周六', relative: '今天', entries: [] }
+
+  it('单条记录保留标签原文和首尾空白', () => {
+    const entries = [entry('a', '2026-11-14T09:05:00', ['api'], '  联调 #API  ')]
+    expect(dayToPlainText({ ...day, entries })).toBe('工作日报 · 11月14日 周六\n\n09:05   联调 #API  \n')
+  })
+
+  it('同一时间戳的记录保持输入顺序', () => {
+    const entries = [
+      entry('b', '2026-11-14T10:15:20'),
+      entry('a', '2026-11-14T10:15:20'),
+    ]
+    expect(dayToPlainText({ ...day, entries })).toBe('工作日报 · 11月14日 周六\n\n10:15 b\n10:15 a\n')
+  })
+
+  it('置顶不改变日报的内容和顺序', () => {
+    const early = entry('早', '2026-11-14T08:05:00')
+    const late = entry('晚', '2026-11-14T18:30:00')
+    expect(dayToPlainText({ ...day, entries: [early, { ...late, pinned: true }] }))
+      .toBe(dayToPlainText({ ...day, entries: [early, late] }))
+  })
+
+  it('按时间升序输出完整日期和记录，不加标题和列表符号，也不改变输入顺序', () => {
+    const entries = [
+      entry('晚', '2026-11-14T18:30:00'),
+      entry('早', '2026-11-14T08:05:00'),
+    ]
+    expect(dayToPlainText({ ...day, entries })).toBe('工作日报 · 11月14日 周六\n\n08:05 早\n18:30 晚\n')
+    expect(entries.map((item) => item.id)).toEqual(['晚', '早'])
+  })
+
+  it('保留正文自带的标记、换行和缩进', () => {
+    const text = '联调 #api\r\n- *检查*\n  补测试'
+    const entries = [entry('a', '2026-11-14T10:00:00', [], text)]
+    expect(dayToPlainText({ ...day, entries })).toBe('工作日报 · 11月14日 周六\n\n10:00 ' + text + '\n')
+  })
+
+  it('纯空白正文只显示提示', () => {
+    const entries = [entry('blank', '2026-11-14T09:05:00', [], ' \t\r\n ')]
+    expect(dayToPlainText({ ...day, entries })).toBe('工作日报 · 11月14日 周六\n\n09:05 （无正文）\n')
+  })
+
+  it('空字符串正文显示提示', () => {
+    const entries = [entry('empty', '2026-11-14T09:05:00', [], '')]
+    expect(dayToPlainText({ ...day, entries })).toBe('工作日报 · 11月14日 周六\n\n09:05 （无正文）\n')
+  })
+
+  it('空的一天显示说明', () => {
+    expect(dayToPlainText(day)).toBe('工作日报 · 11月14日 周六\n\n当天没有记录。\n')
+  })
+})
+
 describe('formatSelectedEntriesMarkdown', () => {
   it('标题含条数，按本地日期和时间倒序，保留同一时间的顺序和多行正文', () => {
     const entries = [
@@ -591,6 +646,70 @@ describe('formatSelectedEntriesMarkdown', () => {
 
   it('没有所选记录时返回空串', () => {
     expect(formatSelectedEntriesMarkdown([])).toBe('')
+  })
+})
+
+describe('formatSelectedEntriesPlainText', () => {
+  it('单条记录只输出一次正文中的标签，保留原始大小写', () => {
+    const entries = [entry('a', '2026-12-27T08:05:00', ['api', '开发'], '联调 #API #开发')]
+    expect(formatSelectedEntriesPlainText(entries)).toBe('所选记录 · 共 1 条\n\n2026-12-27\n08:05 联调 #API #开发\n')
+  })
+
+  it('跨天交错输入时与 Markdown 分组一致，同一时间戳保持输入顺序', () => {
+    const entries = [
+      entry('b', '2026-12-27T00:00:00'),
+      entry('前一天', '2026-12-26T23:59:59'),
+      entry('a', '2026-12-27T00:00:00'),
+      entry('当天晚些时候', '2026-12-27T08:00:00'),
+    ]
+    expect(formatSelectedEntriesPlainText(entries)).toBe([
+      '所选记录 · 共 4 条', '',
+      '2026-12-27',
+      '08:00 当天晚些时候',
+      '00:00 b',
+      '00:00 a', '',
+      '2026-12-26',
+      '23:59 前一天', '',
+    ].join('\n'))
+    expect(entries.map((item) => item.id)).toEqual(['b', '前一天', 'a', '当天晚些时候'])
+  })
+
+  it('纯空白正文沿用搜索结果的规则，保留空白并追加提示', () => {
+    const entries = [entry('blank', '2026-12-27T09:05:00', [], ' \t\r\n ')]
+    expect(formatSelectedEntriesPlainText(entries)).toBe('所选记录 · 共 1 条\n\n2026-12-27\n09:05  \t\r\n （无正文）\n')
+  })
+
+  it('置顶不改变所选记录的内容和顺序', () => {
+    const early = entry('早', '2026-12-27T08:05:00')
+    const late = entry('晚', '2026-12-27T18:30:00')
+    expect(formatSelectedEntriesPlainText([{ ...early, pinned: true }, late]))
+      .toBe(formatSelectedEntriesPlainText([early, late]))
+  })
+
+  it('按本地日期和时间倒序，标题含条数，日期和记录均不加 Markdown 标记', () => {
+    const entries = [
+      entry('昨晚', '2026-12-26T23:59:00'),
+      entry('凌晨', '2026-12-27T00:00:00'),
+      entry('同步', '2026-12-27T17:30:00'),
+    ]
+    expect(formatSelectedEntriesPlainText(entries)).toBe([
+      '所选记录 · 共 3 条', '',
+      '2026-12-27',
+      '17:30 同步',
+      '00:00 凌晨', '',
+      '2026-12-26',
+      '23:59 昨晚', '',
+    ].join('\n'))
+  })
+
+  it('保留多行正文原文，不额外缩进续行', () => {
+    const text = '联调 #api\r\n- 补测试\n  *发布*'
+    const entries = [entry('a', '2026-12-27T08:05:00', [], text)]
+    expect(formatSelectedEntriesPlainText(entries)).toBe('所选记录 · 共 1 条\n\n2026-12-27\n08:05 ' + text + '\n')
+  })
+
+  it('没有所选记录时返回空串', () => {
+    expect(formatSelectedEntriesPlainText([])).toBe('')
   })
 })
 

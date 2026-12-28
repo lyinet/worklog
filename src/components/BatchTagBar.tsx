@@ -20,15 +20,16 @@ interface BatchTagBarProps {
   onPin: () => void
   onUnpin: () => void
   onCopySelected: () => void
+  onCopySelectedPlainText: () => void
   onRequestDelete: () => void
   onDeleteSelected: () => void
   onDone: () => void
 }
 
 const chip = 'shrink-0 rounded-full border border-[#2a2a2e] px-2.5 py-1 text-[12px] text-[#c9c9ce] active:bg-[#232326]'
-const baseAction = 'min-h-10 rounded-xl text-[13px] font-medium disabled:opacity-35'
-const action = `${baseAction} px-3`
-const selectionButton = `${baseAction} min-w-0 flex-auto border px-1`
+const baseAction = 'min-h-10 rounded-xl font-medium disabled:opacity-35'
+const action = `${baseAction} px-3 text-[13px]`
+const selectionButton = `${baseAction} flex-auto border px-1 text-[12px] whitespace-nowrap`
 const selectionAction = `${selectionButton} border-[#2a2a2e] bg-[#17171a] text-[#c9c9ce] active:bg-[#232326]`
 
 export function formatBatchPinFeedback(pinned: boolean, updatedCount: number, skippedCount: number): string {
@@ -58,6 +59,7 @@ export function BatchTagBar({
   onPin,
   onUnpin,
   onCopySelected,
+  onCopySelectedPlainText,
   onRequestDelete,
   onDeleteSelected,
   onDone,
@@ -81,7 +83,7 @@ export function BatchTagBar({
           完成
         </button>
       </div>
-      <div className="mt-1 flex gap-1.5">
+      <div className="mt-1 flex flex-wrap gap-1">
         <button type="button" onClick={onPin} disabled={selectionDisabled} className={selectionAction}>
           置顶
         </button>
@@ -90,6 +92,9 @@ export function BatchTagBar({
         </button>
         <button type="button" onClick={onCopySelected} disabled={selectionDisabled} className={selectionAction}>
           复制所选
+        </button>
+        <button type="button" onClick={onCopySelectedPlainText} disabled={selectionDisabled} className={selectionAction}>
+          复制纯文本
         </button>
         <button
           type="button"

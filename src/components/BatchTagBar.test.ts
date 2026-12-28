@@ -19,6 +19,7 @@ function renderBar(selectedCount: number, options: Partial<ComponentProps<typeof
     onPin: vi.fn(),
     onUnpin: vi.fn(),
     onCopySelected: vi.fn(),
+    onCopySelectedPlainText: vi.fn(),
     onRequestDelete: vi.fn(),
     onDeleteSelected: vi.fn(),
     onDone: vi.fn(),
@@ -64,14 +65,18 @@ describe('BatchTagBar', () => {
     expect(html).toContain('aria-label="删除所选记录"')
   })
 
+  it('「复制所选」后紧接着「复制纯文本」', () => {
+    expect(renderBar(2)).toMatch(/>复制所选<\/button>\s*<button[^>]*>复制纯文本<\/button>/)
+  })
+
   it.each([
     { selectedCount: 2, busy: false, disabled: false },
     { selectedCount: 0, busy: false, disabled: true },
     { selectedCount: 2, busy: true, disabled: true },
     { selectedCount: 0, busy: true, disabled: true },
-  ])('置顶、取消置顶、复制所选和删除所选的禁用状态（已选 $selectedCount，忙碌 $busy）', ({ selectedCount, busy, disabled }) => {
+  ])('置顶、取消置顶、两种复制和删除所选的禁用状态（已选 $selectedCount，忙碌 $busy）', ({ selectedCount, busy, disabled }) => {
     const html = renderBar(selectedCount, { busy })
-    for (const label of ['置顶', '取消置顶', '复制所选', '删除所选']) {
+    for (const label of ['置顶', '取消置顶', '复制所选', '复制纯文本', '删除所选']) {
       const button = html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0]
       expect(button).toBeDefined()
       expect(button?.includes(' disabled=""')).toBe(disabled)
@@ -80,6 +85,7 @@ describe('BatchTagBar', () => {
 
   it.each([
     { feedback: '已复制 2 条记录', feedbackError: false, color: 'text-[#7ee2a8]' },
+    { feedback: '已复制 2 条记录的纯文本', feedbackError: false, color: 'text-[#7ee2a8]' },
     { feedback: '复制失败，请重试。', feedbackError: true, color: 'text-[#e8b4b4]' },
   ])('状态区以对应颜色显示「$feedback」', ({ feedback, feedbackError, color }) => {
     const html = renderBar(2, { feedback, feedbackError })

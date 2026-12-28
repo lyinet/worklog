@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useMemo, type Ref } from 'react'
-import { dayToMarkdown } from '../domain/summary'
+import { dayToMarkdown, dayToPlainText } from '../domain/summary'
 import type { TagSuggestion } from '../domain/tagSuggest'
 import type { DayGroup, Entry } from '../domain/types'
 import type { EditDraft } from '../storage/editDraft'
@@ -8,6 +8,8 @@ import { DayJumpBar } from './DayJumpBar'
 import { createEntryJump, dayHeadingId, entryRowId } from './entryJump'
 import { EntryRow } from './EntryRow'
 import { PinnedStrip } from './PinnedStrip'
+
+const copyButton = 'h-9 shrink-0 rounded-lg px-1.5 text-[12px] whitespace-nowrap text-[#7ee2a8] active:bg-[#14201a]'
 
 export interface TimelineHandle {
   jump: (id: string) => void
@@ -87,7 +89,7 @@ export function Timeline({
           <h2
             id={dayHeadingId(group.key)}
             tabIndex={-1}
-            className="sticky top-0 z-10 -mx-4 flex items-center gap-2 bg-[#0b0b0c]/95 px-4 backdrop-blur focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8] data-[highlighted]:bg-[#14201a] data-[highlighted]:inset-ring-1 data-[highlighted]:inset-ring-[#7ee2a8]"
+            className="sticky top-0 z-10 -mx-4 flex items-center gap-1.5 bg-[#0b0b0c]/95 px-4 backdrop-blur focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8] data-[highlighted]:bg-[#14201a] data-[highlighted]:inset-ring-1 data-[highlighted]:inset-ring-[#7ee2a8]"
           >
             <span className="truncate text-[13px] font-medium text-[#c9c9ce]">
               {group.relative ?? group.label}
@@ -100,10 +102,22 @@ export function Timeline({
               type="button"
               aria-label={`复制 ${group.label} 的记录`}
               onClick={() => void copy(dayToMarkdown(group), group.key)}
-              className="-mr-2 h-9 shrink-0 rounded-lg px-2 text-[12px] text-[#7ee2a8] active:bg-[#14201a]"
+              className={copyButton}
             >
               <span aria-live="polite">
                 {feedback?.key !== group.key ? '复制' : feedback.ok ? '已复制' : (
+                  <span className="text-[#e8b4b4]">复制失败</span>
+                )}
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label={`复制 ${group.label} 的记录为纯文本`}
+              onClick={() => void copy(dayToPlainText(group), group.key + ':plain')}
+              className={`${copyButton} -mr-1.5`}
+            >
+              <span aria-live="polite">
+                {feedback?.key !== group.key + ':plain' ? '复制纯文本' : feedback.ok ? '已复制纯文本' : (
                   <span className="text-[#e8b4b4]">复制失败</span>
                 )}
               </span>

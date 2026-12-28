@@ -207,11 +207,23 @@ function timedBody(entry: Entry, text = entry.text): string {
 }
 
 export function dayToMarkdown(group: DayGroup<Entry>): string {
-  const lines = ['# 工作日报 · ' + group.label, '']
+  return formatDay(group, 'markdown')
+}
+
+export function dayToPlainText(group: DayGroup<Entry>): string {
+  return formatDay(group, 'plain')
+}
+
+function formatDay(group: DayGroup<Entry>, format: 'markdown' | 'plain'): string {
+  const markdown = format === 'markdown'
+  const lines = [(markdown ? '# ' : '') + '工作日报 · ' + group.label, '']
   if (!group.entries.length) lines.push('当天没有记录。')
   for (const entry of [...group.entries].sort((a, b) => a.createdAt - b.createdAt)) {
     // 周报沿用原始空白，日报的纯空白条目只显示提示。
-    lines.push('- ' + timedBody(entry, entry.text.trim() ? entry.text : ''))
+    const text = entry.text.trim() ? entry.text : ''
+    lines.push(markdown
+      ? '- ' + timedBody(entry, text)
+      : formatClock(entry.createdAt) + ' ' + summaryBody(text))
   }
   return lines.join('\n') + '\n'
 }
@@ -294,6 +306,11 @@ export function formatSearchResultsPlainText(
 export function formatSelectedEntriesMarkdown(entries: readonly Entry[]): string {
   if (!entries.length) return ''
   return `# 所选记录 · 共 ${entries.length} 条\n\n${formatSearchResultsMarkdown(entries)}`
+}
+
+export function formatSelectedEntriesPlainText(entries: readonly Entry[]): string {
+  if (!entries.length) return ''
+  return `所选记录 · 共 ${entries.length} 条\n\n${formatSearchResultsPlainText(entries)}`
 }
 
 export function summaryStatsLine(summary: WorkSummary): string {
