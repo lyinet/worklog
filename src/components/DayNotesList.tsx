@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import {
-  canExpandDayNote, dayNotePresetRange, dayNoteRowPlainText, dayNotesMarkdown, dayNotesPlainText,
+  canExpandDayNote, dayNoteLineCount, dayNotePresetRange, dayNoteRowPlainText, dayNotesMarkdown, dayNotesPlainText,
   filterDayNoteRows, getDayNoteRows, parseDayNoteInput,
 } from '../domain/dayNotes'
 import { dayKey, isValidDayRange } from '../domain/time'
@@ -367,6 +367,7 @@ export function DayNotesList({
           const copied = rowFeedback?.key === row.dayKey ? rowFeedback.ok : null
           const canExpand = editor?.dayKey !== row.dayKey && canExpandDayNote(row.text)
           const expanded = canExpand && row.dayKey === fullTextDay
+          const lineCount = dayNoteLineCount(row.text)
           const toggleLabel = expanded ? '收起' : '展开'
           return (
             <li key={row.dayKey} ref={showHint ? hintRow : undefined} className="min-w-0">
@@ -383,11 +384,16 @@ export function DayNotesList({
                       {row.count === null ? '当前时间线无记录' : `${row.count} 条`}
                     </span>
                   </span>
-                  {!expanded && (
+                  {!expanded && (lineCount > 1 ? (
+                    <span className="mt-1 flex min-w-0 items-baseline gap-2">
+                      <span className="min-w-0 truncate text-[14px] text-[#c9c9ce]">{row.preview}</span>
+                      <span className="shrink-0 text-[12px] whitespace-nowrap text-[#9a9aa2]">{lineCount} 行</span>
+                    </span>
+                  ) : (
                     <span className="mt-1 block min-w-0 truncate text-[14px] text-[#c9c9ce]">
                       {row.preview}
                     </span>
-                  )}
+                  ))}
                 </button>
                 {canExpand && (
                   <button

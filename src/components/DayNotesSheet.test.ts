@@ -45,10 +45,11 @@ function renderSheet(dayNotes = notes) {
 }
 
 type List = ReturnType<typeof useDayNotesList>
+type ListSource = DayNotesListOptions | (() => DayNotesListOptions)
 type Step = (list: List) => void
 
 // 和跳转栏一样，在静态渲染中逐步执行列表使用的处理函数，再渲染更新后的行。
-function renderList(props: DayNotesListOptions | (() => DayNotesListOptions), ...steps: Step[]) {
+function renderList(props: ListSource, ...steps: Step[]) {
   const useOptions = typeof props === 'function' ? props : () => props
   function Probe() {
     const [step, setStep] = useState(0)
@@ -60,6 +61,23 @@ function renderList(props: DayNotesListOptions | (() => DayNotesListOptions), ..
       return null
     }
     return createElement(DayNotesList, list)
+  }
+  return renderToStaticMarkup(createElement(Probe))
+}
+
+// 每次操作都从最新的 JSX 读取控件和事件回调，保持同一个总览实例。
+type ControlStep = (controls: ReturnType<typeof noteExportControls>) => void
+function renderControls(props: ListSource, ...steps: ControlStep[]) {
+  const useOptions = typeof props === 'function' ? props : () => props
+  function Probe() {
+    const [step, setStep] = useState(0)
+    const view = DayNotesList(useDayNotesList(useOptions()))
+    const action = steps[step]
+    if (action) {
+      action(noteExportControls(view))
+      setStep(step + 1)
+    }
+    return view
   }
   return renderToStaticMarkup(createElement(Probe))
 }
@@ -85,7 +103,7 @@ function setupSession(dayNotes = notes) {
   function writeFromAnotherTab(notes: readonly DayNote[]) {
     raw = JSON.stringify(notes)
   }
-  return { props, setItem, writeFromAnotherTab, render: (...steps: Step[]) => renderList(useSession, ...steps) }
+  return { props, setItem, writeFromAnotherTab, useSession, render: (...steps: Step[]) => renderList(useSession, ...steps) }
 }
 
 function rows(html: string) {
@@ -314,6 +332,163 @@ describe('每日备注面板', () => {
     expect(html).toContain(longText)
     const open = renderList(sheetProps(), selectDay('2026-12-25'))
     expect(open).toMatch(/<p role="status"[^>]*min-w-0[^>]*>这一天在当前时间线里没有记录/)
+  })
+})
+
+describe('每日备注总览行数', () => {
+  function lineLabels(html: string) {
+    return Array.from(html.matchAll(/>(\d+ 行)<\/span>/g), match => match[1])
+  }
+
+  const edit: ControlStep = ({ click }) => click('编辑 2026-12-28 的备注')
+  const draft = (text: string): ControlStep => ({ change }) => change('2026-12-28 的备注', text)
+  const submit: ControlStep = ({ click }) => click('保存')
+
+  it('内部空行计入行数，长预览可截断，旁边的行数不收缩也不换行', () => {
+    const text = '计划\r\n\n复盘\u2028' + longText
+    const [row] = rows(renderSheet([{ day: today, text, updatedAt: now }]))
+    expect(row).toMatch(/<span[^>]*flex min-w-0[^>]*><span[^>]*min-w-0[^>]*truncate[^>]*>计划 复盘 A{190}<\/span>/)
+    expect(row).toMatch(/A{190}<\/span><span[^>]*shrink-0[^>]*whitespace-nowrap[^>]*>4 行<\/span><\/span>/)
+  })
+
+  it('短单行和可展开的长单行都只显示原来的预览', () => {
+    const html = renderSheet([
+      { day: today, text: '计划 复盘', updatedAt: now },
+      { day: noteOnly, text: longText, updatedAt: now },
+    ])
+    const [short, long] = rows(html)
+    expect(short).toContain('>计划 复盘</span></button>')
+    expect(long).toContain('>' + longText + '</span></button>')
+    expect(long).toContain('>展开</button>')
+    expect(lineLabels(html)).toEqual([])
+  })
+
+  it('达到 200 字上限时连续空行仍逐行计数', () => {
+    const text = '甲' + '\n'.repeat(198) + '乙'
+    const html = renderSheet([{ day: today, text, updatedAt: now }])
+    expect(html).toContain('>甲 乙</span>')
+    expect(lineLabels(html)).toEqual(['199 行'])
+  })
+
+  it('展开时用原文替换预览和标签，收起后恢复 Unicode 分隔符对应的行数', () => {
+    const text = '初稿\u2028校对\u2029定稿'
+    const props = sheetProps([{ day: today, text, updatedAt: now }])
+    const expand: ControlStep = ({ click }) => click('展开 2026-12-28 的备注')
+    const opened = renderControls(props, expand)
+    expect(opened).toContain('>' + text + '</p>')
+    expect(opened).not.toContain('初稿 校对 定稿')
+    expect(lineLabels(opened)).toEqual([])
+
+    const closed = renderControls(props, expand, ({ click }) => click('收起 2026-12-28 的备注'))
+    expect(closed).toContain('>初稿 校对 定稿</span>')
+    expect(lineLabels(closed)).toEqual(['3 行'])
+    expect(closed).not.toContain(text)
+  })
+
+  it.each([
+    { before: '甲\n乙', after: '甲 乙', labels: [] },
+    { before: '甲 乙', after: ' \n甲\n\n乙\n ', labels: ['3 行'] },
+  ])('保存后即使预览相同也按新原文更新标签，预期为 $labels', ({ before, after, labels }) => {
+    const { useSession } = setupSession([{ day: today, text: before, updatedAt: now }])
+    const html = renderControls(useSession, edit, draft(after), submit)
+    expect(html).not.toContain('<textarea')
+    expect(html).toContain('>甲 乙</span>')
+    expect(lineLabels(html)).toEqual(labels)
+  })
+
+  it('取消编辑不采用草稿行数', () => {
+    const props = sheetProps([{ day: today, text: '初稿\n复核', updatedAt: now }])
+    const html = renderControls(props, edit, draft('改成一行'), ({ click }) => click('取消'))
+    expect(html).not.toContain('<textarea')
+    expect(html).toContain('>初稿 复核</span>')
+    expect(lineLabels(html)).toEqual(['2 行'])
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+  })
+
+  it('超长草稿保存失败时仍显示原备注行数', () => {
+    const { useSession, setItem } = setupSession([{ day: today, text: '初稿\n复核', updatedAt: now }])
+    const tooLong = '字'.repeat(201)
+    const html = renderControls(useSession, edit, draft(tooLong), submit)
+    expect(html).toContain('备注最多 200 个字。')
+    expect(html).toContain('>' + tooLong + '</textarea>')
+    expect(lineLabels(html)).toEqual(['2 行'])
+    expect(setItem).not.toHaveBeenCalled()
+  })
+
+  it('会话已更新但本地写入失败时，标签跟随当前可见的会话备注', () => {
+    const { useSession, setItem, props } = setupSession([{ day: today, text: '初稿', updatedAt: now }])
+    setItem.mockImplementationOnce(() => { throw new Error('空间不足') })
+    const html = renderControls(useSession, edit, draft('初稿\n复核'), submit)
+    expect(props.dayNotesUnsaved).toBe(true)
+    expect(html).toContain('>初稿 复核</span>')
+    expect(lineLabels(html)).toEqual(['2 行'])
+    expect(loadDayNotes()[0]?.text).toBe('初稿')
+  })
+
+  it('查找和日期范围取交集，反转排序后每个标签仍跟随对应日期', () => {
+    const props = sheetProps([
+      { day: '2026-12-24', text: '计划\n准备', updatedAt: now },
+      { day: noteOnly, text: '计划\n\n准备', updatedAt: now },
+      { day: '2026-12-27', text: '复盘\n完成', updatedAt: now },
+      { day: today, text: '计划\r\n准备', updatedAt: now },
+    ])
+    const html = renderControls(props,
+      ({ click }) => click('自选日期'),
+      ({ change }) => change('开始日期', noteOnly),
+      ({ change }) => change('结束日期', today),
+      ({ change }) => change('查找备注', '计划 准备'),
+      ({ click }) => click('从早到晚'),
+    )
+    expect(rowDays(html)).toEqual([noteOnly, today])
+    expect(rows(html).map(lineLabels)).toEqual([['3 行'], ['2 行']])
+  })
+
+  it('查找只匹配正文里的「3 行」，忽略同名标签', () => {
+    const props = sheetProps([
+      { day: today, text: '初稿\n复核\n定稿', updatedAt: now },
+      { day: noteOnly, text: '补写 3 行', updatedAt: now },
+    ])
+    const html = renderControls(props, ({ change }) => change('查找备注', '3 行'))
+    expect(rowDays(html)).toEqual([noteOnly])
+    expect(html).toContain('>补写 3 行</span>')
+  })
+
+  it('复制这条和两种格式的批量复制、下载都不包含预览旁的行数', () => {
+    const props = sheetProps([{ day: today, text: '联调\r\n\n回归', updatedAt: now }])
+    const copy = vi.fn()
+    vi.spyOn(clipboard, 'useCopyFeedback').mockReturnValue({ feedback: null, copy })
+    const html = renderControls(props, ({ click }) => {
+      click('复制这条备注（2026-12-28）')
+      click('复制 Markdown')
+      click('复制纯文本')
+      click('下载 Markdown')
+      click('下载纯文本')
+    })
+    expect(lineLabels(html)).toEqual(['3 行'])
+    const markdown = '# 每日备注\n\n- 2026-12-28 联调 回归\n'
+    const plain = '每日备注\n\n2026-12-28 联调 回归\n'
+    expect(copy.mock.calls.map(([text]) => text)).toEqual(['2026-12-28\n联调\r\n\n回归', markdown, plain])
+    expect(props.onDownload.mock.calls).toEqual([[markdown, 'markdown'], [plain, 'plain']])
+  })
+
+  it('点击有行数标签的日期，有标题时跳转，没有标题时只提示', () => {
+    const props = sheetProps([
+      { day: today, text: '计划\n完成', updatedAt: now },
+      { day: noteOnly, text: '初稿\n\n复核', updatedAt: now },
+    ])
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run))
+    const html = renderControls(props, ({ click }) => click(noteOnly))
+    expect(rows(html)[1]).toContain(hint)
+    expect(lineLabels(html)).toEqual(['2 行', '3 行'])
+    expect(props.onCloseAll).not.toHaveBeenCalled()
+    expect(frames).toHaveLength(0)
+
+    renderControls(props, ({ click }) => click(today))
+    expect(props.onCloseAll).toHaveBeenCalledTimes(1)
+    expect(frames).toHaveLength(1)
+    frames[0]!(16)
+    expect(props.onJumpToDay).toHaveBeenCalledExactlyOnceWith(today)
   })
 })
 
@@ -752,22 +927,6 @@ describe('导出当前显示的每日备注', () => {
 
   function exportButtons(html: string) {
     return exportGroup(html).match(/<button\b[^>]*>[^<]*<\/button>/g) ?? []
-  }
-
-  // 每次操作都从最新的 JSX 读取控件和事件回调，保持同一个总览实例。
-  type ControlStep = (controls: ReturnType<typeof noteExportControls>) => void
-  function renderControls(props: DayNotesListOptions, ...steps: ControlStep[]) {
-    function Probe() {
-      const [step, setStep] = useState(0)
-      const view = DayNotesList(useDayNotesList(props))
-      const action = steps[step]
-      if (action) {
-        action(noteExportControls(view))
-        setStep(step + 1)
-      }
-      return view
-    }
-    return renderToStaticMarkup(createElement(Probe))
   }
 
   it('按备注分段默认关闭，筛选排序后四个按钮只导出可见日期，复制这条保留原文', () => {

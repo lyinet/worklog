@@ -21,11 +21,14 @@ export function noteExportControls(view: ReactNode) {
       } else if (isValidElement<ElementProps>(node)) {
         const { children, onClick, 'aria-label': ariaLabel } = node.props
         if (node.type === 'button' && onClick) {
-          // 菜单下载按钮的主文案后还可能跟着分组提示。
-          const label = ariaLabel ?? Children.toArray(children)[0]
+          // 菜单按钮的主文案后可能跟着分组提示，总览日期在按钮的首个 span 内。
+          const first = Children.toArray(children)[0]
+          const label = ariaLabel ?? (isValidElement<ElementProps>(first) && first.type === 'span'
+            ? Children.toArray(first.props.children)[0]
+            : first)
           if (typeof label === 'string') buttons.set(label, onClick)
         }
-        if (node.type === 'input' && isValidElement<Input>(node)) {
+        if ((node.type === 'input' || node.type === 'textarea') && isValidElement<Input>(node)) {
           const label = ariaLabel ?? caption
           if (label) inputs.set(label, node.props)
         }

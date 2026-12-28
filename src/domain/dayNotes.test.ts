@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  canExpandDayNote, dayNotePresetRange, dayNoteRowPlainText, dayNotesMarkdown, dayNotesPlainText,
-  filterDayNoteRows, getDayNoteRows, mergeDayNotes, parseDayNoteInput, singleLineNote, splitDayNoteHighlight,
-  storedDayNote, updateDayNote,
+  canExpandDayNote, dayNoteLineCount, dayNotePresetRange, dayNoteRowPlainText, dayNotesMarkdown, dayNotesPlainText,
+  filterDayNoteRows, formatNoteParagraph, getDayNoteRows, mergeDayNotes, parseDayNoteInput, singleLineNote,
+  splitDayNoteHighlight, storedDayNote, updateDayNote,
 } from './dayNotes'
 import { groupByDay } from './grouping'
 import { applyFilters, matchingDayNotes, type SearchFilters } from './search'
@@ -330,6 +330,33 @@ describe('每日备注全文高亮', () => {
     const parts = splitDayNoteHighlight({ ...local, text }, query)
     expect(parts.map(part => part.text).join('')).toBe(text)
     expect(parts.filter(part => part.match).map(part => part.text)).toEqual(matches)
+  })
+})
+
+describe('每日备注行数', () => {
+  it('空字符串为 0 行', () => {
+    expect(dayNoteLineCount('')).toBe(0)
+  })
+
+  it.each([
+    { name: '单行', text: '完成联调', lines: 1 },
+    { name: '只有空格和制表符', text: ' \t　', lines: 1 },
+    { name: '其他控制字符不换行', text: '甲\v乙\f丙\u0085丁', lines: 1 },
+    { name: 'LF', text: '甲\n乙', lines: 2 },
+    { name: 'CRLF 只算一次', text: '甲\r\n乙', lines: 2 },
+    { name: 'CR', text: '甲\r乙', lines: 2 },
+    { name: 'U+2028', text: '甲\u2028乙', lines: 2 },
+    { name: 'U+2029', text: '甲\u2029乙', lines: 2 },
+    { name: '混合分隔符', text: '甲\r\n乙\r丙\n丁\u2028戊\u2029己', lines: 6 },
+    { name: '连续内部空行', text: '甲\r\n\n\u2028乙', lines: 4 },
+    { name: '开头换行', text: '\n甲', lines: 2 },
+    { name: '末尾换行', text: '甲\n', lines: 2 },
+    { name: '只有一个换行', text: '\r\n', lines: 2 },
+  ])('$name 计为 $lines 行，与保留换行的备注段落一致', ({ text, lines }) => {
+    const count = dayNoteLineCount(text)
+    expect(count).toBe(lines)
+    const paragraph = formatNoteParagraph({ ...local, text }, { preserveLineBreaks: true })
+    expect(count).toBe(paragraph.split('\n').length)
   })
 })
 

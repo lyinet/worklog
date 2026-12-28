@@ -52,6 +52,10 @@ export function updateDayNote(
 const lineBreaks = /[\r\n\u2028\u2029]+/g
 const lineBreak = /\r\n|[\r\n\u2028\u2029]/
 
+export function dayNoteLineCount(text: string): number {
+  return text === '' ? 0 : text.split(lineBreak).length
+}
+
 export function singleLineNote(note: DayNote): string {
   return note.text.replace(lineBreaks, ' ')
 }
