@@ -11,8 +11,10 @@ import {
   type EditDraft,
   type EditDraftStorage,
 } from '../storage/editDraft'
+import { useCopyFeedback } from './clipboard'
 import { EntryEditor } from './EntryEditor'
-import { EntryRowActions } from './EntryRowActions'
+import { entryHash } from './entryJump'
+import { EntryRowActions, type EntryCopyKind } from './EntryRowActions'
 import { RichText } from './RichText'
 
 interface EntryRowProps {
@@ -29,6 +31,11 @@ interface EntryRowProps {
   onToggleSelect?: (id: string) => void
   restoredEdit?: EditDraft
   onRestoredEdit?: (id: string) => void
+}
+
+export function entryCopyContent(entry: Entry, kind: EntryCopyKind) {
+  if (kind === 'location') return { text: entryHash(entry.id), message: '已复制定位' }
+  return { text: entry.text, message: kind === 'plain' ? '已复制纯文本' : '已复制' }
 }
 
 // textarea 的 value 和 selectionStart 都按单个换行符计，导入的 CRLF 也要对齐。
@@ -107,6 +114,7 @@ export function EntryRow({
     restoredForThisEntry ? 'edit' : 'view',
   )
   const [expanded, setExpanded] = useState(false)
+  const { copy, feedback } = useCopyFeedback(1800)
   // 行可能先于恢复决定挂载。App 清掉 restoredEdit 后，行内仍保留草稿正文和时间。
   const [restoredDraft, setRestoredDraft] = useState<EditDraft | null>(
     restoredForThisEntry ? restoredEdit : null,
@@ -243,8 +251,9 @@ export function EntryRow({
             setExpanded(false)
             setMode('edit')
           }}
-          onCopy={() => {
-            void navigator.clipboard?.writeText(entry.text)
+          onCopy={(kind) => {
+            const { text, message } = entryCopyContent(entry, kind)
+            void copy(text, message)
             setExpanded(false)
           }}
           onDuplicate={() => void runAction(async (id) => {
@@ -256,6 +265,11 @@ export function EntryRow({
             setMode('delete')
           }}
         />
+      )}
+      {feedback && (
+        <p role="status" className={`mb-2 text-[13px] ${feedback.ok ? 'text-[#7ee2a8]' : 'text-[#e8b4b4]'}`}>
+          {feedback.ok ? String(feedback.key) : '复制失败，请重试'}
+        </p>
       )}
     </div>
   )

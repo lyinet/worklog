@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { Entry } from '../domain/types'
 import type { EditDraft, EditDraftStorage } from '../storage/editDraft'
-import { EntryRow, clearEditDraftForEntry, persistEntryEditDraft } from './EntryRow'
+import * as clipboard from './clipboard'
+import { EntryRow, clearEditDraftForEntry, entryCopyContent, persistEntryEditDraft } from './EntryRow'
 import { EntryRowActions } from './EntryRowActions'
 
 const now = new Date(2026, 2, 4, 12).getTime()
@@ -40,7 +41,43 @@ describe('EntryRow 展示模式', () => {
     expect(render('完成联调')).not.toContain('复制为新记录')
     const html = actions()
     expect(html).toContain('>复制</button>')
+    expect(html).toContain('>复制纯文本</button>')
+    expect(html).toContain('>复制定位</button>')
     expect(html).toMatch(/<button[^>]*aria-label="复制为新记录"[^>]*>复制为新记录<\/button>/)
+  })
+
+  it('复制纯文本和原有复制都保留行内标签、换行和首尾空白', () => {
+    const text = '  联调 #api\r\n\n第二行 #测试\t  '
+    const original = entry(text)
+    expect(entryCopyContent(original, 'plain')).toEqual({ text, message: '已复制纯文本' })
+    expect(entryCopyContent(original, 'original')).toEqual({ text, message: '已复制' })
+  })
+
+  it('复制定位只包含记录锚点', () => {
+    expect(entryCopyContent(entry('完成联调'), 'location')).toEqual({
+      text: '#entry-entry-1', message: '已复制定位',
+    })
+  })
+
+  it.each([
+    ['original', true, '已复制'],
+    ['plain', true, '已复制纯文本'],
+    ['location', true, '已复制定位'],
+    ['plain', false, '复制失败，请重试'],
+    ['location', false, '复制失败，请重试'],
+  ] as const)('菜单收起后仍显示 %s 的复制反馈（成功 %s）', (kind, ok, expected) => {
+    const { message } = entryCopyContent(entry('完成联调'), kind)
+    const hook = vi.spyOn(clipboard, 'useCopyFeedback').mockReturnValue({
+      copy: vi.fn(), feedback: { key: message, ok },
+    })
+    try {
+      const html = render('完成联调')
+      expect(html).toContain('aria-expanded="false"')
+      expect(html).not.toContain('复制为新记录')
+      expect(html).toMatch(new RegExp(`<p role="status"[^>]*>${expected}</p>`))
+    } finally {
+      hook.mockRestore()
+    }
   })
 
   it('写入中禁用复制为新记录', () => {

@@ -23,6 +23,25 @@ function renderCopy() {
   return copy
 }
 
+function mockFallback(execCommand: () => boolean) {
+  const event = { clipboardData: { setData: vi.fn() }, preventDefault: vi.fn() }
+  const textarea = {
+    set value(text: string) { this.normalized = text.replace(/\r\n?/g, '\n') },
+    get value() { return this.normalized },
+    normalized: '',
+    setAttribute: vi.fn(), select: vi.fn(), setSelectionRange: vi.fn(), remove: vi.fn(),
+    oncopy: null as ((e: typeof event) => void) | null,
+  }
+  const command = vi.fn(() => {
+    textarea.oncopy?.(event)
+    return execCommand()
+  })
+  vi.stubGlobal('document', {
+    createElement: () => textarea, body: { appendChild: vi.fn() }, execCommand: command,
+  })
+  return { textarea, command, event }
+}
+
 describe('useCopyFeedback', () => {
   const writeText = vi.fn<(text: string) => Promise<void>>()
 
@@ -51,6 +70,37 @@ describe('useCopyFeedback', () => {
     expect(searchCopyLabel(feedback, Symbol())).toBe('复制结果')
     vi.advanceTimersByTime(1800)
     expect(publish).toHaveBeenLastCalledWith(null)
+  })
+
+  it.each(['返回 false', '抛错'])('剪贴板拒绝写入且回退%s 时只反馈失败', async (failure) => {
+    writeText.mockRejectedValueOnce(new Error('拒绝写入'))
+    const { textarea, command } = mockFallback(() => {
+      if (failure === '抛错') throw new Error('无法复制')
+      return false
+    })
+    await renderCopy()('正文', '已复制纯文本')
+    expect(command).toHaveBeenCalledWith('copy')
+    expect(textarea.remove).toHaveBeenCalledOnce()
+    expect(publish.mock.calls).toEqual([[null], [{ key: '已复制纯文本', ok: false }]])
+  })
+
+  it('回退时跳过 textarea 的换行归一化，写入原文', async () => {
+    const text = '  #测试\r\n第二行\n  '
+    writeText.mockRejectedValueOnce(new Error('拒绝写入'))
+    const { event } = mockFallback(() => true)
+    await renderCopy()(text, '已复制纯文本')
+    expect(writeText).toHaveBeenCalledWith(text)
+    expect(event.clipboardData.setData).toHaveBeenCalledWith('text/plain', text)
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(publish).toHaveBeenLastCalledWith({ key: '已复制纯文本', ok: true })
+  })
+
+  it('回退无法写入原始换行时，即使命令成功也反馈失败', async () => {
+    writeText.mockRejectedValueOnce(new Error('拒绝写入'))
+    const { event } = mockFallback(() => true)
+    event.clipboardData.setData.mockImplementation(() => { throw new Error('拒绝原文') })
+    await renderCopy()('第一行\r\n第二行', '已复制纯文本')
+    expect(publish).toHaveBeenLastCalledWith({ key: '已复制纯文本', ok: false })
   })
 
   it('写入返回时结果已变化，旧的成功反馈不会显示在新结果上', async () => {

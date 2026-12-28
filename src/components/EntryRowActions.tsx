@@ -1,9 +1,11 @@
+export type EntryCopyKind = 'original' | 'plain' | 'location'
+
 interface EntryRowActionsProps {
   pinned: boolean
   busy: boolean
   onTogglePin: () => void
   onEdit: () => void
-  onCopy: () => void
+  onCopy: (kind: EntryCopyKind) => void
   onDuplicate: () => void
   onDelete: () => void
 }
@@ -29,8 +31,14 @@ export function EntryRowActions({
       <button type="button" disabled={busy} onClick={onEdit} className={button}>
         编辑
       </button>
-      <button type="button" onClick={onCopy} className={button}>
+      <button type="button" onClick={() => onCopy('original')} className={button}>
         复制
+      </button>
+      <button type="button" onClick={() => onCopy('plain')} className={button}>
+        复制纯文本
+      </button>
+      <button type="button" onClick={() => onCopy('location')} className={button}>
+        复制定位
       </button>
       <button
         type="button"

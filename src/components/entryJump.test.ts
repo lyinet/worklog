@@ -1,9 +1,92 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createEntryJump, scheduleEntryJump, shouldClearFiltersForJump } from './entryJump'
+import {
+  consumeEntryHash, createEntryJump, decideEntryJump, entryHash, parseEntryHash,
+  scheduleEntryJump, shouldClearFiltersForJump,
+} from './entryJump'
 
 function mockRow() {
   return { dataset: {}, scrollIntoView: vi.fn(), focus: vi.fn() }
 }
+
+describe('记录定位', () => {
+  it('解析记录锚点，忽略无关、空和编码损坏的 hash', () => {
+    expect(parseEntryHash('#entry-abc-123')).toBe('abc-123')
+    for (const hash of ['', '#day-2026-12-20', '#entry-', '#entry-%E0%A4']) {
+      expect(parseEntryHash(hash)).toBeNull()
+    }
+  })
+
+  it('含特殊字符的 id 复制后经浏览器 hash 仍能还原', () => {
+    const id = '中文 a[#1]:b%20'
+    expect(parseEntryHash('#entry-a[#1]:b')).toBe('a[#1]:b')
+    expect(parseEntryHash(new URL(entryHash(id), 'https://example.org/').hash)).toBe(id)
+  })
+
+  it('百分号和形似转义序列的字面值只解码一次', () => {
+    const id = '%20%# 中文'
+    expect(entryHash(id)).toBe('#entry-%2520%25%23%20%E4%B8%AD%E6%96%87')
+    expect(parseEntryHash(entryHash(id))).toBe(id)
+  })
+
+  it('只消费当前成功跳转的定位，保留路径、参数和历史状态，允许再次使用同一定位', () => {
+    const location = new URL('https://example.org/log/?demo=1#entry-a%25')
+    const state = { page: 1 }
+    const replaceState = vi.fn((_state: unknown, _title: string, url: string) => {
+      location.href = new URL(url, location).href
+    })
+    vi.stubGlobal('window', { location, history: { state, replaceState } })
+    try {
+      consumeEntryHash('b')
+      expect(replaceState).not.toHaveBeenCalled()
+      consumeEntryHash('a%')
+      expect(replaceState).toHaveBeenCalledWith(state, '', '/log/?demo=1')
+      expect(location.hash).toBe('')
+      location.hash = entryHash('a%')
+      expect(parseEntryHash(location.hash)).toBe('a%')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('记录定位和保留记录共用的跳转决策', () => {
+  const ready = {
+    ready: true, entries: [{ id: 'a' }, { id: 'b' }], filtered: [{ id: 'a' }],
+    keptOpen: false, timelineMounted: true,
+  }
+
+  it('目标可见时直接跳转，隐藏时先清除筛选', () => {
+    expect(decideEntryJump('a', ready)).toEqual({ kind: 'jump' })
+    expect(decideEntryJump('b', ready)).toEqual({
+      kind: 'prepare', clearFilters: true, closeKept: false,
+    })
+  })
+
+  it('空结果先清筛选，等时间线挂载后再跳转', () => {
+    const unmounted = { ...ready, timelineMounted: false }
+    expect(decideEntryJump('a', { ...unmounted, filtered: [] })).toEqual({
+      kind: 'prepare', clearFilters: true, closeKept: false,
+    })
+    expect(decideEntryJump('a', unmounted)).toEqual({ kind: 'wait' })
+    expect(decideEntryJump('a', ready)).toEqual({ kind: 'jump' })
+  })
+
+  it('数据未就绪时等待，就绪后忽略不存在的目标，不动筛选和面板', () => {
+    const empty = { ...ready, entries: [], filtered: [], keptOpen: true, timelineMounted: false }
+    expect(decideEntryJump('a', { ...empty, ready: false })).toEqual({ kind: 'wait' })
+    expect(decideEntryJump('a', empty)).toEqual({ kind: 'ignore' })
+  })
+
+  it('跳转前关闭保留记录面板，仅目标被隐藏时清筛选', () => {
+    const open = { ...ready, keptOpen: true }
+    expect(decideEntryJump('a', open)).toEqual({
+      kind: 'prepare', clearFilters: false, closeKept: true,
+    })
+    expect(decideEntryJump('b', open)).toEqual({
+      kind: 'prepare', clearFilters: true, closeKept: true,
+    })
+  })
+})
 
 describe('跳转前的筛选判断', () => {
   it('目标已在结果中时保留筛选', () => {

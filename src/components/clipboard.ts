@@ -15,6 +15,20 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
     const previous = document.activeElement
     const textarea = document.createElement('textarea')
     textarea.value = text
+    // textarea 会把 CRLF 和 CR 转为 LF。此时在 copy 事件中直接写入原文。
+    let exact = textarea.value === text
+    if (!exact) {
+      textarea.oncopy = (event) => {
+        event.preventDefault()
+        if (!event.clipboardData) return
+        try {
+          event.clipboardData.setData('text/plain', text)
+          exact = true
+        } catch {
+          // 禁止设置剪贴板内容时，不把已归一化的文本当成成功。
+        }
+      }
+    }
     textarea.readOnly = true
     textarea.setAttribute('aria-hidden', 'true')
     textarea.tabIndex = -1
@@ -23,7 +37,7 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
     try {
       textarea.select()
       textarea.setSelectionRange(0, textarea.value.length)
-      return document.execCommand('copy')
+      return document.execCommand('copy') && exact
     } finally {
       textarea.remove()
       if (previous && previous instanceof HTMLElement) previous.focus({ preventScroll: true })

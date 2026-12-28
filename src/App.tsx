@@ -3,7 +3,7 @@ import { BackupImportResult } from './components/BackupImportResult'
 import { BatchTagBar, formatBatchPinFeedback } from './components/BatchTagBar'
 import { CaptureBar } from './components/CaptureBar'
 import { copyTextToClipboard } from './components/clipboard'
-import { scheduleEntryJump, shouldClearFiltersForJump } from './components/entryJump'
+import { consumeEntryHash, decideEntryJump, parseEntryHash, scheduleEntryJump } from './components/entryJump'
 import { FilterPresetManagerSheet } from './components/FilterPresetManagerSheet'
 import { KeptEntriesSheet } from './components/KeptEntriesSheet'
 import { MenuSheet, type MenuSheetHandle } from './components/MenuSheet'
@@ -91,7 +91,7 @@ export default function App() {
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<MenuSheetHandle>(null)
   const timelineRef = useRef<TimelineHandle>(null)
-  const jumpAfterClose = useRef<string | null>(null)
+  const [pendingJumpId, setPendingJumpId] = useState<string | null>(null)
 
   // 桌面小部件带 ?focus=capture 启动：等首帧渲染完再聚焦输入框。
   // WebView 里 focus() 只给焦点、不会拉起软键盘，原生壳要额外调 Keyboard.show()。
@@ -355,19 +355,41 @@ export default function App() {
     setKeptEntryIds(ids)
   }
 
-  function jumpToKept(id: string) {
-    if (shouldClearFiltersForJump(id, filtered)) {
-      closeSearch()
-    }
-    jumpAfterClose.current = id
-    setKeptEntryIds(null)
-  }
-
-  // 搜索无匹配时 Timeline 会卸载。等面板关闭、筛选更新后，在下一帧跳转。
   useEffect(() => {
-    if (keptEntryIds) return
-    return scheduleEntryJump(jumpAfterClose, (id) => timelineRef.current?.jump(id))
-  }, [keptEntryIds])
+    function readHash() {
+      setPendingJumpId(parseEntryHash(window.location.hash))
+    }
+    readHash()
+    window.addEventListener('hashchange', readHash)
+    return () => window.removeEventListener('hashchange', readHash)
+  }, [])
+
+  // 定位和保留记录共用跳转，等待面板关闭和时间线挂载。
+  useEffect(() => {
+    if (pendingJumpId === null) return
+    const decision = decideEntryJump(pendingJumpId, {
+      ready: status === 'ready', entries, filtered,
+      keptOpen: keptEntryIds !== null, timelineMounted: timelineRef.current !== null,
+    })
+    if (decision.kind === 'wait') return
+    if (decision.kind === 'ignore') {
+      setPendingJumpId(null)
+      return
+    }
+    if (decision.kind === 'prepare') {
+      if (decision.clearFilters) closeSearch()
+      if (decision.closeKept) setKeptEntryIds(null)
+      return
+    }
+
+    return scheduleEntryJump({ current: pendingJumpId }, (id) => {
+      const timeline = timelineRef.current
+      if (!timeline) return
+      timeline.jump(id)
+      consumeEntryHash(id)
+      setPendingJumpId((current) => current === id ? null : current)
+    })
+  }, [pendingJumpId, status, entries, filtered, keptEntryIds])
 
   return (
     <div className="flex h-full flex-col bg-[#0b0b0c]">
@@ -543,7 +565,7 @@ export default function App() {
           keptEntryIds={keptEntryIds}
           entries={entries}
           pendingId={pendingRemoval?.entries.map(entry => entry.id)}
-          onJump={jumpToKept}
+          onJump={setPendingJumpId}
           onClose={() => setKeptEntryIds(null)}
         />
       )}
