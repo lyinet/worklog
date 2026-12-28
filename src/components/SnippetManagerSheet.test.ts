@@ -1,41 +1,66 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import type { Snippet, SnippetMutationResult } from '../domain/snippets'
+import type { Snippet } from '../domain/snippets'
 import { CaptureBar } from './CaptureBar'
 import { SnippetManagerSheet } from './SnippetManagerSheet'
 
 const snippet: Snippet = {
   id: 'standup', label: '站会', body: '今天完成了什么？', createdAt: 1, updatedAt: 1,
 }
+const plan: Snippet = { id: 'plan', label: '计划', body: '明天做什么？', createdAt: 2, updatedAt: 2 }
+const review: Snippet = { id: 'review', label: '复盘', body: '遇到哪些问题？', createdAt: 3, updatedAt: 3 }
 
-function success(snippets: readonly Snippet[] = []): SnippetMutationResult {
-  return { ok: true, snippets: [...snippets] }
+function renderManager(snippets: readonly Snippet[]) {
+  return renderToStaticMarkup(createElement(SnippetManagerSheet, {
+    snippets, onClose: vi.fn(), onAdd: vi.fn(), onUpdate: vi.fn(), onDelete: vi.fn(), onMove: vi.fn(),
+  }))
+}
+
+function moveButtons(html: string) {
+  const buttons = html.match(/<button [^>]+>(?:上移|下移)<\/button>/g) ?? []
+  return buttons.map((button) => ({
+    label: button.match(/aria-label="([^"]+)"/)?.[1],
+    disabled: button.includes(' disabled='),
+  }))
 }
 
 describe('SnippetManagerSheet', () => {
   it('空列表显示简洁空状态和新增入口', () => {
-    const html = renderToStaticMarkup(createElement(SnippetManagerSheet, {
-      snippets: [], onClose: vi.fn(), onAdd: vi.fn(() => success()),
-      onUpdate: vi.fn(() => success()), onDelete: vi.fn(() => success()),
-    }))
+    const html = renderManager([])
     expect(html).toContain('<dialog')
     expect(html).toContain('常用片段')
     expect(html).toContain('还没有常用片段')
     expect(html).toContain('aria-label="新增常用片段"')
+    expect(moveButtons(html)).toEqual([])
   })
 
   it('有片段时展示名称、内容和行内操作', () => {
-    const html = renderToStaticMarkup(createElement(SnippetManagerSheet, {
-      snippets: [snippet], onClose: vi.fn(), onAdd: vi.fn(() => success([snippet])),
-      onUpdate: vi.fn(() => success([snippet])), onDelete: vi.fn(() => success()),
-    }))
+    const html = renderManager([snippet])
     expect(html).toContain('>站会<')
     expect(html).toContain('>今天完成了什么？<')
     expect(html).toContain('role="group" aria-label="片段：站会"')
     expect(html).toContain('aria-labelledby="snippet-manager-title"')
     expect(html).toContain('aria-label="编辑片段：站会"')
     expect(html).toContain('aria-label="删除片段：站会"')
+  })
+
+  it('单项的上移和下移都禁用', () => {
+    expect(moveButtons(renderManager([snippet]))).toEqual([
+      { label: '上移片段：站会', disabled: true },
+      { label: '下移片段：站会', disabled: true },
+    ])
+  })
+
+  it('按手动顺序展示每项的移动按钮，只禁用首项上移和末项下移', () => {
+    expect(moveButtons(renderManager([review, snippet, plan]))).toEqual([
+      { label: '上移片段：复盘', disabled: true },
+      { label: '下移片段：复盘', disabled: false },
+      { label: '上移片段：站会', disabled: false },
+      { label: '下移片段：站会', disabled: false },
+      { label: '上移片段：计划', disabled: false },
+      { label: '下移片段：计划', disabled: true },
+    ])
   })
 })
 
@@ -50,6 +75,15 @@ describe('CaptureBar 常用片段', () => {
     const html = renderToStaticMarkup(createElement(CaptureBar, common))
     expect(html).not.toContain('data-testid="snippet-chips"')
     expect(html).not.toContain('aria-label="常用片段"')
+  })
+
+  it('快捷条沿用传入的片段顺序', () => {
+    const html = renderToStaticMarkup(createElement(CaptureBar, {
+      ...common, snippets: [review, snippet, plan],
+    }))
+    expect(html.match(/aria-label="插入片段：[^"]+"/g)).toEqual([
+      'aria-label="插入片段：复盘"', 'aria-label="插入片段：站会"', 'aria-label="插入片段：计划"',
+    ])
   })
 
   it('有片段时渲染可访问的 chip，并保留横向紧凑样式', () => {

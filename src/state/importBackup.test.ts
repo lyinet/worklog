@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { editEntry, toggleEntryPin } from '../domain/entries'
 import { toJSON } from '../domain/export'
+import { moveSnippet } from '../domain/snippets'
 import type { Entry } from '../domain/types'
-import { loadSnippets, SNIPPETS_STORAGE_KEY } from '../storage/snippets'
+import { loadSnippets, saveSnippets, SNIPPETS_STORAGE_KEY } from '../storage/snippets'
 import { MemoryStore } from '../storage/types'
 import { applyBackup, applyParsedBackup, IMPORT_UNDO_WINDOW_MS, previewBackup, undoBackup } from './importBackup'
 import { scheduleImportExpiry } from './useImportUndo'
@@ -243,6 +244,7 @@ describe('常用片段备份', () => {
   const local = { id: 'a', label: '站会', body: '进度', createdAt: 1, updatedAt: 2 }
   const updated = { ...local, body: '新进度', updatedAt: 3 }
   const added = { ...local, id: 'b', body: '计划' }
+  const first = { ...local, id: 'c', body: '复盘', createdAt: 3, updatedAt: 4 }
 
   function snippetStorage() {
     let raw = JSON.stringify([local])
@@ -264,20 +266,40 @@ describe('常用片段备份', () => {
     expect(loadSnippets(storage)).toEqual([local])
   })
 
-  it('只导入片段也能撤回，恢复确认时的本机列表，快照不受备份对象变化影响', async () => {
+  it('只导入片段后未再改动，撤回恢复确认时的手动顺序，快照不受备份对象变化影响', async () => {
     const store = new MemoryStore()
     const storage = snippetStorage()
     const { parsed } = await previewBackup(store, toJSON([], [updated, added]), null, storage)
     const edited = { ...local, body: '确认前修改' }
-    storage.setItem(SNIPPETS_STORAGE_KEY, JSON.stringify([edited]))
+    const last = { ...local, id: 'd', body: '周报', createdAt: 5, updatedAt: 5 }
+    saveSnippets([first, edited, last], storage)
     const { undo } = await applyParsedBackup(store, parsed, null, storage)
+    expect(loadSnippets(storage)).toEqual([first, updated, last, added])
     for (const item of parsed.snippets ?? []) item.body = '之后修改'
     expect(await undoBackup(store, undo, null, storage)).toEqual({
       removed: 0, restored: 0, skippedModified: 0, snippets: 'restored',
     })
-    expect(loadSnippets(storage)).toEqual([edited])
+    expect(loadSnippets(storage)).toEqual([first, edited, last])
     expect(await undoBackup(store, undo, null, storage)).toBeNull()
     expect(storage.setItem).toHaveBeenCalledTimes(3)
+  })
+
+  it('合并保留本机顺序并追加新片段，导入后只调整顺序也会在撤回时保留', async () => {
+    const store = new MemoryStore()
+    const storage = snippetStorage()
+    const incoming = { ...added, createdAt: 5, updatedAt: 5 }
+    saveSnippets([first, local], storage)
+    const { undo } = await applyBackup(store, toJSON([], [incoming, updated]), null, storage)
+    const merged = loadSnippets(storage)
+    expect(merged).toEqual([first, updated, incoming])
+
+    const reordered = moveSnippet(merged, incoming.id, 'up')
+    saveSnippets(reordered, storage)
+    expect(reordered).toEqual([first, incoming, updated])
+    storage.setItem.mockClear()
+    expect(await undoBackup(store, undo, null, storage)).toMatchObject({ snippets: 'skipped' })
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(loadSnippets(storage)).toEqual(reordered)
   })
 
   it('撤回时只要片段列表有变化就整组保留，记录仍可撤回', async () => {

@@ -116,7 +116,7 @@ describe('导入结果与撤回', () => {
       open: true, entries: [], snippets: [], importFeedback, onUndoImport: vi.fn(),
       onClose: vi.fn(), onClearAll: vi.fn(), onOpenStats: vi.fn(), onPreviewBackup: vi.fn(),
       onImportBackup: vi.fn(), onRenameTag: vi.fn(), onAddSnippet: vi.fn(),
-      onUpdateSnippet: vi.fn(), onDeleteSnippet: vi.fn(),
+      onUpdateSnippet: vi.fn(), onDeleteSnippet: vi.fn(), onMoveSnippet: vi.fn(),
     }))
   }
 

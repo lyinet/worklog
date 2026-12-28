@@ -26,6 +26,7 @@ interface MenuSheetProps {
   onAddSnippet: SnippetManagerSheetProps['onAdd']
   onUpdateSnippet: SnippetManagerSheetProps['onUpdate']
   onDeleteSnippet: SnippetManagerSheetProps['onDelete']
+  onMoveSnippet: SnippetManagerSheetProps['onMove']
 }
 
 type ImportResult =
@@ -88,6 +89,7 @@ export function MenuSheet({
   onAddSnippet,
   onUpdateSnippet,
   onDeleteSnippet,
+  onMoveSnippet,
 }: MenuSheetProps) {
   const [confirming, setConfirming] = useState(false)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
@@ -140,6 +142,7 @@ export function MenuSheet({
         onAdd={onAddSnippet}
         onUpdate={onUpdateSnippet}
         onDelete={onDeleteSnippet}
+        onMove={onMoveSnippet}
       />
     )
   }

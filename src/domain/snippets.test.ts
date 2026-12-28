@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { toJSON } from './export'
+import { parseBackup } from './import'
 import {
   addSnippet,
   canInsertSnippet,
@@ -8,11 +10,13 @@ import {
   MAX_SNIPPET_BODY_LENGTH,
   MAX_SNIPPET_LABEL_LENGTH,
   mergeSnippets,
+  moveSnippet,
   parseSnippets,
   serializeSnippets,
   tryParseSnippets,
   updateSnippet,
   type Snippet,
+  type SnippetMoveDirection,
 } from './snippets'
 
 function snippet(id: string, body = id, changes: Partial<Snippet> = {}): Snippet {
@@ -103,6 +107,65 @@ describe('snippets', () => {
   it('组合输入期间禁止插入，组合结束后允许插入', () => {
     expect(canInsertSnippet({ composing: true })).toBe(false)
     expect(canInsertSnippet({ composing: false })).toBe(true)
+  })
+})
+
+describe('moveSnippet', () => {
+  const a = snippet('a')
+  const b = snippet('b', '站会', { createdAt: 2, updatedAt: 3 })
+  const c = snippet('c', '复盘', { createdAt: 4, updatedAt: 4 })
+  const d = snippet('d', '计划', { createdAt: 5, updatedAt: 5 })
+
+  it('上移、下移只交换相邻项，不修改原数组和片段字段', () => {
+    const initial = [a, b, c]
+    const before = structuredClone(initial)
+    expect(moveSnippet(initial, 'b', 'up')).toEqual([b, a, c])
+    expect(moveSnippet(initial, 'b', 'down')).toEqual([a, c, b])
+    expect(initial).toEqual(before)
+  })
+
+  it.each([
+    { name: '首项上移', list: [a, b], id: 'a', direction: 'up' },
+    { name: '末项下移', list: [a, b], id: 'b', direction: 'down' },
+    { name: '未知 id', list: [a, b], id: 'missing', direction: 'down' },
+    { name: '无效方向', list: [a, b], id: 'a', direction: 'left' as SnippetMoveDirection },
+    { name: '单项上移', list: [a], id: 'a', direction: 'up' },
+    { name: '单项下移', list: [a], id: 'a', direction: 'down' },
+    { name: '空列表', list: [], id: 'a', direction: 'up' },
+  ] as const)('$name 时保持原顺序', ({ list, id, direction }) => {
+    const before = structuredClone(list)
+    expect(moveSnippet(list, id, direction)).toEqual(before)
+    expect(list).toEqual(before)
+  })
+
+  it('编辑已移动的片段时在新位置替换', () => {
+    const moved = moveSnippet([a, b, c], 'c', 'up')
+    const draft = { label: '周报', body: '本周进展' }
+    const result = updateSnippet(moved, 'c', draft, { now: 5 })
+    expect(result.snippets).toEqual([a, { ...c, ...draft, updatedAt: 5 }, b])
+  })
+
+  it('删除片段后其余片段保持手动顺序', () => {
+    const moved = moveSnippet([a, b, c, d], 'b', 'up')
+    expect(deleteSnippet(moved, 'c').snippets).toEqual([b, a, d])
+  })
+
+  it('新增片段追加在手动排序的列表末尾', () => {
+    const moved = moveSnippet([a, b, c], 'b', 'down')
+    const result = addSnippet(moved, { body: '计划' }, { now: 5, makeId: () => 'd' })
+    expect(result.snippets).toEqual([a, c, b, d])
+  })
+
+  it('移动后仍序列化为原有字段的 JSON 数组，读取时保留手动顺序', () => {
+    const serialized = serializeSnippets(moveSnippet([a, b, c], 'b', 'up'))
+    expect(JSON.parse(serialized)).toStrictEqual([b, a, c])
+    expect(parseSnippets(serialized)).toEqual([b, a, c])
+  })
+
+  it('导出 JSON 备份再解析仍保留手动顺序', () => {
+    const json = toJSON([], moveSnippet([a, b, c], 'c', 'up'))
+    expect(JSON.parse(json).snippets).toEqual([a, c, b])
+    expect(parseBackup(json).snippets).toEqual([a, c, b])
   })
 })
 

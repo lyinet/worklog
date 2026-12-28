@@ -2,9 +2,11 @@ import { useCallback, useRef, useState } from 'react'
 import {
   addSnippet as addSnippetValue,
   deleteSnippet as deleteSnippetValue,
+  moveSnippet,
   updateSnippet as updateSnippetValue,
   type Snippet,
   type SnippetDraft,
+  type SnippetMoveDirection,
   type SnippetMutationResult,
 } from '../domain/snippets'
 import { loadSnippets, saveSnippets, tryLoadSnippets, type SnippetStorage } from '../storage/snippets'
@@ -15,6 +17,7 @@ export interface UseSnippets {
   add: (draft: SnippetDraft) => SnippetMutationResult
   update: (id: string, draft: SnippetDraft) => SnippetMutationResult
   remove: (id: string) => SnippetMutationResult
+  move: (id: string, direction: SnippetMoveDirection) => SnippetMutationResult
 }
 
 export function useSnippets(storage?: SnippetStorage): UseSnippets {
@@ -55,6 +58,12 @@ export function useSnippets(storage?: SnippetStorage): UseSnippets {
     (id: string) => publish(deleteSnippetValue(state.current, id)),
     [publish],
   )
+  const move = useCallback((id: string, direction: SnippetMoveDirection) => {
+    const current = state.current
+    const next = moveSnippet(current, id, direction)
+    const result = { ok: true, snippets: next }
+    return next.every((item, i) => item === current[i]) ? result : publish(result)
+  }, [publish])
 
-  return { snippets, reload, add, update, remove }
+  return { snippets, reload, add, update, remove, move }
 }

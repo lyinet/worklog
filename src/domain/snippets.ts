@@ -11,6 +11,8 @@ export interface SnippetDraft {
   body: string
 }
 
+export type SnippetMoveDirection = 'up' | 'down'
+
 export type SnippetError =
   | 'empty-body'
   | 'body-too-long'
@@ -125,6 +127,25 @@ export function updateSnippet(
 export function deleteSnippet(snippets: readonly Snippet[], id: string): SnippetMutationResult {
   if (!snippets.some((snippet) => snippet.id === id)) return failure(snippets, 'not-found')
   return { ok: true, snippets: snippets.filter((snippet) => snippet.id !== id) }
+}
+
+export function moveSnippet(
+  snippets: readonly Snippet[],
+  id: string,
+  direction: SnippetMoveDirection,
+): Snippet[] {
+  const next = [...snippets]
+  if (direction !== 'up' && direction !== 'down') return next
+
+  const index = snippets.findIndex((snippet) => snippet.id === id)
+  const target = index + (direction === 'up' ? -1 : 1)
+  const current = snippets[index]
+  const neighbor = snippets[target]
+  if (!current || !neighbor) return next
+
+  next[index] = neighbor
+  next[target] = current
+  return next
 }
 
 export function storedSnippet(value: unknown): Snippet | null {

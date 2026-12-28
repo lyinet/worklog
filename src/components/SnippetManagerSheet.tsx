@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { Snippet, SnippetDraft, SnippetMutationResult } from '../domain/snippets'
+import type { Snippet, SnippetDraft, SnippetMoveDirection, SnippetMutationResult } from '../domain/snippets'
 
 export interface SnippetManagerSheetProps {
   snippets: readonly Snippet[]
@@ -8,12 +8,14 @@ export interface SnippetManagerSheetProps {
   onAdd: (draft: SnippetDraft) => SnippetMutationResult
   onUpdate: (id: string, draft: SnippetDraft) => SnippetMutationResult
   onDelete: (id: string) => SnippetMutationResult
+  onMove: (id: string, direction: SnippetMoveDirection) => SnippetMutationResult
 }
 
 type EditState = { id: string; draft: SnippetDraft }
 
 const primary = 'rounded-xl bg-[#7ee2a8] py-3 text-[15px] font-medium text-[#0b0b0c] disabled:opacity-40'
 const secondary = 'rounded-xl bg-[#1b1b1f] py-3 text-[15px] text-[#c9c9ce] disabled:opacity-40'
+const rowAction = 'min-h-11 rounded-lg bg-[#1b1b1f] active:bg-[#232326] disabled:opacity-40'
 
 function errorMessage(error: SnippetMutationResult['error']): string {
   switch (error) {
@@ -38,6 +40,7 @@ export function SnippetManagerSheet({
   onAdd,
   onUpdate,
   onDelete,
+  onMove,
 }: SnippetManagerSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [newDraft, setNewDraft] = useState<SnippetDraft>({ label: '', body: '' })
@@ -105,6 +108,16 @@ export function SnippetManagerSheet({
     }
   }
 
+  function move(id: string, direction: SnippetMoveDirection) {
+    if (busy) return
+    try {
+      showResult(onMove(id, direction), '已调整顺序')
+    } catch {
+      setError('调整顺序失败，请重试')
+      setMessage(null)
+    }
+  }
+
   return (
     <dialog
       ref={dialog}
@@ -136,7 +149,7 @@ export function SnippetManagerSheet({
           <span className="text-[13px] text-[#a1a1a8]">共 {snippets.length} 个</span>
         </div>
 
-        {error && <p role="alert" className="mb-3 rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">{error}</p>}
+        {error && <p role="alert" className="sticky top-0 z-10 mb-3 rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">{error}</p>}
         {message && <p role="status" className="mb-3 rounded-xl bg-[#14201a] px-3 py-2 text-[13px] text-[#7ee2a8]">{message}</p>}
 
         <form aria-label="新增常用片段" onSubmit={add} className="rounded-xl border border-[#232326] p-3">
@@ -168,7 +181,7 @@ export function SnippetManagerSheet({
           </div>
         ) : (
           <ul className="mt-3 divide-y divide-[#232326] rounded-xl border border-[#232326]">
-            {snippets.map((snippet) => {
+            {snippets.map((snippet, index) => {
               const currentEdit = editing?.id === snippet.id ? editing : null
               return (
                 <li key={snippet.id} role="group" aria-label={`片段：${snippet.label}`} className="p-3">
@@ -200,12 +213,28 @@ export function SnippetManagerSheet({
                       </div>
                     </div>
                   ) : (
-                    <div className="flex items-start gap-3">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[15px] text-[#7ee2a8]">{snippet.label}</p>
-                        <p className="mt-1 whitespace-pre-wrap break-words text-[13px] leading-5 text-[#c9c9ce]">{snippet.body}</p>
-                      </div>
-                      <div className="flex shrink-0 gap-1 text-[12px]">
+                    <div>
+                      <p className="truncate text-[15px] text-[#7ee2a8]">{snippet.label}</p>
+                      <p className="mt-1 whitespace-pre-wrap break-words text-[13px] leading-5 text-[#c9c9ce]">{snippet.body}</p>
+                      <div className="mt-2 grid grid-cols-4 gap-2 text-[13px] text-[#c9c9ce]">
+                        <button
+                          type="button"
+                          disabled={busy || index === 0}
+                          aria-label={`上移片段：${snippet.label}`}
+                          onClick={() => move(snippet.id, 'up')}
+                          className={rowAction}
+                        >
+                          上移
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || index === snippets.length - 1}
+                          aria-label={`下移片段：${snippet.label}`}
+                          onClick={() => move(snippet.id, 'down')}
+                          className={rowAction}
+                        >
+                          下移
+                        </button>
                         <button
                           type="button"
                           disabled={busy}
@@ -214,7 +243,7 @@ export function SnippetManagerSheet({
                             setError(null)
                             setEditing({ id: snippet.id, draft: draftOf(snippet) })
                           }}
-                          className="rounded-lg px-2 py-1.5 text-[#7ee2a8] disabled:opacity-40"
+                          className={`${rowAction} text-[#7ee2a8]`}
                         >
                           编辑
                         </button>
@@ -223,7 +252,7 @@ export function SnippetManagerSheet({
                           disabled={busy}
                           aria-label={`删除片段：${snippet.label}`}
                           onClick={() => remove(snippet)}
-                          className="rounded-lg px-2 py-1.5 text-[#c98b8b] disabled:opacity-40"
+                          className={`${rowAction} text-[#c98b8b]`}
                         >
                           删除
                         </button>
