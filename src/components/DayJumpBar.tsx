@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
-import { getAvailableDays, resolveNearestDayKey } from '../domain/dateJump'
-import type { DayGroup, Entry } from '../domain/types'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { flushSync } from 'react-dom'
+import { getAvailableDays, getDayJumpRows, resolveNearestDayKey } from '../domain/dateJump'
+import type { DayGroup, DayNote, Entry } from '../domain/types'
+import { DayJumpList } from './DayJumpList'
 
 interface DayJumpBarProps {
   groups: readonly DayGroup<Entry>[]
+  dayNotes?: ReadonlyMap<string, DayNote>
   onJump: (dayKey: string) => void
 }
 
@@ -14,9 +17,14 @@ export function scheduleDayJumpDismiss(dismiss: () => void) {
   return () => clearTimeout(timer)
 }
 
-export function useDayJumpBar({ groups, onJump }: DayJumpBarProps) {
+export function useDayJumpBar({ groups, dayNotes, onJump }: DayJumpBarProps) {
   const days = useMemo(() => getAvailableDays(groups), [groups])
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  // null 表示收起，空字符串表示展开且未筛选。
+  const [query, setQuery] = useState<string | null>(null)
   const [fallback, setFallback] = useState<{ dayKey: string; days: typeof days } | null>(null)
+
+  if (days.length < 2 && query !== null) setQuery(null)
 
   useEffect(() => {
     if (!fallback) return
@@ -30,34 +38,55 @@ export function useDayJumpBar({ groups, onJump }: DayJumpBarProps) {
   function select(value: string) {
     const match = resolveNearestDayKey(value, days.map((day) => day.dayKey))
     if (!match) return
+    // jumpToDay 会立即滚动到标题，先让收起后的布局生效。
+    if (query !== null) flushSync(() => setQuery(null))
     setFallback(match.exact ? null : { dayKey: match.dayKey, days })
     onJump(match.dayKey)
   }
 
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (query === null || event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return
+    // 让全局快捷键跳过这次 Escape，保留时间线搜索和多选状态。
+    event.preventDefault()
+    setQuery(null)
+    buttonRef.current?.focus()
+  }
+
+  const toggle = () => setQuery(value => value === null ? '' : null)
+  const list = query === null ? null : {
+    query,
+    onQueryChange: setQuery,
+    items: getDayJumpRows(days, dayNotes, query).map(row => ({
+      ...row,
+      jump: () => select(row.dayKey),
+    })),
+  }
+
   // 筛选结果变化后，即使原目标仍在列表里，旧提示也不再适用。
   const message = fallback?.days === days ? `该日无记录，已跳至最近：${fallback.dayKey}` : ''
-  return { days, select, message }
+  return { days, select, message, buttonRef, toggle, onKeyDown, list }
 }
 
 export function DayJumpBar(props: DayJumpBarProps) {
-  const { days, select, message } = useDayJumpBar(props)
+  const { days, select, message, buttonRef, toggle, onKeyDown, list } = useDayJumpBar(props)
+  const listId = useId()
   if (days.length < 2) return null
 
   return (
     <>
-      {/* 受控值保持为空，允许连续选择同一天。 */}
-      <div className="mb-2 grid grid-cols-2 gap-1.5">
-        <select
+      <div className="mb-2 grid min-w-0 grid-cols-2 gap-1.5" onKeyDown={onKeyDown}>
+        <button
+          ref={buttonRef}
+          type="button"
           aria-label="跳到某天"
-          value=""
-          onChange={(event) => select(event.currentTarget.value)}
+          aria-expanded={list !== null}
+          aria-controls={list ? listId : undefined}
+          onClick={toggle}
           className={`${controlStyle} text-[#7ee2a8]`}
         >
-          <option value="" disabled>跳到某天</option>
-          {days.map(({ dayKey, count }) => (
-            <option key={dayKey} value={dayKey}>{dayKey} · {count} 条</option>
-          ))}
-        </select>
+          跳到某天
+        </button>
+        {/* 受控值保持为空，允许连续选择同一天。 */}
         <input
           type="date"
           aria-label="按日期跳转"
@@ -65,6 +94,7 @@ export function DayJumpBar(props: DayJumpBarProps) {
           onChange={(event) => select(event.currentTarget.value)}
           className={`${controlStyle} text-[#c9c9ce]`}
         />
+        {list && <DayJumpList id={listId} {...list} />}
       </div>
       {/* 从实际位置下移一个标题高度，短列表未滚动时也让开首个标题和复制按钮。 */}
       <div role="status" className="pointer-events-none sticky top-0 z-[5] flex h-0 translate-y-10 justify-center">

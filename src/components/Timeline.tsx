@@ -121,7 +121,7 @@ export function Timeline({
           </button>
         ))}
       </div>
-      <DayJumpBar groups={groups} onJump={jumpToDay} />
+      <DayJumpBar groups={groups} dayNotes={notes} onJump={jumpToDay} />
       {!selectionMode && (
         <PinnedStrip
           groups={groups}

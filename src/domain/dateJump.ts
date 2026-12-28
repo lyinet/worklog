@@ -1,4 +1,5 @@
-import type { DayGroup, Entry } from './types'
+import { singleLineNote } from './dayNotes'
+import type { DayGroup, DayNote, Entry } from './types'
 
 /** Map 保留日期首次出现的顺序，让跳转列表与当前可见分组一致。 */
 export function getAvailableDays(groups: readonly DayGroup<Entry>[]) {
@@ -8,6 +9,21 @@ export function getAvailableDays(groups: readonly DayGroup<Entry>[]) {
     counts.set(key, (counts.get(key) ?? 0) + entries.length)
   }
   return [...counts].map(([dayKey, count]) => ({ dayKey, count }))
+}
+
+/** 只筛选列表行，日期输入始终使用完整的可跳转日期。 */
+export function getDayJumpRows(
+  days: readonly { dayKey: string; count: number }[],
+  notes: ReadonlyMap<string, DayNote> | undefined,
+  query: string,
+) {
+  const keyword = query.trim().toLowerCase()
+  return days.flatMap(day => {
+    const note = notes?.get(day.dayKey)
+    const preview = note ? singleLineNote(note).trim() : ''
+    if (keyword && !preview.toLowerCase().includes(keyword)) return []
+    return [{ ...day, preview }]
+  })
 }
 
 // 已经是本地日历日。用 UTC 零点作比较坐标，避免夏令时影响两天之间的距离。

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { getAvailableDays, isValidDayKey, resolveNearestDayKey } from './dateJump'
+import { getAvailableDays, getDayJumpRows, isValidDayKey, resolveNearestDayKey } from './dateJump'
+import { indexDayNotes } from './dayNotes'
 import { groupByDay } from './grouping'
 import type { Entry } from './types'
 
@@ -48,6 +49,38 @@ describe('可跳转日期', () => {
     expect(getAvailableDays([])).toEqual([])
     const group = groupByDay([entry('a', 0)])[0]!
     expect(getAvailableDays([{ ...group, entries: [] }, { ...group, key: '2026-04-31' }])).toEqual([])
+  })
+})
+
+describe('跳转日期的备注预览', () => {
+  const days = [
+    { dayKey: '2026-12-20', count: 2 },
+    { dayKey: '2026-12-19', count: 1 },
+    { dayKey: '2026-12-18', count: 1 },
+  ]
+  const notes = indexDayNotes([
+    { day: '2026-12-20', text: '完成 API\r\n联调验收', updatedAt: 2 },
+    { day: '2026-12-20', text: '过期备注', updatedAt: 1 },
+    { day: '2026-12-18', text: 'API  联调', updatedAt: 1 },
+    { day: '2026-12-17', text: 'API 联调', updatedAt: 1 },
+  ])
+
+  it('只给可跳转日期补上最新的单行备注，空白查询保留无备注日期', () => {
+    expect(getDayJumpRows(days, notes, '  ')).toEqual([
+      { dayKey: '2026-12-20', count: 2, preview: '完成 API 联调验收' },
+      { dayKey: '2026-12-19', count: 1, preview: '' },
+      { dayKey: '2026-12-18', count: 1, preview: 'API  联调' },
+    ])
+    expect(notes.get('2026-12-20')?.text).toBe('完成 API\r\n联调验收')
+  })
+
+  it('忽略首尾空白和大小写，按整段子串匹配，保留内部空格且不匹配日期', () => {
+    const keys = (query: string) => getDayJumpRows(days, notes, query).map(row => row.dayKey)
+    expect(keys('  aPi 联调  ')).toEqual(['2026-12-20'])
+    expect(keys('api  联调')).toEqual(['2026-12-18'])
+    expect(keys('API 验收')).toEqual([])
+    expect(keys('2026-12')).toEqual([])
+    expect(keys('api')).toEqual(['2026-12-20', '2026-12-18'])
   })
 })
 

@@ -5,6 +5,8 @@ import { groupByDay } from '../domain/grouping'
 import { applyFilters, EMPTY_FILTERS, matchingDayNotes, type SearchFilters } from '../domain/search'
 import type { DayNote, Entry, ReviewOrder } from '../domain/types'
 import * as clipboard from './clipboard'
+import * as dayJump from './DayJumpBar'
+import { DayJumpList } from './DayJumpList'
 import { Timeline, useDayCopy } from './Timeline'
 
 const now = new Date(2026, 11, 28, 12).getTime()
@@ -111,6 +113,8 @@ describe('时间线每日备注', () => {
 })
 
 describe('时间线回看顺序', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
   const entries = [entry(28, 17, '复盘'), entry(20, 9, '准备'), entry(28, 8, '联调')]
 
   it('无记录时隐藏切换，有一天记录时也能切换且不占日期标题行', () => {
@@ -122,17 +126,31 @@ describe('时间线回看顺序', () => {
     expect(html.indexOf('从早到晚')).toBeLessThan(html.indexOf('<h2'))
   })
 
-  it('从早到晚时跳转选项、日期标题和记录都正序，切回后恢复倒序', () => {
-    const oldest = renderTimeline(entries, 'oldest')
+  it('切换顺序时跳转列表跟随日期标题，仍显示对应日期的最新备注和条数', () => {
+    // 静态渲染时模拟展开，分组和备注均由 Timeline 提供。
+    vi.spyOn(dayJump, 'DayJumpBar').mockImplementation(function ExpandedBar(props) {
+      const { list, toggle } = dayJump.useDayJumpBar(props)
+      if (!list) {
+        toggle()
+        return null
+      }
+      return createElement(DayJumpList, { id: 'days', ...list })
+    })
+    const notes = [
+      { day: '2026-12-28', text: '发布\n验收', updatedAt: now },
+      { day: '2026-12-28', text: '过期备注', updatedAt: now - 1 },
+    ]
+    const oldest = renderTimeline(entries, 'oldest', notes)
     expect(oldest).toMatch(/aria-pressed="false"[^>]*>从新到旧<\/button>/)
     expect(oldest).toMatch(/aria-pressed="true"[^>]*>从早到晚<\/button>/)
-    expect(oldest).toMatch(/<option value="2026-12-20"[^>]*>2026-12-20 · 1 条.*<option value="2026-12-28"[^>]*>2026-12-28 · 2 条/)
+    expect(oldest).toMatch(/>2026-12-20 · 1 条<\/button>.*>2026-12-28 · 2 条<span[^>]*>发布 验收<\/span>/)
     const rowIds = (html: string) => Array.from(html.matchAll(/ id="((?:day|entry)-[^"]+)"/g), (m) => m[1])
     expect(rowIds(oldest)).toEqual([
       'day-2026-12-20', 'entry-准备', 'day-2026-12-28', 'entry-联调', 'entry-复盘',
     ])
-    const newest = renderTimeline(entries, 'newest')
+    const newest = renderTimeline(entries, 'newest', notes)
     expect(newest).toMatch(/aria-pressed="true"[^>]*>从新到旧<\/button>/)
+    expect(newest).toMatch(/>2026-12-28 · 2 条<span[^>]*>发布 验收<\/span>.*>2026-12-20 · 1 条<\/button>/)
     expect(rowIds(newest)).toEqual([
       'day-2026-12-28', 'entry-复盘', 'entry-联调', 'day-2026-12-20', 'entry-准备',
     ])
