@@ -113,6 +113,14 @@ describe('toFilteredMarkdown', () => {
     ].join('\n'))
   })
 
+  it('导出上周的筛选结果时，标题下方写明上周和命中数', () => {
+    const md = toFilteredMarkdown([bug], { query: '', tag: null, dateRange: 'lastWeek' })
+    expect(md.split('\n').slice(0, 2)).toEqual([
+      '# 工作记录（筛选结果）',
+      '筛选：上周 · 共 1 条',
+    ])
+  })
+
   it('组合筛选说明沿用搜索结果的条件顺序和文字', () => {
     const filters: SearchFilters = {
       query: '调通',

@@ -40,6 +40,29 @@ function copyButton(html: string) {
 }
 
 describe('SearchBar', () => {
+  it('上周排在今天和本周之间，选中时其余时间按钮均未按下', () => {
+    const html = renderSearchBar({ query: '', tag: null, dateRange: 'lastWeek' })
+    const group = html.match(/<div role="group" aria-label="按时间筛选"[^>]*>(.*?)<\/div>/)?.[1] ?? ''
+    const buttons = group.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g)
+    expect(Array.from(buttons, ([, pressed, label]) => [label, pressed])).toEqual([
+      ['全部', 'false'],
+      ['今天', 'false'],
+      ['上周', 'true'],
+      ['本周', 'false'],
+      ['本月', 'false'],
+    ])
+  })
+
+  it('指定精确日时上周不高亮，置顶和无标签仍可选中', () => {
+    const html = renderSearchBar({
+      query: '', tag: null, dateRange: 'lastWeek', dayKey: '2026-05-03',
+      pinnedOnly: true, untaggedOnly: true,
+    })
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>上周<\/button>/)
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>仅看置顶<\/button>/)
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>无标签<\/button>/)
+  })
+
   it('无标签按钮默认未选中', () => {
     const html = renderSearchBar({ query: '', tag: null })
     expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>无标签<\/button>/)

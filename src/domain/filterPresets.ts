@@ -38,7 +38,9 @@ export interface FilterPresetMutationOptions {
 export const MAX_FILTER_PRESETS = 20
 export const MAX_FILTER_PRESET_NAME_LENGTH = 24
 
-const DATE_RANGES = new Set<SearchFilters['dateRange']>(['all', 'today', 'thisWeek', 'thisMonth'])
+const DATE_RANGES = new Set<SearchFilters['dateRange']>([
+  'all', 'today', 'lastWeek', 'thisWeek', 'thisMonth',
+])
 
 function defaultId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`

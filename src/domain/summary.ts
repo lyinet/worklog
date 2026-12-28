@@ -218,6 +218,7 @@ export function dayToMarkdown(group: DayGroup<Entry>): string {
 
 const RANGE_LABELS: Record<Exclude<SearchDateRange, 'all'>, string> = {
   today: '今天',
+  lastWeek: '上周',
   thisWeek: '本周',
   thisMonth: '本月',
 }

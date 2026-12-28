@@ -3,7 +3,7 @@ import type { TagRenamePreview } from './tagManage'
 import { dayKey, startOfDay, startOfMonth, startOfWeek } from './time'
 import type { Entry } from './types'
 
-export type SearchDateRange = 'all' | 'today' | 'thisWeek' | 'thisMonth'
+export type SearchDateRange = 'all' | 'today' | 'lastWeek' | 'thisWeek' | 'thisMonth'
 
 export interface SearchFilters {
   query: string
@@ -80,26 +80,44 @@ export function searchFiltersAfterRename(
   return renamed === tags ? current : mergeSearchFilters(current, { tags: renamed })
 }
 
-export function getSearchDateRangeStart(range: SearchDateRange, now = Date.now()): number | null {
+interface SearchDateBounds {
+  start: number | null
+  endExclusive?: number
+}
+
+function searchDateBounds(range: SearchDateRange, now = Date.now()): SearchDateBounds {
   switch (range) {
     case 'all':
-      return null
+      return { start: null }
     case 'today':
-      return startOfDay(now)
+      return { start: startOfDay(now) }
+    case 'lastWeek': {
+      const endExclusive = startOfWeek(now, 1)
+      const monday = new Date(endExclusive)
+      const start = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() - 7)
+      return { start: start.getTime(), endExclusive }
+    }
     case 'thisWeek':
-      return startOfWeek(now, 1)
+      return { start: startOfWeek(now, 1) }
     case 'thisMonth':
-      return startOfMonth(now)
+      return { start: startOfMonth(now) }
   }
 }
 
-// 与顶部统计一致，包含起点，不设上限，未来时间戳也命中。
-function createdSince(entry: Entry, start: number | null): boolean {
-  return start === null || entry.createdAt >= start
+export function getSearchDateRangeStart(range: SearchDateRange, now?: number): number | null {
+  return searchDateBounds(range, now).start
+}
+
+// 只有上周设上限，今天、本周和本月仍包含未来时间戳。
+function createdInRange(entry: Entry, { start, endExclusive }: SearchDateBounds): boolean {
+  return (
+    (start === null || entry.createdAt >= start) &&
+    (endExclusive === undefined || entry.createdAt < endExclusive)
+  )
 }
 
 export function matchesDateRange(entry: Entry, range: SearchDateRange, now?: number): boolean {
-  return createdSince(entry, getSearchDateRangeStart(range, now))
+  return createdInRange(entry, searchDateBounds(range, now))
 }
 
 export function hasActiveFilters(filters: SearchFilters): boolean {
@@ -139,7 +157,7 @@ export function applyFilters(
   const { query, dateRange = 'all', dayKey: exactDay, pinnedOnly, untaggedOnly, now } = filters
   // 直接比对本地日键，不解析输入，避免不存在的日期被自动顺延到下月。
   if (exactDay !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(exactDay)) return []
-  const start = getSearchDateRangeStart(dateRange, now)
+  const bounds = searchDateBounds(dateRange, now)
   const tags = selectedSearchTags(filters)
   function matchesTags(entry: Entry): boolean {
     if (untaggedOnly) return entry.tags.length === 0
@@ -151,7 +169,7 @@ export function applyFilters(
   return entries.filter(
     (e) =>
       (!pinnedOnly || isEntryPinned(e)) &&
-      createdSince(e, start) &&
+      createdInRange(e, bounds) &&
       (exactDay === undefined || dayKey(e.createdAt) === exactDay) &&
       matchesTags(e) &&
       matchesQuery(e, query),

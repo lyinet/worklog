@@ -12,6 +12,7 @@ import {
   parseFilterPresets,
   presetToFilters,
   renameFilterPreset,
+  serializeFilterPresets,
   syncFilterPresetsOnTagRename,
   tryParseFilterPresets,
   type FilterPreset,
@@ -149,6 +150,18 @@ describe('filter presets', () => {
 
     const full = Array.from({ length: MAX_FILTER_PRESETS }, (_, index) => preset(String(index), { query: String(index) }))
     expect(createFilterPreset(full, '新预设', filter({ query: '新' })).error).toBe('limit-reached')
+  })
+
+  it('只选上周也能保存，序列化后重新应用仍是上周', () => {
+    const lastWeek = filter({ dateRange: 'lastWeek' })
+    const created = createFilterPreset([], '上周', lastWeek)
+    expect(created.ok).toBe(true)
+    const restored = parseFilterPresets(serializeFilterPresets(created.presets))
+    expect(restored).toHaveLength(1)
+    const saved = restored[0]!
+    expect(presetToFilters(saved).dateRange).toBe('lastWeek')
+    expect(isPresetActive(saved, lastWeek)).toBe(true)
+    expect(isPresetActive(saved, EMPTY_FILTERS)).toBe(false)
   })
 
   it('标签顺序不同的筛选视为等价，单标签 all 也回到 any', () => {

@@ -13,6 +13,7 @@ import { useCopyFeedback, type CopyFeedback } from './clipboard'
 const DATE_RANGES = [
   ['all', '全部'],
   ['today', '今天'],
+  ['lastWeek', '上周'],
   ['thisWeek', '本周'],
   ['thisMonth', '本月'],
 ] as const
@@ -185,7 +186,11 @@ export function SearchBar({
         </span>
       </div>
       <div className="no-scrollbar mt-2 flex max-w-sm gap-1.5 overflow-x-auto">
-        <div role="group" aria-label="按时间筛选" className="grid min-w-max flex-1 grid-cols-4 gap-1.5">
+        <div
+          role="group"
+          aria-label="按时间筛选"
+          className="grid min-w-max flex-1 grid-cols-5 gap-1.5 [&>button]:px-1.5"
+        >
           {DATE_RANGES.map(([range, label]) => {
             const active = dayKey === undefined && dateRange === range
             return (
