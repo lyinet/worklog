@@ -39,6 +39,8 @@ interface MenuSheetProps extends FilteredExportOptions {
   snippets: SnippetManagerSheetProps['snippets']
   filterPresets?: readonly FilterPreset[]
   dayNotes?: readonly DayNote[]
+  dayNotesUnsaved: boolean
+  onSaveDayNote: UseEntries['saveDayNote']
   groups: readonly DayGroup<Entry>[]
   onJumpToDay: (dayKey: string) => void
   onClose: () => void
@@ -196,6 +198,8 @@ export function MenuSheet({
   snippets,
   filterPresets = [],
   dayNotes = [],
+  dayNotesUnsaved,
+  onSaveDayNote,
   matchedNotes,
   groups,
   onJumpToDay,
@@ -261,6 +265,8 @@ export function MenuSheet({
     return (
       <DayNotesSheet
         dayNotes={dayNotes}
+        dayNotesUnsaved={dayNotesUnsaved}
+        onSaveDayNote={onSaveDayNote}
         groups={groups}
         onClose={closeSheet}
         onCloseAll={() => {

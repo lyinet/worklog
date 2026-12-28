@@ -623,6 +623,8 @@ export default function App() {
         snippets={snippets.snippets}
         filterPresets={filterPresets.presets}
         dayNotes={dayNotes}
+        dayNotesUnsaved={dayNotesUnsaved}
+        onSaveDayNote={saveDayNote}
         matchedNotes={matchedNotes}
         groups={groups}
         onJumpToDay={day => timelineRef.current?.jumpToDay(day)}

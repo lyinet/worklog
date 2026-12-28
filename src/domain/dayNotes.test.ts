@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getDayNoteRows, mergeDayNotes, singleLineNote, storedDayNote, updateDayNote } from './dayNotes'
+import { filterDayNoteRows, getDayNoteRows, mergeDayNotes, singleLineNote, storedDayNote, updateDayNote } from './dayNotes'
 import { groupByDay } from './grouping'
 import { applyFilters, matchingDayNotes, type SearchFilters } from './search'
 import type { DayNote, Entry } from './types'
@@ -68,10 +68,40 @@ describe('每日备注总览', () => {
     ])
     const before = notes.map(note => ({ ...note }))
     expect(getDayNoteRows(notes, [])).toEqual([
-      { dayKey: day, preview: '发布 验收 完成', count: null },
-      { dayKey: '2026-12-27', preview: '最新版本', count: null },
+      { dayKey: day, text: '发布\r\n\n验收\u2028完成', preview: '发布 验收 完成', count: null },
+      { dayKey: '2026-12-27', text: '最新版本', preview: '最新版本', count: null },
     ])
     expect(notes).toEqual(before)
+  })
+
+  it('只在最新备注的单行预览中查找，忽略首尾空白和大小写，内部空格和标点按字面匹配', () => {
+    const rows = getDayNoteRows([
+      { ...local, text: '旧版 Beta', updatedAt: 1 },
+      { ...local, text: '验收 WorkLog\r\n\nRC.1\u2028发布' },
+      { ...local, day: '2026-12-27', text: 'LOG  RC.1' },
+      { ...local, day: '2026-12-26', text: 'log 临时 rc.1' },
+      { ...local, day: '2026-12-25', text: 'log RCX1' },
+    ], [])
+    expect(filterDayNoteRows(rows, ' \tLoG rC.1　')).toEqual([rows[0]])
+    expect(filterDayNoteRows(rows, '1 发布')).toEqual([rows[0]])
+    expect(filterDayNoteRows(rows, 'log  rc.1')).toEqual([rows[1]])
+    for (const query of ['log\nrc', 'log 发布', 'Beta', day, '当前时间线无记录']) {
+      expect(filterDayNoteRows(rows, query)).toEqual([])
+    }
+  })
+
+  it.each(['newest', 'oldest'] as const)('过滤保留 %s 的日键顺序和条数，清空或全空白恢复全部', order => {
+    const now = new Date(2026, 11, 28, 12).getTime()
+    const rows = getDayNoteRows([
+      { ...local, text: '联调' },
+      { ...local, day: '2026-12-27', text: '发布' },
+      { ...local, day: '2026-12-26', text: '前端联调' },
+    ], groupByDay([entry('发布', now)], now), order)
+    const before = rows.map(row => ({ ...row }))
+    expect(filterDayNoteRows(rows, '联调')).toEqual([before[0], before[2]])
+    expect(filterDayNoteRows(rows, '发布').map(row => row.dayKey)).toEqual(['2026-12-27'])
+    for (const query of ['', ' \t\n　']) expect(filterDayNoteRows(rows, query)).toEqual(before)
+    expect(rows).toEqual(before)
   })
 
   it('按本地午夜分组计数，排序只看日键，不跟随时间线顺序或更新时间', () => {
@@ -86,9 +116,9 @@ describe('每日备注总览', () => {
       local,
     ]
     const newest = [
-      { dayKey: '2027-01-01', preview: '元旦', count: 2 },
-      { dayKey: '2026-12-31', preview: '年末', count: 1 },
-      { dayKey: day, preview: local.text, count: null },
+      { dayKey: '2027-01-01', text: '元旦', preview: '元旦', count: 2 },
+      { dayKey: '2026-12-31', text: '年末', preview: '年末', count: 1 },
+      { dayKey: day, text: local.text, preview: local.text, count: null },
     ]
     expect(getDayNoteRows(notes, groups)).toEqual(newest)
     expect(getDayNoteRows(notes, groups, 'oldest')).toEqual([...newest].reverse())
@@ -107,13 +137,13 @@ describe('每日备注总览', () => {
     }
     const search = { query: '联调', tag: null }
     expect(rows(search)).toEqual([
-      { dayKey: day, preview: local.text, count: 1 },
-      { dayKey: '2026-12-27', preview: '联调计划', count: 0 },
+      { dayKey: day, text: local.text, preview: local.text, count: 1 },
+      { dayKey: '2026-12-27', text: '联调计划', preview: '联调计划', count: 0 },
     ])
     for (const filter of [{ tag: '会议' }, { dayKey: '2026-12-26' }, { query: '未命中' }]) {
       expect(rows({ ...search, ...filter })).toEqual([
-        { dayKey: day, preview: local.text, count: null },
-        { dayKey: '2026-12-27', preview: '联调计划', count: null },
+        { dayKey: day, text: local.text, preview: local.text, count: null },
+        { dayKey: '2026-12-27', text: '联调计划', preview: '联调计划', count: null },
       ])
     }
   })

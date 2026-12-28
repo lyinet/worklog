@@ -60,10 +60,16 @@ export function getDayNoteRows(
   for (const { key, entries } of groups) counts.set(key, entries.length)
   const rows = [...indexDayNotes(notes)].flatMap(([dayKey, note]) => {
     const preview = singleLineNote(note).trim()
-    return preview ? [{ dayKey, preview, count: counts.get(dayKey) ?? null }] : []
+    return preview ? [{ dayKey, text: note.text, preview, count: counts.get(dayKey) ?? null }] : []
   })
   rows.sort((a, b) => a.dayKey.localeCompare(b.dayKey))
   return order === 'newest' ? rows.reverse() : rows
+}
+
+/** 查找只看单行预览，保留原文供编辑，也保留总览当前的排序。 */
+export function filterDayNoteRows(rows: ReturnType<typeof getDayNoteRows>, query: string) {
+  const keyword = query.trim().toLowerCase()
+  return keyword ? rows.filter(row => row.preview.toLowerCase().includes(keyword)) : rows
 }
 
 export function mergeDayNotes(local: readonly DayNote[], incoming: readonly DayNote[]) {
