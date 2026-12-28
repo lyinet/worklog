@@ -17,6 +17,7 @@ import { createSummary, summaryToMarkdown, summaryToPlainText } from '../domain/
 import type { DayNote, Entry } from '../domain/types'
 import {
   clearConfirmationText,
+  dayNotesDownload,
   jsonBackupDownload,
   jsonBackupFilename,
   markdownDownload,
@@ -265,6 +266,18 @@ it('纯文本文件名按筛选状态区分并沿用本地分钟时间戳', () =
   const date = new Date(2026, 0, 2, 3, 4)
   expect(plainTextFilename(false, date)).toBe('worklog-20260102-0304.txt')
   expect(plainTextFilename(true, date)).toBe('worklog-筛选-20260102-0304.txt')
+})
+
+it('每日备注下载使用本地分钟和对应的扩展名、MIME，保留清单原文', () => {
+  const date = new Date(2026, 11, 29, 3, 55, 59)
+  const markdown = '# 每日备注\n\n- 2026-12-28 发布 验收\n'
+  const plain = '每日备注\n\n2026-12-28 发布 验收\n'
+  expect(dayNotesDownload('markdown', markdown, date)).toEqual({
+    filename: '每日备注-20261229-0355.md', content: markdown, mime: 'text/markdown',
+  })
+  expect(dayNotesDownload('plain', plain, date)).toEqual({
+    filename: '每日备注-20261229-0355.txt', content: plain, mime: 'text/plain',
+  })
 })
 
 it('周报下载按格式设置文件名和 MIME，保留带每日备注的原文和本地分钟时间戳', () => {

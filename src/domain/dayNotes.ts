@@ -72,6 +72,22 @@ export function filterDayNoteRows(rows: ReturnType<typeof getDayNoteRows>, query
   return keyword ? rows.filter(row => row.preview.toLowerCase().includes(keyword)) : rows
 }
 
+type DayNotePreview = { dayKey: string; preview: string }
+
+function formatDayNoteRows(rows: readonly DayNotePreview[], title: string, prefix: string): string {
+  if (!rows.length) return ''
+  const lines = rows.map(({ dayKey, preview }) => `${prefix}${dayKey} ${preview}`)
+  return `${title}\n\n${lines.join('\n')}\n`
+}
+
+export function dayNotesMarkdown(rows: readonly DayNotePreview[]): string {
+  return formatDayNoteRows(rows, '# 每日备注', '- ')
+}
+
+export function dayNotesPlainText(rows: readonly DayNotePreview[]): string {
+  return formatDayNoteRows(rows, '每日备注', '')
+}
+
 export function mergeDayNotes(local: readonly DayNote[], incoming: readonly DayNote[]) {
   const byDay = indexDayNotes(local)
   const latest = indexDayNotes(incoming)

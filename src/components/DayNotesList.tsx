@@ -1,11 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { filterDayNoteRows, getDayNoteRows } from '../domain/dayNotes'
+import { dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows } from '../domain/dayNotes'
 import type { DayGroup, DayNote, Entry, ReviewOrder } from '../domain/types'
+import { useCopyFeedback } from './clipboard'
+
+const exportFormats = [
+  { format: 'markdown', copyLabel: '复制 Markdown', downloadLabel: '下载 Markdown', toText: dayNotesMarkdown },
+  { format: 'plain', copyLabel: '复制纯文本', downloadLabel: '下载纯文本', toText: dayNotesPlainText },
+] as const
+export type DayNotesDownloadFormat = (typeof exportFormats)[number]['format']
+
+const exportButtonClass = 'min-h-10 min-w-0 rounded-xl px-2 py-2 text-[14px] font-medium whitespace-normal break-all focus-visible:outline-2 focus-visible:outline-[#7ee2a8] disabled:cursor-not-allowed disabled:opacity-40'
 
 export interface DayNotesListOptions {
   dayNotes: readonly DayNote[]
   groups: readonly DayGroup<Entry>[]
   onSaveDayNote: (day: string, text: string) => string | null
+  onDownload: (content: string, format: DayNotesDownloadFormat) => void
   onCloseAll: () => void
   onJumpToDay: (dayKey: string) => void
 }
@@ -16,7 +26,9 @@ interface NoteEdit {
   error: string | null
 }
 
-export function useDayNotesList({ dayNotes, groups, onSaveDayNote, onCloseAll, onJumpToDay }: DayNotesListOptions) {
+export function useDayNotesList({
+  dayNotes, groups, onSaveDayNote, onDownload, onCloseAll, onJumpToDay,
+}: DayNotesListOptions) {
   const [order, setOrder] = useState<ReviewOrder>('newest')
   const [query, setQuery] = useState('')
   const [expandedDay, setExpandedDay] = useState<string | null>(null)
@@ -24,6 +36,20 @@ export function useDayNotesList({ dayNotes, groups, onSaveDayNote, onCloseAll, o
   const editInput = useRef<HTMLTextAreaElement>(null)
   const allRows = useMemo(() => getDayNoteRows(dayNotes, groups, order), [dayNotes, groups, order])
   const rows = useMemo(() => filterDayNoteRows(allRows, query), [allRows, query])
+  const { copy, feedback } = useCopyFeedback(2000)
+  // 查找、排序或保存改变列表后，不再显示旧列表的复制结果。
+  const copyKeys = useMemo(() => ({ markdown: Symbol(), plain: Symbol() }), [rows])
+  const exportActions = exportFormats.map(({ format, copyLabel, downloadLabel, toText }) => {
+    const key = copyKeys[format]
+    const copied = feedback?.key === key ? feedback.ok : null
+    return {
+      format, downloadLabel,
+      copyLabel: copied === null ? copyLabel : copied ? '已复制' : '复制失败，请重试',
+      copyFailed: copied === false,
+      copy: () => copy(toText(rows), key),
+      download: () => onDownload(toText(rows), format),
+    }
+  })
 
   // 只在打开编辑时聚焦，查找让同一行重新出现时不抢焦点。
   useEffect(() => {
@@ -68,12 +94,12 @@ export function useDayNotesList({ dayNotes, groups, onSaveDayNote, onCloseAll, o
 
   return {
     order, setOrder, query, setQuery, rows, hasNotes: allRows.length > 0,
-    expandedDay, select, startEdit, editor, onKeyDown,
+    expandedDay, select, startEdit, editor, onKeyDown, exportActions,
   }
 }
 
 export function DayNotesList({
-  order, setOrder, query, setQuery, rows, hasNotes, expandedDay, select, startEdit, editor,
+  order, setOrder, query, setQuery, rows, hasNotes, expandedDay, select, startEdit, editor, exportActions,
 }: ReturnType<typeof useDayNotesList>) {
   const input = useRef<HTMLInputElement>(null)
   const expandedRow = useRef<HTMLLIElement>(null)
@@ -188,6 +214,31 @@ export function DayNotesList({
           )
         })}
       </ul>
+      <div role="group" aria-label="复制或下载当前显示的备注" className="mt-3 grid min-w-0 shrink-0 grid-cols-2 gap-2">
+        {exportActions.map(action => (
+          <button
+            key={action.format}
+            type="button"
+            disabled={!rows.length}
+            aria-live="polite"
+            onClick={() => void action.copy()}
+            className={`${exportButtonClass} text-[#0b0b0c] ${action.copyFailed ? 'bg-[#e8b4b4]' : 'bg-[#7ee2a8]'}`}
+          >
+            {action.copyLabel}
+          </button>
+        ))}
+        {exportActions.map(action => (
+          <button
+            key={action.format}
+            type="button"
+            disabled={!rows.length}
+            onClick={action.download}
+            className={`${exportButtonClass} border border-[#2f4a3c] bg-[#14201a] text-[#7ee2a8]`}
+          >
+            {action.downloadLabel}
+          </button>
+        ))}
+      </div>
     </>
   )
 }

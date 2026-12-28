@@ -8,6 +8,7 @@ import { applyFilters, matchingDayNotes } from '../domain/search'
 import type { DayNote, Entry } from '../domain/types'
 import { useDayNotes } from '../state/useDayNotes'
 import { DAY_NOTES_STORAGE_KEY, loadDayNotes } from '../storage/dayNotes'
+import * as clipboard from './clipboard'
 import { DayNotesList, useDayNotesList, type DayNotesListOptions } from './DayNotesList'
 import { DayNotesSheet } from './DayNotesSheet'
 
@@ -33,6 +34,7 @@ function sheetProps(dayNotes = notes) {
   return {
     dayNotes, groups, dayNotesUnsaved: false,
     onSaveDayNote: vi.fn<DayNotesListOptions['onSaveDayNote']>(() => null),
+    onDownload: vi.fn<DayNotesListOptions['onDownload']>(),
     onClose: vi.fn(), onCloseAll: vi.fn(), onJumpToDay: vi.fn(),
   }
 }
@@ -108,6 +110,7 @@ const newest = ['2026-12-28', '2026-12-27', '2026-12-26', '2026-12-25']
 const hint = '这一天在当前时间线里没有记录'
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -281,6 +284,109 @@ describe('每日备注面板', () => {
     expect(html).toContain(longText)
     const open = renderList(sheetProps(), selectDay('2026-12-25'))
     expect(open).toMatch(/<p role="status"[^>]*min-w-0[^>]*>这一天在当前时间线里没有记录/)
+  })
+})
+
+describe('导出当前显示的每日备注', () => {
+  function exportButtons(html: string) {
+    const group = html.match(/<div[^>]*aria-label="复制或下载当前显示的备注"[^>]*>[\s\S]*?<\/div>/)?.[0]
+    return group?.match(/<button\b[^>]*>[^<]*<\/button>/g) ?? []
+  }
+
+  it('390px 窄屏下四个按钮分两列，按钮可收缩，文案可换行', () => {
+    const html = renderSheet()
+    expect(html).toMatch(/aria-label="复制或下载当前显示的备注"[^>]*grid min-w-0[^>]*grid-cols-2/)
+    const buttons = exportButtons(html)
+    expect(buttons.map(button => button.match(/>([^<]*)<\/button>/)?.[1])).toEqual([
+      '复制 Markdown', '复制纯文本', '下载 Markdown', '下载纯文本',
+    ])
+    for (const button of buttons) {
+      expect(button).toContain('min-w-0')
+      expect(button).toContain('whitespace-normal')
+      expect(button).toContain('break-all')
+      expect(button).not.toContain('disabled=""')
+    }
+  })
+
+  it('没有备注或查找无匹配时全部禁用，重新匹配到只有备注的日期时全部可用', () => {
+    const props = sheetProps()
+    for (const html of [renderSheet([]), renderList(props, search('无匹配'))]) {
+      expect(rows(html)).toHaveLength(0)
+      const buttons = exportButtons(html)
+      expect(buttons).toHaveLength(4)
+      for (const button of buttons) expect(button).toContain('disabled=""')
+    }
+    const hit = renderList(props, search('无匹配'), search('只有备注'))
+    expect(rowDays(hit)).toEqual([noteOnly])
+    const buttons = exportButtons(hit)
+    expect(buttons).toHaveLength(4)
+    for (const button of buttons) expect(button).not.toContain('disabled=""')
+  })
+
+  it('复制和下载使用查找、排序后的同一份预览，不写入草稿，也不关闭面板', async () => {
+    const props = sheetProps([
+      { day: today, text: '发布\r\n验收', updatedAt: now },
+      { day: '2026-12-27', text: '联调', updatedAt: now },
+      { day: noteOnly, text: '发布计划', updatedAt: now },
+    ])
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    vi.stubGlobal('window', { setTimeout: vi.fn(), clearTimeout: vi.fn() })
+    let actions!: List['exportActions']
+    const html = renderList(props, search('发布'), list => list.setOrder('oldest'),
+      editDay(today), changeDraft('未保存的草稿'), list => { actions = list.exportActions })
+    expect(rowDays(html)).toEqual([noteOnly, today])
+    for (const action of actions) {
+      await action.copy()
+      action.download()
+    }
+    const markdown = '# 每日备注\n\n- 2026-12-25 发布计划\n- 2026-12-28 发布 验收\n'
+    const plain = '每日备注\n\n2026-12-25 发布计划\n2026-12-28 发布 验收\n'
+    expect(writeText.mock.calls).toEqual([[markdown], [plain]])
+    expect(props.onDownload.mock.calls).toEqual([[markdown, 'markdown'], [plain, 'plain']])
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    expect(props.onClose).not.toHaveBeenCalled()
+    expect(props.onCloseAll).not.toHaveBeenCalled()
+  })
+
+  it('默认下载包含 0 条记录的日期，保存和清除后立即按当前查找结果更新', () => {
+    const { render, props } = setupSession([
+      { day: '2026-12-27', text: '联调计划', updatedAt: now },
+      { day: noteOnly, text: '联调准备', updatedAt: now },
+    ])
+    const downloadPlain: Step = list => list.exportActions[1]!.download()
+    const html = render(search('联调'), downloadPlain,
+      editDay(noteOnly), changeDraft('联调\n完成'), save, downloadPlain,
+      editDay('2026-12-27'), clear, downloadPlain,
+    )
+    expect(props.onDownload.mock.calls).toEqual([
+      ['每日备注\n\n2026-12-27 联调计划\n2026-12-25 联调准备\n', 'plain'],
+      ['每日备注\n\n2026-12-27 联调计划\n2026-12-25 联调 完成\n', 'plain'],
+      ['每日备注\n\n2026-12-25 联调 完成\n', 'plain'],
+    ])
+    expect(rowDays(html)).toEqual([noteOnly])
+  })
+
+  it.each([
+    { index: 0, ok: true, labels: ['已复制', '复制纯文本'] },
+    { index: 1, ok: false, labels: ['复制 Markdown', '复制失败，请重试'] },
+  ])('只在点击的按钮上反馈复制结果（成功为 $ok），切换排序后恢复', ({ index, ok, labels }) => {
+    let feedback: clipboard.CopyFeedback | null = null
+    vi.spyOn(clipboard, 'useCopyFeedback').mockImplementation(() => ({
+      feedback,
+      copy: async (text, key = text) => { feedback = { key, ok } },
+    }))
+    const click: Step = list => { void list.exportActions[index]!.copy() }
+    const clicked = exportButtons(renderList(sheetProps(), click))
+    for (const [i, label] of labels.entries()) {
+      expect(clicked[i]).toContain(`>${label}</button>`)
+    }
+    expect(clicked[2]).toContain('>下载 Markdown</button>')
+    expect(clicked[3]).toContain('>下载纯文本</button>')
+
+    const buttons = exportButtons(renderList(sheetProps(), click, list => list.setOrder('oldest')))
+    expect(buttons[0]).toContain('>复制 Markdown</button>')
+    expect(buttons[1]).toContain('>复制纯文本</button>')
   })
 })
 

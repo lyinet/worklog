@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { filterDayNoteRows, getDayNoteRows, mergeDayNotes, singleLineNote, storedDayNote, updateDayNote } from './dayNotes'
+import {
+  dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows,
+  mergeDayNotes, singleLineNote, storedDayNote, updateDayNote,
+} from './dayNotes'
 import { groupByDay } from './grouping'
 import { applyFilters, matchingDayNotes, type SearchFilters } from './search'
 import type { DayNote, Entry } from './types'
@@ -124,6 +127,40 @@ describe('每日备注总览', () => {
     expect(getDayNoteRows(notes, groups, 'oldest')).toEqual([...newest].reverse())
     expect(groups.map(group => group.key)).toEqual(['2026-12-31', '2027-01-01', '2027-01-02'])
     expect(getDayNoteRows([], groups)).toEqual([])
+  })
+
+  it('默认从新到旧导出最新单行预览，包含只有备注的日期，不附加条数和提示', () => {
+    const now = new Date(2026, 11, 28, 23, 55).getTime()
+    const rows = Object.freeze(getDayNoteRows([
+      { ...local, text: '旧版', updatedAt: 1 },
+      { ...local, day: '2026-12-27', text: '只有备注\n#计划' },
+      { ...local, text: '  发布\r\n\n验收\u2028完成\u2029复盘  ' },
+    ], groupByDay([entry('发布', now)], now)))
+    expect(rows.map(row => row.count)).toEqual([1, null])
+    expect(dayNotesMarkdown(rows)).toBe(
+      '# 每日备注\n\n- 2026-12-28 发布 验收 完成 复盘\n- 2026-12-27 只有备注 #计划\n',
+    )
+    expect(dayNotesPlainText(rows)).toBe(
+      '每日备注\n\n2026-12-28 发布 验收 完成 复盘\n2026-12-27 只有备注 #计划\n',
+    )
+  })
+
+  it('从早到晚查找后，两种格式都只按原顺序导出匹配的日期', () => {
+    const rows = getDayNoteRows([
+      { ...local, text: '联调\n验收' },
+      { ...local, day: '2026-12-27', text: '未发布' },
+      { ...local, day: '2026-12-26', text: '前端联调' },
+    ], [], 'oldest')
+    const matches = filterDayNoteRows(rows, ' 联调 ')
+    expect(dayNotesMarkdown(matches)).toBe('# 每日备注\n\n- 2026-12-26 前端联调\n- 2026-12-28 联调 验收\n')
+    expect(dayNotesPlainText(matches)).toBe('每日备注\n\n2026-12-26 前端联调\n2026-12-28 联调 验收\n')
+  })
+
+  it('查找无匹配时没有可导出的内容', () => {
+    const rows = filterDayNoteRows(getDayNoteRows([local], []), '未命中')
+    expect(rows).toEqual([])
+    expect(dayNotesMarkdown(rows)).toBe('')
+    expect(dayNotesPlainText(rows)).toBe('')
   })
 
   it('搜索、标签和日期筛选只影响可见条数，备注命中的空分组仍有跳转目标', () => {

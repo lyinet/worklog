@@ -21,6 +21,7 @@ import type { ImportFeedback } from '../state/useImportUndo'
 import { BackupImportPreview } from './BackupImportPreview'
 import { BackupImportResult } from './BackupImportResult'
 import { CaptureNotificationSetting } from './CaptureNotificationSetting'
+import type { DayNotesDownloadFormat } from './DayNotesList'
 import { DayNotesSheet } from './DayNotesSheet'
 import { SummarySheet, type SummaryDownloadFormat } from './SummarySheet'
 import { SnippetManagerSheet, type SnippetManagerSheetProps } from './SnippetManagerSheet'
@@ -114,6 +115,15 @@ export function jsonBackupFilename(filtered: boolean, date = new Date()): string
 
 export function plainTextFilename(filtered: boolean, date = new Date()): string {
   return `worklog-${filtered ? '筛选-' : ''}${minuteStamp(date)}.txt`
+}
+
+export function dayNotesDownload(format: DayNotesDownloadFormat, content: string, date = new Date()) {
+  const markdown = format === 'markdown'
+  return {
+    filename: `每日备注-${minuteStamp(date)}.${markdown ? 'md' : 'txt'}`,
+    content,
+    mime: markdown ? 'text/markdown' : 'text/plain',
+  }
 }
 
 export function summaryDownload(format: SummaryDownloadFormat, content: string, date = new Date()) {
@@ -267,6 +277,10 @@ export function MenuSheet({
         dayNotes={dayNotes}
         dayNotesUnsaved={dayNotesUnsaved}
         onSaveDayNote={onSaveDayNote}
+        onDownload={(content, format) => {
+          const file = dayNotesDownload(format, content)
+          downloadFile(file.filename, file.content, file.mime)
+        }}
         groups={groups}
         onClose={closeSheet}
         onCloseAll={() => {
