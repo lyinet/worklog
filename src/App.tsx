@@ -156,7 +156,7 @@ export default function App() {
         )}
       </main>
 
-      <CaptureBar onAdd={add} inputRef={captureInputRef} />
+      <CaptureBar entries={entries} onAdd={add} inputRef={captureInputRef} />
 
       <UndoBar pending={pendingRemoval} onUndo={() => void undoRemove()} />
 
