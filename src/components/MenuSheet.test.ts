@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { toFilteredPlainText, toJSON, toPlainText } from '../domain/export'
 import { EMPTY_FILTERS } from '../domain/search'
+import { createSummary, summaryToPlainText } from '../domain/summary'
 import type { Entry } from '../domain/types'
 import {
   clearConfirmationText,
@@ -12,6 +13,7 @@ import {
   MenuSheet,
   plainTextDownload,
   plainTextFilename,
+  summaryDownload,
 } from './MenuSheet'
 
 function renderMenu(filters = EMPTY_FILTERS, filtered: readonly Entry[] = [], entries: readonly Entry[] = []) {
@@ -144,6 +146,52 @@ it('纯文本文件名按筛选状态区分并沿用本地分钟时间戳', () =
   const date = new Date(2026, 0, 2, 3, 4)
   expect(plainTextFilename(false, date)).toBe('worklog-20260102-0304.txt')
   expect(plainTextFilename(true, date)).toBe('worklog-筛选-20260102-0304.txt')
+})
+
+it('周报下载按格式设置文件名和 MIME，保留原文和本地分钟时间戳', () => {
+  const date = new Date(2026, 0, 2, 3, 4)
+  const plain = '工作周报\n这段时间没有记录。\n'
+  const markdown = '# 工作周报\n\n这段时间没有记录。\n'
+  expect(summaryDownload('plain', plain, date)).toEqual({
+    filename: '工作周报-20260102-0304.txt',
+    content: plain,
+    mime: 'text/plain',
+  })
+  expect(summaryDownload('markdown', markdown, date)).toEqual({
+    filename: '工作周报-20260102-0304.md',
+    content: markdown,
+    mime: 'text/markdown',
+  })
+})
+
+it('下载周报纯文本保留多行原文与标签，不添加 Markdown 标题和列表前缀', () => {
+  const createdAt = new Date(2026, 0, 31, 9, 5).getTime()
+  const text = '完成联调 #开发\n  补充回归测试 #测试'
+  const summary = createSummary([
+    { id: 'both', text, tags: ['开发', '测试'], createdAt, updatedAt: createdAt },
+  ], { start: '2026-01-26', end: '2026-02-01' })
+  const plain = summaryToPlainText(summary)
+  const file = summaryDownload('plain', plain, new Date(2026, 0, 31, 23, 59))
+
+  expect(file.filename).toBe('工作周报-20260131-2359.txt')
+  expect(file.content).toBe(plain)
+  expect(file.content).toContain(text)
+  expect(file.content).toContain('\n#开发\n')
+  expect(file.content).toContain('\n#测试\n')
+  expect(file.content).not.toMatch(/^(?:#{1,6}|-) /m)
+})
+
+it('月初下载空周报保留纯文本内容并按本地分钟命名', () => {
+  const summary = createSummary([], { start: '2026-01-26', end: '2026-02-01' })
+  const plain = summaryToPlainText(summary)
+  const file = summaryDownload('plain', plain, new Date(2026, 1, 1, 0, 5))
+
+  expect(file).toEqual({
+    filename: '工作周报-20260201-0005.txt',
+    content: plain,
+    mime: 'text/plain',
+  })
+  expect(file.content).toContain('这段时间没有记录。')
 })
 
 it('纯文本下载按选择返回对应内容和文件名', () => {

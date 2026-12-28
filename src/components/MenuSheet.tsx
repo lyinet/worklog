@@ -16,7 +16,7 @@ import type { ImportFeedback } from '../state/useImportUndo'
 import { BackupImportPreview } from './BackupImportPreview'
 import { BackupImportResult } from './BackupImportResult'
 import { CaptureNotificationSetting } from './CaptureNotificationSetting'
-import { SummarySheet } from './SummarySheet'
+import { SummarySheet, type SummaryDownloadFormat } from './SummarySheet'
 import { SnippetManagerSheet, type SnippetManagerSheetProps } from './SnippetManagerSheet'
 import { TagManagerSheet, type TagManagerSheetProps } from './TagManagerSheet'
 
@@ -103,6 +103,15 @@ export function jsonBackupFilename(filtered: boolean, date = new Date()): string
 
 export function plainTextFilename(filtered: boolean, date = new Date()): string {
   return `worklog-${filtered ? '筛选-' : ''}${minuteStamp(date)}.txt`
+}
+
+export function summaryDownload(format: SummaryDownloadFormat, content: string, date = new Date()) {
+  const markdown = format === 'markdown'
+  return {
+    filename: `工作周报-${minuteStamp(date)}.${markdown ? 'md' : 'txt'}`,
+    content,
+    mime: markdown ? 'text/markdown' : 'text/plain',
+  }
 }
 
 interface PlainTextDownloadOptions {
@@ -216,8 +225,9 @@ export function MenuSheet({
       <SummarySheet
         entries={entries}
         onClose={closeSheet}
-        onDownload={(markdown) => {
-          downloadFile('工作周报-' + minuteStamp() + '.md', markdown, 'text/markdown')
+        onDownload={(content, format) => {
+          const file = summaryDownload(format, content)
+          downloadFile(file.filename, file.content, file.mime)
           setSheet(null)
           onClose()
         }}

@@ -28,13 +28,13 @@ function renderSummarySheet(
 }
 
 function exportButtons(html: string) {
-  const buttons = [...html.matchAll(/<button\b[^>]*>(复制 Markdown|复制纯文本|下载 Markdown)<\/button>/g)]
-  expect(buttons.map(([, label]) => label)).toEqual(['复制 Markdown', '复制纯文本', '下载 Markdown'])
+  const buttons = [...html.matchAll(/<button\b[^>]*>(复制 Markdown|复制纯文本|下载 Markdown|下载纯文本)<\/button>/g)]
+  expect(buttons.map(([, label]) => label)).toEqual(['复制 Markdown', '复制纯文本', '下载 Markdown', '下载纯文本'])
   return buttons.map(([button]) => button)
 }
 
 describe('SummarySheet', () => {
-  it('初始显示两种复制和下载操作，复制按钮没有成功或失败反馈', () => {
+  it('初始按顺序显示两个复制和两个下载按钮，复制按钮没有成功或失败反馈', () => {
     const html = renderSummarySheet()
     const buttons = exportButtons(html)
     for (const button of buttons) expect(button).not.toContain('disabled=""')
@@ -44,13 +44,23 @@ describe('SummarySheet', () => {
     expect(html).not.toMatch(/已复制|复制失败/)
   })
 
+  it('两个下载按钮样式一致且都不跨列', () => {
+    const [markdownClass, plainClass] = exportButtons(renderSummarySheet())
+      .slice(2)
+      .map((button) => button.match(/class="([^"]+)"/)?.[1])
+
+    expect(markdownClass).toContain('bg-[#14201a]')
+    expect(markdownClass).not.toContain('col-span-2')
+    expect(plainClass).toBe(markdownClass)
+  })
+
   it('有效范围内没有记录时仍可复制和下载空周报', () => {
     const html = renderSummarySheet([], 'any', [])
     expect(html).toContain('这段时间没有记录，仍可导出空周报。')
     for (const button of exportButtons(html)) expect(button).not.toContain('disabled=""')
   })
 
-  it('日期倒置时禁用两种复制和下载操作', () => {
+  it('日期倒置时禁用全部四个复制和下载按钮', () => {
     const range = vi.spyOn(summary, 'summaryRange').mockReturnValueOnce({
       start: '2026-11-16', end: '2026-11-10',
     })

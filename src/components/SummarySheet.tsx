@@ -16,10 +16,12 @@ import {
 import type { SummaryPreset, SummaryRange, SummaryTagMatchMode } from '../domain/summary'
 import { useCopyFeedback } from './clipboard'
 
+export type SummaryDownloadFormat = 'markdown' | 'plain'
+
 interface SummarySheetProps {
   entries: readonly Entry[]
   onClose: () => void
-  onDownload: (markdown: string) => void
+  onDownload: (content: string, format: SummaryDownloadFormat) => void
   initialSelectedTags?: readonly string[]
   initialTagMatchMode?: SummaryTagMatchMode
 }
@@ -30,6 +32,8 @@ const PRESETS: { value: SummaryPreset; label: string }[] = [
   { value: 'recent7', label: '最近 7 天' },
   { value: 'thisMonth', label: '本月' },
 ]
+
+const DOWNLOAD_BUTTON_CLASS = 'rounded-xl border border-[#2f4a3c] bg-[#14201a] py-3 text-[14px] font-medium text-[#7ee2a8] disabled:opacity-40'
 
 export function SummarySheet({
   entries,
@@ -211,10 +215,20 @@ export function SummarySheet({
           <button
             type="button"
             disabled={!summary}
-            onClick={() => onDownload(markdown)}
-            className="col-span-2 rounded-xl border border-[#2f4a3c] bg-[#14201a] py-3 text-[14px] font-medium text-[#7ee2a8] disabled:opacity-40"
+            onClick={() => onDownload(markdown, 'markdown')}
+            className={DOWNLOAD_BUTTON_CLASS}
           >
             下载 Markdown
+          </button>
+          <button
+            type="button"
+            disabled={!summary}
+            onClick={() => {
+              if (summary) onDownload(summaryToPlainText(summary), 'plain')
+            }}
+            className={DOWNLOAD_BUTTON_CLASS}
+          >
+            下载纯文本
           </button>
         </div>
 
