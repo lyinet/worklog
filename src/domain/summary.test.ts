@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { applyFilters } from './search'
 import type { DayGroup, Entry } from './types'
 import {
   collectSummaryTags,
   createSummary,
   dayToMarkdown,
+  formatSearchResultsMarkdown,
   isSummaryRangeValid,
   summaryBody,
   summaryRange,
@@ -362,6 +364,114 @@ describe('dayToMarkdown', () => {
 
   it('空记录天显示说明', () => {
     expect(dayToMarkdown(day)).toBe('# 工作日报 · 11月14日 周六\n\n当天没有记录。\n')
+  })
+})
+
+describe('formatSearchResultsMarkdown', () => {
+  it('未筛选时输出全部可见记录，按天、按时间倒序且不修改输入', () => {
+    const entries = [
+      entry('早', '2026-12-27T09:05:00'),
+      entry('前一天', '2026-12-26T18:00:00'),
+      entry('晚', '2026-12-27T17:30:00'),
+      entry('同时', '2026-12-27T17:30:00'),
+    ]
+    const expected = [
+      '## 2026-12-27', '',
+      '- 17:30 晚',
+      '- 17:30 同时',
+      '- 09:05 早', '',
+      '## 2026-12-26', '',
+      '- 18:00 前一天', '',
+    ].join('\n')
+    expect(formatSearchResultsMarkdown(entries)).toBe(expected)
+    expect(formatSearchResultsMarkdown(entries, {
+      query: '   ', tag: null, dateRange: 'all', pinnedOnly: false,
+    })).toBe(expected)
+    expect(entries.map((item) => item.id)).toEqual(['早', '前一天', '晚', '同时'])
+  })
+
+  it('本地午夜前后一分钟分属两天', () => {
+    const entries = [
+      entry('昨晚', '2026-12-26T23:59:00'),
+      entry('凌晨', '2026-12-27T00:00:00'),
+    ]
+    expect(formatSearchResultsMarkdown(entries)).toBe(
+      '## 2026-12-27\n\n- 00:00 凌晨\n\n## 2026-12-26\n\n- 23:59 昨晚\n',
+    )
+  })
+
+  it('置顶记录只在所属日期的原时间位置出现一次，不加标记', () => {
+    const entries = [
+      { ...entry('置顶项', '2026-12-26T12:00:00'), pinned: true },
+      entry('今天', '2026-12-27T09:00:00'),
+      entry('普通项', '2026-12-26T14:00:00'),
+    ]
+    expect(formatSearchResultsMarkdown(entries)).toBe(
+      '## 2026-12-27\n\n- 09:00 今天\n\n## 2026-12-26\n\n- 14:00 普通项\n- 12:00 置顶项\n',
+    )
+  })
+
+  it('在首行列出组合筛选与可见条数', () => {
+    const entries = [
+      { ...entry('联调 #api', '2026-12-03T09:15:00', ['api']), pinned: true },
+      { ...entry('完成联调 #api', '2026-12-03T16:20:00', ['api']), pinned: true },
+      entry('未置顶的联调 #api', '2026-12-03T18:00:00', ['api']),
+      { ...entry('昨天联调 #api', '2026-12-02T19:00:00', ['api']), pinned: true },
+    ]
+    const filters = { pinnedOnly: true, dayKey: '2026-12-03', tag: 'api', query: ' 联调 ' }
+    expect(formatSearchResultsMarkdown(applyFilters(entries, filters), filters)).toBe([
+      '筛选：关键词 "联调" · #api · 2026-12-03 · 仅看置顶 · 共 2 条', '',
+      '## 2026-12-03', '',
+      '- 16:20 完成联调 #api', '- 09:15 联调 #api', '',
+    ].join('\n'))
+  })
+
+  it.each([
+    ['today', '今天'], ['thisWeek', '本周'], ['thisMonth', '本月'],
+  ] as const)('说明 %s 时间范围，不按当前时间重新筛选', (dateRange, label) => {
+    const entries = [entry('记录', '2026-12-01T09:15:00')]
+    expect(formatSearchResultsMarkdown(entries, { query: '', tag: null, dateRange })).toBe(
+      `筛选：${label} · 共 1 条\n\n## 2026-12-01\n\n- 09:15 记录\n`,
+    )
+  })
+
+  it('多行正文的每个续行都缩进两格，保留换行和原始缩进', () => {
+    const entries = [entry('首行\r\n- 第二行\n  第三行', '2026-12-27T08:00:00')]
+    expect(formatSearchResultsMarkdown(entries)).toBe(
+      '## 2026-12-27\n\n- 08:00 首行\r\n  - 第二行\n    第三行\n',
+    )
+  })
+
+  it('首尾空行、段落和单独的回车都保留在同一列表项内', () => {
+    const entries = [
+      entry('多行', '2026-12-27T10:30:00', [], '\r\n开头\r\n\r\n## 小标题\r- 子项\n\n'),
+      entry('下一条', '2026-12-27T09:00:00'),
+    ]
+    expect(formatSearchResultsMarkdown(entries)).toBe(
+      '## 2026-12-27\n\n- 10:30 \r\n  开头\r\n  \r\n  ## 小标题\r  - 子项\n  \n  \n- 09:00 下一条\n',
+    )
+  })
+
+  it.each([
+    ['', '（无正文）'],
+    ['\n', '\n  （无正文）'],
+    ['\r\n\r\n', '\r\n  \r\n  （无正文）'],
+    [' \t ', ' \t （无正文）'],
+    [' \t\n \r\n', ' \t\n   \r\n  （无正文）'],
+  ])('空白正文 %j 保留空白且无正文提示仍在列表项中', (text, body) => {
+    const entries = [entry('空白', '2026-12-27T08:05:00', [], text)]
+    expect(formatSearchResultsMarkdown(entries)).toBe('## 2026-12-27\n\n- 08:05 ' + body + '\n')
+  })
+
+  it('不存在的日期不会顺延到三月，也不生成筛选说明', () => {
+    const filters = { query: '', tag: null, dayKey: '2026-02-30' }
+    const entries = [entry('三月', '2026-03-02T10:00:00')]
+    expect(formatSearchResultsMarkdown(applyFilters(entries, filters), filters)).toBe('')
+  })
+
+  it('空列表返回空字符串，即使有筛选条件也不输出说明', () => {
+    expect(formatSearchResultsMarkdown([])).toBe('')
+    expect(formatSearchResultsMarkdown([], { query: '未命中', tag: null })).toBe('')
   })
 })
 

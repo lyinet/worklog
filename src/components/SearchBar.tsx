@@ -1,5 +1,8 @@
-import type { Ref } from 'react'
+import { useMemo, type Ref } from 'react'
 import type { SearchFilters } from '../domain/search'
+import { formatSearchResultsMarkdown } from '../domain/summary'
+import type { Entry } from '../domain/types'
+import { useCopyFeedback, type CopyFeedback } from './clipboard'
 
 const DATE_RANGES = [
   ['all', '全部'],
@@ -20,12 +23,17 @@ function revealTag(button: HTMLButtonElement | null) {
   button?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
+export function searchCopyLabel(feedback: CopyFeedback | null, key: symbol): string {
+  if (feedback?.key !== key) return '复制结果'
+  return feedback.ok ? '已复制' : '复制失败'
+}
+
 interface SearchBarProps {
   inputRef: Ref<HTMLInputElement>
   filters: SearchFilters
   onChange: (changes: Partial<SearchFilters>) => void
   tags: { tag: string; count: number }[]
-  matchCount: number
+  entries: readonly Entry[]
   totalCount: number
   hasActiveFilter: boolean
   onClearFilters: () => void
@@ -36,12 +44,17 @@ export function SearchBar({
   filters,
   onChange,
   tags,
-  matchCount,
+  entries,
   totalCount,
   hasActiveFilter,
   onClearFilters,
 }: SearchBarProps) {
   const { query, tag: activeTag, dateRange = 'all', dayKey, pinnedOnly = false } = filters
+  const { copy, feedback } = useCopyFeedback(1800)
+  // 切回相同条件也不复用之前的反馈，包括迟到的剪贴板写入结果。
+  const copyKey = useMemo(() => Symbol(), [entries, filters])
+  const copyLabel = searchCopyLabel(feedback, copyKey)
+  const matchCount = entries.length
   return (
     <div className="px-4 pb-2">
       <div className="flex items-center gap-2 rounded-xl border border-[#232326] bg-[#131315] pr-1 pl-3 focus-within:border-[#3a3a40]">
@@ -65,12 +78,26 @@ export function SearchBar({
               type="button"
               aria-label="清空全部筛选"
               onClick={onClearFilters}
-              className="shrink-0 px-2 py-2 text-[13px] text-[#7ee2a8]"
+              className="shrink-0 whitespace-nowrap px-2 py-2 text-[13px] text-[#7ee2a8]"
             >
               清空
             </button>
           </>
         )}
+        <button
+          type="button"
+          aria-label="复制结果为 Markdown"
+          disabled={matchCount === 0}
+          onClick={() => void copy(formatSearchResultsMarkdown(entries, filters), copyKey)}
+          className={`h-9 w-16 shrink-0 rounded-lg whitespace-nowrap text-[13px] active:bg-[#14201a] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8] disabled:opacity-40 ${
+            copyLabel === '复制失败' ? 'text-[#e8b4b4]' : 'text-[#7ee2a8]'
+          }`}
+        >
+          {copyLabel}
+        </button>
+        <span className="sr-only" aria-live="polite" aria-atomic="true">
+          {copyLabel === '复制结果' ? '' : copyLabel}
+        </span>
       </div>
       <div className="mt-2 flex max-w-sm gap-1.5">
         <div role="group" aria-label="按时间筛选" className="grid flex-1 grid-cols-4 gap-1.5">

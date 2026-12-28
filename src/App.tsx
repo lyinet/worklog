@@ -119,7 +119,7 @@ export default function App() {
           filters={filters}
           onChange={updateFilters}
           tags={summary.tags}
-          matchCount={filtered.length}
+          entries={filtered}
           totalCount={summary.total}
           hasActiveFilter={hasFilter}
           onClearFilters={clearFilters}

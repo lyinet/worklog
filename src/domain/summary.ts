@@ -1,4 +1,5 @@
 import type { DayGroup, Entry } from './types'
+import type { SearchDateRange, SearchFilters } from './search'
 import { groupByDay } from './grouping'
 import { normalizeTag } from './tags'
 import { dayKey, formatClock, startOfDay } from './time'
@@ -145,7 +146,7 @@ export function summaryBody(text: string): string {
 }
 
 function timedBody(entry: Entry, text = entry.text): string {
-  const body = summaryBody(text).replace(/(\r?\n)/g, '$1  ')
+  const body = summaryBody(text).replace(/(\r\n?|\n)/g, '$1  ')
   return formatClock(entry.createdAt) + ' ' + body
 }
 
@@ -157,6 +158,41 @@ export function dayToMarkdown(group: DayGroup<Entry>): string {
     lines.push('- ' + timedBody(entry, entry.text.trim() ? entry.text : ''))
   }
   return lines.join('\n') + '\n'
+}
+
+const RANGE_LABELS: Record<Exclude<SearchDateRange, 'all'>, string> = {
+  today: '今天',
+  thisWeek: '本周',
+  thisMonth: '本月',
+}
+
+/** 由调用方提供可见结果，筛选条件仅用于说明。 */
+export function formatSearchResultsMarkdown(
+  entries: readonly Entry[],
+  filters?: SearchFilters,
+): string {
+  if (!entries.length) return ''
+
+  const lines: string[] = []
+  if (filters) {
+    const { query, tag, dateRange = 'all', dayKey: exactDay, pinnedOnly } = filters
+    const conditions: string[] = []
+    if (query.trim()) conditions.push('关键词 ' + JSON.stringify(query.trim()))
+    if (tag) conditions.push('#' + tag)
+    if (dateRange !== 'all') conditions.push(RANGE_LABELS[dateRange])
+    if (exactDay !== undefined) conditions.push(exactDay)
+    if (pinnedOnly) conditions.push('仅看置顶')
+    if (conditions.length) {
+      lines.push(`筛选：${conditions.join(' · ')} · 共 ${entries.length} 条`, '')
+    }
+  }
+
+  for (const group of groupByDay(entries)) {
+    lines.push('## ' + group.key, '')
+    for (const entry of group.entries) lines.push('- ' + timedBody(entry))
+    lines.push('')
+  }
+  return lines.join('\n')
 }
 
 export function summaryStatsLine(summary: WorkSummary): string {

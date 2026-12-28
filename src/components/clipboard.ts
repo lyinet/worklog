@@ -33,8 +33,13 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
+export interface CopyFeedback {
+  key: string | symbol
+  ok: boolean
+}
+
 export function useCopyFeedback(duration: number) {
-  const [feedback, setFeedback] = useState<{ key: string; ok: boolean } | null>(null)
+  const [feedback, setFeedback] = useState<CopyFeedback | null>(null)
   const latest = useRef(0)
   const timer = useRef<number>(undefined)
 
@@ -43,7 +48,7 @@ export function useCopyFeedback(duration: number) {
     window.clearTimeout(timer.current)
   }, [])
 
-  async function copy(text: string, key = text) {
+  async function copy(text: string, key: CopyFeedback['key'] = text) {
     const request = ++latest.current
     window.clearTimeout(timer.current)
     setFeedback(null)
