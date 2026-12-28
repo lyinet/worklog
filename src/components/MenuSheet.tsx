@@ -3,7 +3,9 @@ import type { Entry } from '../domain/types'
 import { toJSON, toMarkdown } from '../domain/export'
 import type { BackupImportSummary } from '../state/importBackup'
 import type { UseEntries } from '../state/useEntries'
+import type { ImportFeedback } from '../state/useImportUndo'
 import { BackupImportPreview } from './BackupImportPreview'
+import { BackupImportResult } from './BackupImportResult'
 import { CaptureNotificationSetting } from './CaptureNotificationSetting'
 import { SummarySheet } from './SummarySheet'
 import { SnippetManagerSheet, type SnippetManagerSheetProps } from './SnippetManagerSheet'
@@ -18,6 +20,8 @@ interface MenuSheetProps {
   onOpenStats: () => void
   onPreviewBackup: UseEntries['previewBackup']
   onImportBackup: UseEntries['importBackup']
+  importFeedback: ImportFeedback | null
+  onUndoImport: () => void
   onRenameTag: TagManagerSheetProps['onRenameTag']
   onAddSnippet: SnippetManagerSheetProps['onAdd']
   onUpdateSnippet: SnippetManagerSheetProps['onUpdate']
@@ -78,6 +82,8 @@ export function MenuSheet({
   onOpenStats,
   onPreviewBackup,
   onImportBackup,
+  importFeedback,
+  onUndoImport,
   onRenameTag,
   onAddSnippet,
   onUpdateSnippet,
@@ -89,6 +95,7 @@ export function MenuSheet({
   const [sheet, setSheet] = useState<'summary' | 'tags' | 'snippets' | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const importButton = useRef<HTMLButtonElement>(null)
+  const importSection = useRef<HTMLDivElement>(null)
   const tagManagerButton = useRef<HTMLButtonElement>(null)
   const snippetManagerButton = useRef<HTMLButtonElement>(null)
 
@@ -148,9 +155,15 @@ export function MenuSheet({
     const result = await nextImportResult(importResult, action, { onPreviewBackup, onImportBackup })
     // 读文件期间可能已关闭菜单或切到其他面板，不在下次打开时弹出旧预览。
     if (fileRef.current === input) {
-      setImportResult(result)
+      // 成功结果由 App 与底部提示条共用，菜单不额外持有可能过期的快照。
+      setImportResult(result?.kind === 'ok' ? null : result)
       // 读取期间按钮被禁用，原生对话框无法自动把焦点还给它。
-      if (result?.kind !== 'preview') requestAnimationFrame(() => importButton.current?.focus())
+      if (result?.kind !== 'preview') {
+        requestAnimationFrame(() => {
+          importButton.current?.focus()
+          if (result?.kind === 'ok') importSection.current?.scrollIntoView({ block: 'nearest' })
+        })
+      }
     }
     setImporting(false)
   }
@@ -230,12 +243,12 @@ export function MenuSheet({
             <span className="text-[12px] text-[#5d5d64]">记录 · 常用片段</span>
           </button>
 
-          <div className="rounded-xl border border-[#232326] p-3">
+          <div ref={importSection} className="rounded-xl border border-[#232326] p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[15px] text-[#e6e6e8]">从 JSON 备份恢复</span>
               <button
                 ref={importButton}
-                disabled={importing}
+                disabled={importing || (importFeedback?.kind === 'imported' && importFeedback.busy)}
                 onClick={() => fileRef.current?.click()}
                 className="shrink-0 rounded-lg border border-[#2f4a3c] bg-[#14201a] px-3 py-2 text-[13px] font-medium text-[#7ee2a8] disabled:opacity-40"
               >
@@ -265,18 +278,8 @@ export function MenuSheet({
                 onConfirm={() => void handleImport('confirm')}
               />
             )}
-            {importResult?.kind === 'ok' && (
-              <p role="status" data-testid="import-result" className="mt-2 rounded-lg bg-[#14201a] px-3 py-2 text-[13px] text-[#7ee2a8]">
-                导入完成 · 新增 {importResult.summary.added} 条 · 更新 {importResult.summary.updated} 条 · 跳过{' '}
-                {importResult.summary.skipped} 条
-                {importResult.summary.snippets?.status === 'failed' ? (
-                  <span className="block text-[#e8b4b4]">常用片段保存失败，本机片段未变</span>
-                ) : importResult.summary.snippets && (
-                  <span className="block">
-                    片段新增 {importResult.summary.snippets.added} 条 · 更新 {importResult.summary.snippets.updated} 条
-                  </span>
-                )}
-              </p>
+            {!importResult && !importing && importFeedback && (
+              <BackupImportResult feedback={importFeedback} onUndo={onUndoImport} />
             )}
             {importResult?.kind === 'error' && (
               <p role="alert" data-testid="import-result" className="mt-2 break-words rounded-lg bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">

@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { Entry } from '../domain/types'
-import type { EntryStore } from './types'
+import type { EntryChanges, EntryStore } from './types'
 
 interface WorklogDB extends DBSchema {
   entries: {
@@ -38,17 +38,28 @@ export class IndexedDBStore implements EntryStore {
 
   async putMany(entries: Entry[]): Promise<void> {
     if (!entries.length) return
+    await this.applyChanges({ writes: entries })
+  }
+
+  async applyChanges<T extends EntryChanges>(plan: T | ((all: Entry[]) => T)): Promise<T> {
     const tx = (await db()).transaction('entries', 'readwrite')
-    const writes: Promise<string>[] = []
+    const writes: Promise<unknown>[] = []
     try {
-      for (const entry of entries) writes.push(tx.store.put(entry))
+      const changes = typeof plan === 'function' ? plan(await tx.store.getAll()) : plan
+      for (const entry of changes.writes) writes.push(tx.store.put(entry))
+      for (const id of changes.deletes ?? []) writes.push(tx.store.delete(id))
+      await Promise.all([...writes, tx.done])
+      return changes
     } catch (cause) {
-      // 例如结构化克隆同步抛错时，先前排入的请求不会自动回滚。
-      tx.abort()
+      // 同步抛错时撤销已排入的写入。请求失败时事务可能已自行中止，保留原始错误。
+      try {
+        tx.abort()
+      } catch {
+        // 已结束的事务无法再次 abort。
+      }
       await Promise.allSettled([...writes, tx.done])
       throw cause
     }
-    await Promise.all([...writes, tx.done])
   }
 
   async delete(id: string): Promise<void> {

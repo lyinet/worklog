@@ -1,0 +1,51 @@
+import type { ImportFeedback } from '../state/useImportUndo'
+
+interface BackupImportResultProps {
+  feedback: ImportFeedback
+  onUndo: () => void
+  compact?: boolean
+}
+
+export function BackupImportResult({ feedback, onUndo, compact = false }: BackupImportResultProps) {
+  const summary = feedback.kind === 'imported' ? feedback.summary : null
+  const busy = feedback.kind === 'imported' && feedback.busy
+  if (compact && summary && !summary.undo) return null
+
+  return (
+    <div
+      role="status"
+      data-testid="import-result"
+      className={compact
+        ? 'animate-undo-in pointer-events-auto flex w-full max-w-[420px] items-center gap-3 rounded-2xl border border-[#303036] bg-[#1b1b1f] px-3 py-2.5 text-[13px] text-[#e6e6e8] shadow-xl'
+        : 'mt-2 rounded-lg bg-[#14201a] px-3 py-2 text-[13px] text-[#7ee2a8]'}
+    >
+      {feedback.kind === 'result' ? (
+        <p className="break-words leading-5">{feedback.message}</p>
+      ) : compact ? (
+        <p className="flex-1">备份已导入</p>
+      ) : (
+        <p>
+          导入完成 · 新增 {feedback.summary.added} 条 · 更新 {feedback.summary.updated} 条 · 跳过{' '}
+          {feedback.summary.skipped} 条
+          {feedback.summary.snippets?.status === 'failed' ? (
+            <span className="block text-[#e8b4b4]">常用片段保存失败，本机片段未变</span>
+          ) : feedback.summary.snippets && (
+            <span className="block">
+              片段新增 {feedback.summary.snippets.added} 条 · 更新 {feedback.summary.snippets.updated} 条
+            </span>
+          )}
+        </p>
+      )}
+      {summary?.undo && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onUndo}
+          className={`shrink-0 rounded-xl bg-[#7ee2a8] px-4 py-2.5 font-semibold text-[#0b0b0c] disabled:opacity-50 ${compact ? '' : 'mt-2'}`}
+        >
+          {busy ? '撤回中…' : '撤回本次导入'}
+        </button>
+      )}
+    </div>
+  )
+}

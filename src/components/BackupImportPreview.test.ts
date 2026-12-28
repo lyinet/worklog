@@ -5,10 +5,12 @@ import { backupDiff } from '../domain/backupDiff'
 import type { BackupDiff, Entry } from '../domain/types'
 import { applyParsedBackup, previewBackup } from '../state/importBackup'
 import type { UseEntries } from '../state/useEntries'
+import type { ImportFeedback } from '../state/useImportUndo'
 import type { SnippetStorage } from '../storage/snippets'
 import { MemoryStore } from '../storage/types'
 import { BackupImportPreview } from './BackupImportPreview'
-import { nextImportResult } from './MenuSheet'
+import { BackupImportResult } from './BackupImportResult'
+import { MenuSheet, nextImportResult } from './MenuSheet'
 
 const local: Entry = { id: 'a', text: '旧内容', tags: [], createdAt: 1, updatedAt: 1 }
 const newer = { ...local, text: '新内容', updatedAt: 2 }
@@ -104,6 +106,49 @@ describe('BackupImportPreview', () => {
   })
 })
 
+describe('导入结果与撤回', () => {
+  const counts = { added: 1, updated: 0, skipped: 0 }
+  const undo = { deadline: Date.now() + 12_000, added: [added], updated: [] }
+  const feedback: ImportFeedback = { kind: 'imported', summary: { ...counts, undo }, busy: false }
+
+  function menu(importFeedback: ImportFeedback) {
+    return renderToStaticMarkup(createElement(MenuSheet, {
+      open: true, entries: [], snippets: [], importFeedback, onUndoImport: vi.fn(),
+      onClose: vi.fn(), onClearAll: vi.fn(), onOpenStats: vi.fn(), onPreviewBackup: vi.fn(),
+      onImportBackup: vi.fn(), onRenameTag: vi.fn(), onAddSnippet: vi.fn(),
+      onUpdateSnippet: vi.fn(), onDeleteSnippet: vi.fn(),
+    }))
+  }
+
+  function bar(feedback: ImportFeedback) {
+    return renderToStaticMarkup(createElement(BackupImportResult, { feedback, compact: true, onUndo: vi.fn() }))
+  }
+
+  it('菜单和底部提示都提供撤回，有改动但窗口过期时只保留菜单统计', () => {
+    expect(menu(feedback)).toContain('撤回本次导入')
+    expect(bar(feedback)).toContain('撤回本次导入')
+    const expired: ImportFeedback = { ...feedback, summary: counts }
+    expect(menu(expired)).toContain('导入完成')
+    expect(menu(expired)).not.toContain('撤回本次导入')
+    expect(bar(expired)).toBe('')
+  })
+
+  it('没有任何改动时不显示撤回按钮和提示条', () => {
+    const unchanged: ImportFeedback = { ...feedback, summary: { ...counts, added: 0 } }
+    expect(menu(unchanged)).not.toContain('撤回本次导入')
+    expect(bar(unchanged)).toBe('')
+  })
+
+  it('撤回中按钮禁用，完成后显示结果', () => {
+    for (const renderResult of [menu, bar]) {
+      expect(renderResult({ ...feedback, busy: true })).toMatch(/<button[^>]*disabled[^>]*>撤回中…/)
+      const done = renderResult({ kind: 'result', message: '已撤回本次导入：移除 1 条、恢复 0 条' })
+      expect(done).toContain('已撤回本次导入')
+      expect(done).not.toContain('>撤回本次导入<')
+    }
+  })
+})
+
 describe('菜单导入流程', () => {
   const at = Date.UTC(2025, 1, 1)
   const existing = { ...local, createdAt: at, updatedAt: at }
@@ -155,7 +200,10 @@ describe('菜单导入流程', () => {
     const actions = storageCallbacks(store, storage)
     const first = await nextImportResult(null, file, actions)
     expect(await nextImportResult(first, 'confirm', actions)).toEqual({
-      kind: 'ok', summary: { added: 1, updated: 0, skipped: 0, snippets: { status: 'failed' } },
+      kind: 'ok', summary: {
+        added: 1, updated: 0, skipped: 0, snippets: { status: 'failed' },
+        undo: expect.objectContaining({ added: [existing], updated: [] }),
+      },
     })
     expect(await store.all()).toEqual([existing])
     expect(storage.setItem).toHaveBeenCalledTimes(1)

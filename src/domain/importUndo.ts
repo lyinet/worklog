@@ -1,0 +1,75 @@
+import { latestEntriesById } from './import'
+import type { Snippet } from './snippets'
+import type { Entry } from './types'
+
+export interface ImportUndoSnapshot {
+  added: Entry[]
+  updated: { before: Entry; after: Entry }[]
+  snippets?: { before: Snippet[]; after: Snippet[] }
+}
+
+export interface ImportUndoResult {
+  removed: number
+  restored: number
+  skippedModified: number
+  snippets?: 'restored' | 'skipped' | 'failed'
+}
+
+function copyEntry(entry: Entry): Entry {
+  return { ...entry, tags: [...entry.tags] }
+}
+
+/** 只保存确认时实际写入的胜者，和库里的原记录、备份对象都不共享 tags。 */
+export function snapshotImport(existing: readonly Entry[], writes: readonly Entry[]): ImportUndoSnapshot {
+  const snapshot: ImportUndoSnapshot = { added: [], updated: [] }
+  const byId = latestEntriesById(existing)
+  for (const entry of writes) {
+    const before = byId.get(entry.id)
+    if (before) snapshot.updated.push({ before: copyEntry(before), after: copyEntry(entry) })
+    else snapshot.added.push(copyEntry(entry))
+  }
+  return snapshot
+}
+
+function sameEntry(a: Entry, b: Entry): boolean {
+  return a.id === b.id && a.text === b.text && a.createdAt === b.createdAt &&
+    a.updatedAt === b.updatedAt && a.pinned === b.pinned && a.deleteAfter === b.deleteAfter &&
+    Array.isArray(a.tags) && a.tags.length === b.tags.length && b.tags.every((tag, i) => tag === a.tags[i])
+}
+
+export function planImportUndo(
+  current: readonly Entry[],
+  snapshot: ImportUndoSnapshot,
+  pendingId: string | null = null,
+) {
+  const byId = latestEntriesById(current)
+  function unchanged(after: Entry): boolean {
+    const entry = byId.get(after.id)
+    return !!entry && entry.id !== pendingId && entry.deleteAfter === undefined && sameEntry(entry, after)
+  }
+
+  const deletes = snapshot.added.filter(unchanged).map((entry) => entry.id)
+  const writes = snapshot.updated.filter(({ after }) => unchanged(after)).map(({ before }) => copyEntry(before))
+  const skippedModified = snapshot.added.length + snapshot.updated.length - deletes.length - writes.length
+  return { deletes, writes, skippedModified }
+}
+
+export function sameSnippets(current: readonly unknown[], after: readonly Snippet[]): boolean {
+  return current.length === after.length && after.every((saved, i) => {
+    const item = current[i]
+    if (!item || typeof item !== 'object') return false
+    const keys = Object.keys(saved) as (keyof Snippet)[]
+    return Object.keys(item).length === keys.length &&
+      keys.every((key) => (item as Partial<Snippet>)[key] === saved[key])
+  })
+}
+
+export function formatImportUndoResult(result: ImportUndoResult | null): string {
+  if (!result) return '没有可撤回的导入'
+  let text = `已撤回本次导入：移除 ${result.removed} 条、恢复 ${result.restored} 条`
+  if (result.skippedModified) text += `。${result.skippedModified} 条在导入后被修改过，已保留`
+  if (result.snippets === 'restored') text += '。常用片段已恢复'
+  if (result.snippets === 'skipped') text += '。常用片段有变动，已保留'
+  if (result.snippets === 'failed') text += '。常用片段读写失败，未恢复'
+  return text
+}

@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest'
+import { formatImportUndoResult, planImportUndo, sameSnippets, snapshotImport } from './importUndo'
+import type { Entry } from './types'
+
+const before: Entry = { id: 'a', text: '旧', tags: [], createdAt: 1, updatedAt: 2, pinned: true }
+const after: Entry = { id: 'a', text: '新', tags: ['a', 'b'], createdAt: 1, updatedAt: 3 }
+const added = { ...after, id: 'b' }
+
+describe('planImportUndo', () => {
+  it('按确认写入前的 id 分类，只移除新增、恢复覆盖，不处理无关记录', () => {
+    const snapshot = snapshotImport([before], [after, added])
+    const plan = planImportUndo([added, after, { ...after, id: 'local' }], snapshot)
+    expect(plan).toEqual({ deletes: ['b'], writes: [before], skippedModified: 0 })
+  })
+
+  it.each<[string, Partial<Entry>]>([
+    ['id', { id: 'missing' }],
+    ['text', { text: '已编辑' }],
+    ['tags 内容', { tags: ['a', 'c'] }],
+    ['tags 长度', { tags: ['a'] }],
+    ['tags 顺序', { tags: ['b', 'a'] }],
+    ['tags 缺项', { tags: new Array<string>(2) }],
+    ['createdAt', { createdAt: 2 }],
+    ['updatedAt', { updatedAt: 4 }],
+    ['pinned', { pinned: true }],
+    ['deleteAfter', { deleteAfter: 0 }],
+  ])('仅 %s 改变也同时保护新增和更新的记录', (_, change) => {
+    const snapshot = snapshotImport([before], [after, added])
+    const current = [after, added].map((entry) => ({ ...entry, ...change }))
+    expect(planImportUndo(current, snapshot)).toEqual({ deletes: [], writes: [], skippedModified: 2 })
+  })
+
+  it('待删除 id 即使尚未标记也受保护，已删除的记录不会复活', () => {
+    const snapshot = snapshotImport([before], [after, added])
+    expect(planImportUndo([added], snapshot, added.id)).toEqual({ deletes: [], writes: [], skippedModified: 2 })
+  })
+
+  it('修改本机、备份或撤回计划的 tags 不影响快照', () => {
+    const [local, incoming, extra] = [structuredClone(before), structuredClone(after), structuredClone(added)] as const
+    const snapshot = snapshotImport([local], [incoming, extra])
+    for (const entry of [local, incoming, extra]) entry.tags.push('变动')
+    const plan = planImportUndo([after, added], snapshot)
+    plan.writes[0]?.tags.push('变动')
+    expect(snapshot).toEqual({ added: [added], updated: [{ before, after }] })
+  })
+})
+
+describe('sameSnippets', () => {
+  const item = { id: 's', label: '例会', body: '进度', createdAt: 1, updatedAt: 2 }
+  const other = { ...item, id: 't' }
+
+  it('检查片段数量、顺序和所有字段', () => {
+    expect(sameSnippets([{ ...item }], [item])).toBe(true)
+    expect(sameSnippets([], [item])).toBe(false)
+    expect(sameSnippets([other, item], [item, other])).toBe(false)
+    for (const change of [{ id: 'x' }, { label: '新' }, { body: '新' }, { createdAt: 2 }, { updatedAt: 3 }]) {
+      expect(sameSnippets([{ ...item, ...change }], [item])).toBe(false)
+    }
+  })
+})
+
+describe('formatImportUndoResult', () => {
+  const counts = { removed: 2, restored: 1, skippedModified: 0 }
+
+  it('区分没有令牌、全部撤回和保留部分修改', () => {
+    expect(formatImportUndoResult(null)).toBe('没有可撤回的导入')
+    expect(formatImportUndoResult(counts)).toBe('已撤回本次导入：移除 2 条、恢复 1 条')
+    expect(formatImportUndoResult({ ...counts, skippedModified: 3 })).toContain('3 条在导入后被修改过，已保留')
+  })
+
+  it('区分片段恢复、内容变化和存储失败', () => {
+    expect(formatImportUndoResult({ ...counts, snippets: 'restored' })).toContain('常用片段已恢复')
+    expect(formatImportUndoResult({ ...counts, snippets: 'skipped' })).toContain('常用片段有变动，已保留')
+    expect(formatImportUndoResult({ ...counts, snippets: 'failed' })).toContain('常用片段读写失败，未恢复')
+  })
+})

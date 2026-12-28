@@ -15,14 +15,30 @@ function browserStorage(): SnippetStorage | undefined {
   }
 }
 
-/** 合并前需要区分读取失败和本机确实没有片段，避免覆盖没读到的内容。 */
-export function tryLoadSnippets(storage: SnippetStorage | undefined = browserStorage()): Snippet[] | null {
+function readSnippets<T>(
+  parse: (raw: string | null) => T | null,
+  storage: SnippetStorage | undefined = browserStorage(),
+): T | null {
   if (!storage) return null
   try {
-    return tryParseSnippets(storage.getItem(SNIPPETS_STORAGE_KEY))
+    return parse(storage.getItem(SNIPPETS_STORAGE_KEY))
   } catch {
     return null
   }
+}
+
+/** 合并前需要区分读取失败和本机确实没有片段，避免覆盖没读到的内容。 */
+export function tryLoadSnippets(storage?: SnippetStorage): Snippet[] | null {
+  return readSnippets(tryParseSnippets, storage)
+}
+
+/** 撤回前按原样比较，避免修剪空格、去重或过滤坏项后误判为未改动。 */
+export function tryLoadRawSnippets(storage?: SnippetStorage): unknown[] | null {
+  return readSnippets((raw) => {
+    if (raw === null) return []
+    const list: unknown = JSON.parse(raw)
+    return Array.isArray(list) ? list : null
+  }, storage)
 }
 
 export function loadSnippets(storage?: SnippetStorage): Snippet[] {

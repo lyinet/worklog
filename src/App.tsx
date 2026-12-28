@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { BackupImportResult } from './components/BackupImportResult'
 import { CaptureBar } from './components/CaptureBar'
 import { MenuSheet } from './components/MenuSheet'
 import { SearchBar } from './components/SearchBar'
@@ -12,6 +13,7 @@ import { computeStats, summarize } from './domain/stats'
 import { activeTagAfterRename } from './domain/tagManage'
 import { rankTagSuggestions } from './domain/tagSuggest'
 import { useEntries } from './state/useEntries'
+import { useImportUndo } from './state/useImportUndo'
 import { useNotificationReplies } from './state/useNotificationReplies'
 import { useSnippets } from './state/useSnippets'
 import { createStore } from './storage/idb'
@@ -62,8 +64,10 @@ export default function App() {
     clearAll,
     previewBackup,
     importBackup,
+    undoImport,
   } = useEntries(store)
   const snippets = useSnippets()
+  const backup = useImportUndo(importBackup, undoImport, snippets.reload)
   const notificationReplyMessage = useNotificationReplies(add, status, !(store instanceof MemoryStore))
 
   const captureInputRef = useRef<HTMLInputElement>(null)
@@ -193,6 +197,14 @@ export default function App() {
 
       <UndoBar pending={pendingRemoval} onUndo={() => void undoRemove()} />
 
+      {!menuOpen && !statsOpen && backup.feedback && (
+        <div className={`pointer-events-none fixed inset-x-0 z-40 flex justify-center px-3 ${
+          pendingRemoval ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+160px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+88px)]'
+        }`}>
+          <BackupImportResult compact feedback={backup.feedback} onUndo={backup.undo} />
+        </div>
+      )}
+
       <MenuSheet
         open={menuOpen}
         entries={entries}
@@ -200,12 +212,9 @@ export default function App() {
         onClose={() => setMenuOpen(false)}
         onClearAll={clearAll}
         onPreviewBackup={previewBackup}
-        onImportBackup={async (parsed) => {
-          const summary = await importBackup(parsed)
-          // 预览后本机可能已被其他页面编辑，即使这次无需写入，也要同步最新内容。
-          if (summary.snippets && summary.snippets.status !== 'failed') snippets.reload()
-          return summary
-        }}
+        onImportBackup={backup.confirm}
+        importFeedback={backup.feedback}
+        onUndoImport={backup.undo}
         onRenameTag={async (source, target) => {
           const result = await renameTag(source, target)
           setFilters((current) =>

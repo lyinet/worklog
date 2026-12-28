@@ -14,7 +14,7 @@ import {
   type RemovalState,
 } from '../domain/removal'
 import type { EntryStore } from '../storage/types'
-import { applyParsedBackup, previewBackup as readBackupPreview } from './importBackup'
+import { applyParsedBackup, previewBackup as readBackupPreview, undoBackup, type ImportUndoToken } from './importBackup'
 import { applyTransition, RemovalWriter } from './removalEffects'
 import { saveNotificationEntry, type NotificationEntrySource } from './notificationEntries'
 
@@ -39,6 +39,7 @@ export interface UseEntries {
   previewBackup: (text: string) => ReturnType<typeof readBackupPreview>
   /** 确认后合并已校验的备份，写入成功后刷新列表。 */
   importBackup: (parsed: ParsedBackup) => ReturnType<typeof applyParsedBackup>
+  undoImport: (token: ImportUndoToken) => ReturnType<typeof undoBackup>
   reload: () => Promise<void>
 }
 
@@ -280,6 +281,16 @@ export function useEntries(store: EntryStore): UseEntries {
     [store, writer, refreshFromStore],
   )
 
+  const undoImport = useCallback(
+    (token: ImportUndoToken) =>
+      writer.run(async () => {
+        const result = await undoBackup(store, token, state.current.pending?.entry.id ?? null)
+        if (result) await refreshFromStore()
+        return result
+      }),
+    [store, writer, refreshFromStore],
+  )
+
   return useMemo(
     () => ({
       entries,
@@ -295,6 +306,7 @@ export function useEntries(store: EntryStore): UseEntries {
       clearAll,
       previewBackup,
       importBackup,
+      undoImport,
       reload,
     }),
     [
@@ -311,6 +323,7 @@ export function useEntries(store: EntryStore): UseEntries {
       clearAll,
       previewBackup,
       importBackup,
+      undoImport,
       reload,
     ],
   )

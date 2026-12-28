@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
+import { editEntry, toggleEntryPin } from '../domain/entries'
 import { toJSON } from '../domain/export'
 import type { Entry } from '../domain/types'
 import { loadSnippets, SNIPPETS_STORAGE_KEY } from '../storage/snippets'
 import { MemoryStore } from '../storage/types'
-import { applyBackup, applyParsedBackup, previewBackup } from './importBackup'
+import { applyBackup, applyParsedBackup, IMPORT_UNDO_WINDOW_MS, previewBackup, undoBackup } from './importBackup'
+import { scheduleImportExpiry } from './useImportUndo'
 
 const at = Date.now() - 120_000
 
@@ -98,13 +100,15 @@ describe('previewBackup / applyParsedBackup', () => {
     const text = backup([...existing.slice(0, 2), updated, makeEntry('d', '旧'), added, makeEntry('e', '撤销中'), null])
     const { parsed, diff } = await previewBackup(store, text, 'e')
     const put = vi.spyOn(store, 'put')
-    const result = await applyParsedBackup(store, parsed, 'e')
+    const { undo, ...result } = await applyParsedBackup(store, parsed, 'e')
     expect(result).toEqual({ added: 1, updated: 1, skipped: 5 })
+    expect(undo?.added).toEqual([added])
+    expect(undo?.updated).toEqual([{ before: existing[0], after: updated }])
     expect(diff).toMatchObject(result)
     expect(put).toHaveBeenCalledTimes(2)
     expect(put).toHaveBeenCalledWith(updated)
     expect(put).toHaveBeenCalledWith(added)
-    expect(result).toEqual(await applyBackup(other, text, 'e'))
+    expect(await applyBackup(other, text, 'e')).toMatchObject(result)
     expect(await store.all()).toEqual(await other.all())
   })
 
@@ -116,8 +120,122 @@ describe('previewBackup / applyParsedBackup', () => {
     const edited = makeEntry('a', '刚修改', at + 1)
     const deleted = { ...makeEntry('b', '刚删除', at - 1), deleteAfter: at + 5000 }
     await store.putMany([edited, deleted, makeEntry('d', '旧版', at - 1)])
-    expect(await applyParsedBackup(store, parsed, 'c')).toEqual({ added: 0, updated: 1, skipped: 3 })
+    expect(await applyParsedBackup(store, parsed, 'c')).toMatchObject({ added: 0, updated: 1, skipped: 3 })
     expect(await store.all()).toEqual([edited, deleted, makeEntry('d', '备份')])
+  })
+})
+
+describe('undoBackup', () => {
+  it('移除新增，恢复预览后才出现的本机完整原记录，保留无关记录', async () => {
+    const store = new MemoryStore()
+    const newer = makeEntry('a', '覆盖', at + 1)
+    const added = makeEntry('b', '新增')
+    const { parsed } = await previewBackup(store, backup([newer, added]), null)
+    const original = { ...makeEntry('a', '旧 #项目'), tags: ['项目'], pinned: true }
+    await store.put(original)
+    const { undo } = await applyParsedBackup(store, parsed, null)
+    const unrelated = makeEntry('c', '之后新写的')
+    await store.put(unrelated)
+    expect(await undoBackup(store, undo)).toEqual({ removed: 1, restored: 1, skippedModified: 0 })
+    expect(await store.all()).toStrictEqual([original, unrelated])
+  })
+
+  it('保留后续编辑、置顶、取消置顶、待删除和真正删除，同时撤回未改动的记录', async () => {
+    const store = new MemoryStore()
+    const incoming = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => makeEntry(id, '导入'))
+    await store.putMany(['a', 'c', 'e'].map((id) => makeEntry(id, '本机', at - 1)))
+    const pinned = { ...makeEntry('c', '导入'), pinned: true }
+    const { undo } = await run(store, backup(incoming.map((entry) => entry.id === 'c' ? pinned : entry)))
+    const kept = [
+      editEntry(makeEntry('a', '导入'), '刚编辑'),
+      toggleEntryPin(makeEntry('b', '导入')),
+      toggleEntryPin(pinned),
+      { ...makeEntry('d', '导入'), deleteAfter: at + 5000 },
+    ]
+    await store.putMany(kept)
+    await store.delete('e')
+    expect(await undoBackup(store, undo, 'd')).toEqual({ removed: 1, restored: 0, skippedModified: 5 })
+    expect(await store.all()).toHaveLength(4)
+    expect(await store.all()).toEqual(expect.arrayContaining(kept))
+  })
+
+  it('并发和重复撤回只读写一次，不能把令牌用于别的库', async () => {
+    const store = new MemoryStore()
+    const { undo } = await run(store, backup([makeEntry('a', '新增')]))
+    const all = vi.spyOn(store, 'all')
+    const remove = vi.spyOn(store, 'delete')
+    expect(await undoBackup(new MemoryStore(), undo)).toBeNull()
+    const first = undoBackup(store, undo)
+    expect(await undoBackup(store, undo)).toBeNull()
+    expect(await first).toEqual({ removed: 1, restored: 0, skippedModified: 0 })
+    expect(await undoBackup(store, undo)).toBeNull()
+    expect(remove).toHaveBeenCalledExactlyOnceWith('a')
+    expect(all).toHaveBeenCalledTimes(1)
+  })
+
+  it('再次写入后旧令牌作废，无变化不产生新令牌', async () => {
+    const store = new MemoryStore()
+    const first = await run(store, backup([makeEntry('a', '第一批')]))
+    const text = backup([makeEntry('b', '第二批')])
+    const second = await run(store, text)
+    expect(await undoBackup(store, first.undo)).toBeNull()
+    expect((await run(store, text)).undo).toBeUndefined()
+    expect(await undoBackup(store, second.undo)).toMatchObject({ removed: 1 })
+    expect(await store.all()).toEqual([makeEntry('a', '第一批')])
+  })
+
+  it('即使界面定时器延迟，12 秒到期也不再读写库', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = new MemoryStore()
+      const { undo } = await run(store, backup([makeEntry('a', '新增')]))
+      expect(undo?.deadline).toBe(Date.now() + IMPORT_UNDO_WINDOW_MS)
+      const all = vi.spyOn(store, 'all')
+      vi.advanceTimersByTime(12_000)
+      expect(await undoBackup(store, undo)).toBeNull()
+      expect(all).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('按剩余时间到期，清理旧定时器，时钟回拨也不能再次使用已到期的令牌', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = new MemoryStore()
+      const { undo } = await run(store, backup([makeEntry('a', '新增')]))
+      if (!undo) throw new Error('缺少撤回令牌')
+      const start = Date.now()
+      const expired = vi.fn()
+      const cancel = scheduleImportExpiry(undo, expired)
+      vi.advanceTimersByTime(1000)
+      cancel()
+      expect(vi.getTimerCount()).toBe(0)
+      scheduleImportExpiry(undo, expired)
+      vi.advanceTimersByTime(IMPORT_UNDO_WINDOW_MS - 1001)
+      expect(expired).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(expired).toHaveBeenCalledTimes(1)
+      vi.setSystemTime(start)
+      const all = vi.spyOn(store, 'all')
+      expect(await undoBackup(store, undo)).toBeNull()
+      expect(all).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('不能改写快照，复制令牌并替换撤回目标也不会消耗原令牌', async () => {
+    const store = new MemoryStore()
+    const local = makeEntry('local', '本机记录')
+    await store.put(local)
+    const { undo } = await run(store, backup([makeEntry('a', '导入')]))
+    if (!undo) throw new Error('缺少撤回令牌')
+    expect(() => undo.added.push(local)).toThrow(TypeError)
+    expect(() => undo.added[0]?.tags.push('改写')).toThrow(TypeError)
+    expect(await undoBackup(store, { ...undo, added: [local] })).toBeNull()
+    expect(await undoBackup(store, undo)).toMatchObject({ removed: 1 })
+    expect(await store.all()).toEqual([local])
   })
 })
 
@@ -134,6 +252,83 @@ describe('常用片段备份', () => {
     }
   }
 
+  it('快照只包含实际保存的片段字段，额外的内存属性不影响撤回', async () => {
+    const store = new MemoryStore()
+    const storage = snippetStorage()
+    const incoming = { ...updated, extra: '未写入存储' }
+    const { undo } = await applyParsedBackup(store, { entries: [], invalid: 0, snippets: [incoming] }, null, storage)
+    expect(undo?.snippets?.after).toStrictEqual([updated])
+    expect(() => undo?.snippets?.before.pop()).toThrow(TypeError)
+    expect(Object.isFrozen(incoming)).toBe(false)
+    expect(await undoBackup(store, undo, null, storage)).toMatchObject({ snippets: 'restored' })
+    expect(loadSnippets(storage)).toEqual([local])
+  })
+
+  it('只导入片段也能撤回，恢复确认时的本机列表，快照不受备份对象变化影响', async () => {
+    const store = new MemoryStore()
+    const storage = snippetStorage()
+    const { parsed } = await previewBackup(store, toJSON([], [updated, added]), null, storage)
+    const edited = { ...local, body: '确认前修改' }
+    storage.setItem(SNIPPETS_STORAGE_KEY, JSON.stringify([edited]))
+    const { undo } = await applyParsedBackup(store, parsed, null, storage)
+    for (const item of parsed.snippets ?? []) item.body = '之后修改'
+    expect(await undoBackup(store, undo, null, storage)).toEqual({
+      removed: 0, restored: 0, skippedModified: 0, snippets: 'restored',
+    })
+    expect(loadSnippets(storage)).toEqual([edited])
+    expect(await undoBackup(store, undo, null, storage)).toBeNull()
+    expect(storage.setItem).toHaveBeenCalledTimes(3)
+  })
+
+  it('撤回时只要片段列表有变化就整组保留，记录仍可撤回', async () => {
+    const store = new MemoryStore()
+    const storage = snippetStorage()
+    const { undo } = await applyBackup(store, toJSON([makeEntry('a', '新增')], [updated, added]), null, storage)
+    const edited = [{ ...updated, label: '改了标题' }, added]
+    storage.setItem(SNIPPETS_STORAGE_KEY, JSON.stringify(edited))
+    storage.setItem.mockClear()
+    expect(await undoBackup(store, undo, null, storage)).toMatchObject({ removed: 1, snippets: 'skipped' })
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(loadSnippets(storage)).toEqual(edited)
+    expect(await store.all()).toEqual([])
+  })
+
+  it.each([
+    { name: '首尾空格', raw: JSON.stringify([{ ...updated, body: ' 新进度 ' }]), status: 'skipped' },
+    { name: '重复项', raw: JSON.stringify([updated, updated]), status: 'skipped' },
+    { name: '坏项', raw: JSON.stringify([updated, null]), status: 'skipped' },
+    { name: '损坏的 JSON', raw: '{bad', status: 'failed' },
+  ])('撤回时保留原始片段中的$name，不用规范化后的值判断', async ({ raw, status }) => {
+    const store = new MemoryStore()
+    const storage = snippetStorage()
+    const { undo } = await applyBackup(store, toJSON([], [updated]), null, storage)
+    storage.setItem(SNIPPETS_STORAGE_KEY, raw)
+    storage.setItem.mockClear()
+    expect(await undoBackup(store, undo, null, storage)).toMatchObject({ snippets: status })
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(storage.getItem()).toBe(raw)
+  })
+
+  it.each(['读取', '写入'])('撤回时片段%s失败，报告失败并保留原存储', async (action) => {
+    const store = new MemoryStore()
+    const storage = snippetStorage()
+    const { undo } = await applyBackup(store, toJSON([], [updated]), null, storage)
+    storage.setItem.mockClear()
+    const fail = () => { throw new Error('存储出错') }
+    if (action === '读取') storage.getItem.mockImplementationOnce(fail)
+    else storage.setItem.mockImplementationOnce(fail)
+    expect(await undoBackup(store, undo, null, storage)).toMatchObject({ snippets: 'failed' })
+    expect(storage.setItem).toHaveBeenCalledTimes(action === '读取' ? 0 : 1)
+    expect(loadSnippets(storage)).toEqual([updated])
+  })
+
+  it('只导入片段但保存失败时没有令牌', async () => {
+    const storage = snippetStorage()
+    storage.setItem.mockImplementation(() => { throw new Error('配额超限') })
+    const result = await applyBackup(new MemoryStore(), toJSON([], [updated]), null, storage)
+    expect(result.undo).toBeUndefined()
+  })
+
   it('旧备份和非数组片段只导入记录，不访问片段存储', async () => {
     const entries = [makeEntry('a', '记录')]
     for (const snippets of [undefined, {}]) {
@@ -143,7 +338,7 @@ describe('常用片段备份', () => {
       const { parsed, diff } = await previewBackup(store, text, null, storage)
       expect(diff).not.toHaveProperty('snippets')
       expect(await applyParsedBackup(store, parsed, null, storage))
-        .toStrictEqual({ added: 1, updated: 0, skipped: 0 })
+        .toStrictEqual({ added: 1, updated: 0, skipped: 0, undo: expect.objectContaining({ added: entries }) })
       expect(await store.all()).toEqual(entries)
       expect(storage.getItem).not.toHaveBeenCalled()
       expect(storage.setItem).not.toHaveBeenCalled()
@@ -161,7 +356,10 @@ describe('常用片段备份', () => {
     expect(diff.snippets).toEqual(counts)
     expect(storage.setItem).not.toHaveBeenCalled()
     const result = await applyParsedBackup(store, parsed, null, storage)
-    expect(result).toEqual({ added: 0, updated: 0, skipped: 0, snippets: { ...counts, status: 'saved' } })
+    expect(result).toEqual({
+      added: 0, updated: 0, skipped: 0, snippets: { ...counts, status: 'saved' },
+      undo: expect.objectContaining({ added: [], updated: [], snippets: { before: [local], after: [updated, added] } }),
+    })
     expect(storage.setItem).toHaveBeenCalledExactlyOnceWith(SNIPPETS_STORAGE_KEY, JSON.stringify([updated, added]))
   })
 
@@ -183,6 +381,7 @@ describe('常用片段备份', () => {
     for (const snippets of [[], [local, { ...local, id: 'b' }]]) {
       const result = await applyBackup(store, toJSON([], snippets), null, storage)
       expect(result.snippets?.status).toBe('unchanged')
+      expect(result.undo).toBeUndefined()
     }
     expect(storage.setItem).not.toHaveBeenCalled()
     expect(loadSnippets(storage)).toEqual([local])
@@ -210,6 +409,7 @@ describe('常用片段备份', () => {
     storage.getItem.mockReturnValue(raw)
     expect(await applyParsedBackup(store, parsed, null, storage)).toStrictEqual({
       added: 1, updated: 0, skipped: 0, snippets: { status: 'failed' },
+      undo: expect.objectContaining({ added: entries, updated: [] }),
     })
     expect(await store.all()).toEqual(entries)
     expect(storage.setItem).not.toHaveBeenCalled()
@@ -222,6 +422,7 @@ describe('常用片段备份', () => {
     const entries = [makeEntry('a', '记录')]
     const result = await applyBackup(store, toJSON(entries, [updated]), null, storage)
     expect(result).toMatchObject({ added: 1, updated: 0, skipped: 0, snippets: { status: 'failed' } })
+    expect(result.undo).not.toHaveProperty('snippets')
     expect(await store.all()).toEqual(entries)
     expect(loadSnippets(storage)).toEqual([local])
   })
@@ -241,7 +442,7 @@ describe('applyBackup', () => {
     const store = new MemoryStore()
     const incoming = [makeEntry('b', '新记录')]
     const summary = await run(store, backup(incoming))
-    expect(summary).toEqual({ added: 1, updated: 0, skipped: 0 })
+    expect(summary).toMatchObject({ added: 1, updated: 0, skipped: 0, undo: { added: incoming } })
     expect(await store.all()).toEqual(incoming)
   })
 
@@ -255,7 +456,7 @@ describe('applyBackup', () => {
     const newer = { ...old, text: '备份里较新', updatedAt: at }
     const summary = await run(store, backup([newer]))
 
-    expect(summary).toEqual({ added: 0, updated: 1, skipped: 0 })
+    expect(summary).toMatchObject({ added: 0, updated: 1, skipped: 0, undo: { updated: [{ before: old, after: newer }] } })
     const all = await store.all()
     expect(all).toHaveLength(2)
     expect(all).toEqual(expect.arrayContaining([newer, untouched]))
