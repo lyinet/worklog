@@ -474,6 +474,8 @@ export default function App() {
         ref={menuRef}
         open={menuOpen}
         entries={entries}
+        filtered={filtered}
+        filters={filters}
         snippets={snippets.snippets}
         filterPresets={filterPresets.presets}
         onClose={() => setMenuOpen(false)}

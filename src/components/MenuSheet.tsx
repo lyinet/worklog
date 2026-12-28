@@ -1,7 +1,8 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import type { Entry } from '../domain/types'
 import type { FilterPreset } from '../domain/filterPresets'
-import { toJSON, toMarkdown } from '../domain/export'
+import { EMPTY_FILTERS, hasActiveFilters, type SearchFilters } from '../domain/search'
+import { toFilteredMarkdown, toJSON, toMarkdown } from '../domain/export'
 import type { BackupImportSummary } from '../state/importBackup'
 import type { UseEntries } from '../state/useEntries'
 import type { ImportFeedback } from '../state/useImportUndo'
@@ -20,6 +21,8 @@ interface MenuSheetProps {
   ref?: Ref<MenuSheetHandle>
   open: boolean
   entries: readonly Entry[]
+  filtered?: readonly Entry[]
+  filters?: SearchFilters
   snippets: SnippetManagerSheetProps['snippets']
   filterPresets?: readonly FilterPreset[]
   onClose: () => void
@@ -74,8 +77,8 @@ function downloadFile(filename: string, content: string, mime: string): void {
 }
 
 /** 文件名精确到分钟（本地时区），连续导出也不会互相覆盖。 */
-function minuteStamp(): string {
-  const d = new Date()
+export function minuteStamp(date = new Date()): string {
+  const d = date
   const pad = (n: number) => (n < 10 ? `0${n}` : String(n))
   return (
     `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}` +
@@ -83,10 +86,16 @@ function minuteStamp(): string {
   )
 }
 
+export function markdownFilename(filtered: boolean, date = new Date()): string {
+  return `工作记录-${filtered ? '筛选-' : ''}${minuteStamp(date)}.md`
+}
+
 export function MenuSheet({
   ref,
   open,
   entries,
+  filtered = entries,
+  filters = EMPTY_FILTERS,
   snippets,
   filterPresets = [],
   onClose,
@@ -171,6 +180,14 @@ export function MenuSheet({
     )
   }
 
+  function downloadMarkdown(filteredOnly: boolean) {
+    const content = filteredOnly ? toFilteredMarkdown(filtered, filters) : toMarkdown(entries)
+    downloadFile(markdownFilename(filteredOnly), content, 'text/markdown')
+    onClose()
+  }
+
+  const hasFilter = hasActiveFilters(filters)
+
   async function handleImport(action: ImportAction) {
     if (importing) return
     const input = fileRef.current
@@ -241,16 +258,39 @@ export function MenuSheet({
             <span className="text-[12px] text-[#5d5d64]">每日站会 · 常用标签</span>
           </button>
 
-          <button
-            onClick={() => {
-              downloadFile(`工作记录-${minuteStamp()}.md`, toMarkdown(entries), 'text/markdown')
-              onClose()
-            }}
-            className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
-          >
-            导出 Markdown
-            <span className="text-[12px] text-[#5d5d64]">按天分组</span>
-          </button>
+          {hasFilter ? (
+            <>
+              <button
+                type="button"
+                disabled={!filtered.length}
+                aria-label={filtered.length
+                  ? `导出当前筛选结果，共 ${filtered.length} 条`
+                  : '当前筛选没有匹配记录，无法导出'}
+                onClick={() => downloadMarkdown(true)}
+                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                当前筛选结果（{filtered.length} 条）
+                <span className="text-[12px] text-[#5d5d64]">按天分组</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadMarkdown(false)}
+                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+              >
+                全部记录
+                <span className="text-[12px] text-[#5d5d64]">按天分组</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => downloadMarkdown(false)}
+              className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+            >
+              导出 Markdown
+              <span className="text-[12px] text-[#5d5d64]">按天分组</span>
+            </button>
+          )}
 
           <button
             ref={triggers.summary}

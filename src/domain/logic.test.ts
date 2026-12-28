@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry } from './types'
-import { applyFilters, filterByTag, matchesQuery } from './search'
+import { applyFilters, filterByTag, matchesQuery, type SearchFilters } from './search'
 import { summarize } from './stats'
-import { toMarkdown } from './export'
+import { toFilteredMarkdown, toMarkdown } from './export'
+import { formatSearchResultsMarkdown } from './summary'
 
 function entry(partial: Partial<Entry> & Pick<Entry, 'id' | 'text'>): Entry {
   const at = partial.createdAt ?? new Date(2026, 4, 6, 10, 0).getTime()
@@ -95,5 +96,71 @@ describe('toMarkdown', () => {
     expect(md).toContain('# 工作记录')
     expect(md).toContain('## 2026-05-06')
     expect(md).toContain('10:00 修了登录的 bug #bug')
+  })
+})
+
+describe('toFilteredMarkdown', () => {
+  it('输出单一筛选的标题、说明和按天正文', () => {
+    const md = toFilteredMarkdown([bug], { query: '登录', tag: null })
+    expect(md).toBe([
+      '# 工作记录（筛选结果）',
+      '筛选：关键词 "登录" · 共 1 条',
+      '',
+      '## 2026-05-06',
+      '',
+      '- 10:00 修了登录的 bug #bug',
+      '',
+    ].join('\n'))
+  })
+
+  it('组合筛选说明沿用搜索结果的条件顺序和文字', () => {
+    const filters: SearchFilters = {
+      query: '调通',
+      tag: 'api',
+      tags: ['api', 'bug'],
+      tagMatchMode: 'all',
+      dateRange: 'thisWeek',
+      dayKey: '2026-05-06',
+      pinnedOnly: true,
+    }
+    const md = toFilteredMarkdown([api], filters)
+    expect(md).toContain([
+      '# 工作记录（筛选结果）',
+      '筛选：关键词 "调通" · #api + #bug（满足全部） · 本周 · 2026-05-06 · 仅看置顶 · 共 1 条',
+    ].join('\n'))
+    expect(md.split('\n')[1]).toBe(formatSearchResultsMarkdown([api], filters).split('\n')[0])
+    expect(md).toContain('- 10:00 调通 的鉴权 #api')
+  })
+
+  it('多标签满足任意时沿用筛选说明', () => {
+    const md = toFilteredMarkdown([api], {
+      query: '', tag: null, tags: ['api', 'bug'], tagMatchMode: 'any',
+    })
+    expect(md).toContain('筛选：#api / #bug（满足任意） · 共 1 条')
+  })
+
+  it('无标签筛选时输出无标签说明', () => {
+    const md = toFilteredMarkdown([bug], { query: '', tag: null, untaggedOnly: true })
+    expect(md).toContain('筛选：无标签 · 共 1 条')
+  })
+
+  it('多天正文与全部 Markdown 导出逐字一致', () => {
+    const entries = [
+      entry({ id: 'late', text: '晚记录', createdAt: new Date(2026, 4, 6, 17).getTime() }),
+      entry({ id: 'early', text: '早记录', createdAt: new Date(2026, 4, 6, 9).getTime() }),
+      entry({ id: 'previous-late', text: '前一天晚', createdAt: new Date(2026, 4, 5, 18).getTime() }),
+      entry({ id: 'previous-early', text: '前一天早', createdAt: new Date(2026, 4, 5, 8).getTime() }),
+    ]
+    const all = toMarkdown(entries)
+    const filtered = toFilteredMarkdown(entries, { query: '记录', tag: null })
+    expect(filtered.slice(filtered.indexOf('## '))).toBe(all.slice(all.indexOf('## ')))
+  })
+
+  it('空筛选结果仍输出标题和零条说明', () => {
+    expect(toFilteredMarkdown([], { query: '未命中', tag: null })).toBe([
+      '# 工作记录（筛选结果）',
+      '筛选：关键词 "未命中" · 共 0 条',
+      '',
+    ].join('\n'))
   })
 })

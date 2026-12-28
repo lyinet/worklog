@@ -222,6 +222,27 @@ const RANGE_LABELS: Record<Exclude<SearchDateRange, 'all'>, string> = {
   thisMonth: '本月',
 }
 
+export function describeSearchFilters(filters: SearchFilters, count: number): string | null {
+  const { query, dateRange = 'all', dayKey: exactDay, pinnedOnly, untaggedOnly } = filters
+  const tags = selectedSearchTags(filters).map((tag) => '#' + tag)
+  const conditions: string[] = []
+  if (query.trim()) conditions.push('关键词 ' + JSON.stringify(query.trim()))
+  if (tags.length > 1) {
+    conditions.push(
+      filters.tagMatchMode === 'all'
+        ? `${tags.join(' + ')}（满足全部）`
+        : `${tags.join(' / ')}（满足任意）`,
+    )
+  } else if (tags[0]) {
+    conditions.push(tags[0])
+  }
+  if (dateRange !== 'all') conditions.push(RANGE_LABELS[dateRange])
+  if (exactDay !== undefined) conditions.push(exactDay)
+  if (pinnedOnly) conditions.push('仅看置顶')
+  if (untaggedOnly) conditions.push('无标签')
+  return conditions.length ? `筛选：${conditions.join(' · ')} · 共 ${count} 条` : null
+}
+
 /** 由调用方提供可见结果，筛选条件仅用于说明。 */
 export function formatSearchResultsMarkdown(
   entries: readonly Entry[],
@@ -231,26 +252,8 @@ export function formatSearchResultsMarkdown(
 
   const lines: string[] = []
   if (filters) {
-    const { query, dateRange = 'all', dayKey: exactDay, pinnedOnly, untaggedOnly } = filters
-    const tags = selectedSearchTags(filters).map((tag) => '#' + tag)
-    const conditions: string[] = []
-    if (query.trim()) conditions.push('关键词 ' + JSON.stringify(query.trim()))
-    if (tags.length > 1) {
-      conditions.push(
-        filters.tagMatchMode === 'all'
-          ? `${tags.join(' + ')}（满足全部）`
-          : `${tags.join(' / ')}（满足任意）`,
-      )
-    } else if (tags[0]) {
-      conditions.push(tags[0])
-    }
-    if (dateRange !== 'all') conditions.push(RANGE_LABELS[dateRange])
-    if (exactDay !== undefined) conditions.push(exactDay)
-    if (pinnedOnly) conditions.push('仅看置顶')
-    if (untaggedOnly) conditions.push('无标签')
-    if (conditions.length) {
-      lines.push(`筛选：${conditions.join(' · ')} · 共 ${entries.length} 条`, '')
-    }
+    const description = describeSearchFilters(filters, entries.length)
+    if (description) lines.push(description, '')
   }
 
   for (const group of groupByDay(entries)) {
