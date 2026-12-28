@@ -247,9 +247,11 @@ const RANGE_LABELS: Record<Exclude<SearchDateRange, 'all'>, string> = {
 
 export function describeSearchFilters(filters: SearchFilters, count: number): string | null {
   const { query, dateRange = 'all', dayKey: exactDay, customRange, pinnedOnly, untaggedOnly } = filters
+  const excludeQuery = filters.excludeQuery?.trim()
   const tags = selectedSearchTags(filters).map((tag) => '#' + tag)
   const conditions: string[] = []
   if (query.trim()) conditions.push('关键词 ' + JSON.stringify(query.trim()))
+  if (excludeQuery) conditions.push('排除：' + excludeQuery)
   if (tags.length > 1) {
     conditions.push(
       filters.tagMatchMode === 'all'

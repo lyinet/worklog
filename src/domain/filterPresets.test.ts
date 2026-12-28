@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { toJSON } from './export'
 import {
   MAX_FILTER_PRESETS,
   MAX_FILTER_PRESET_NAME_LENGTH,
@@ -20,6 +21,7 @@ import {
   tryParseFilterPresets,
   type FilterPreset,
 } from './filterPresets'
+import { parseBackup } from './import'
 import { EMPTY_FILTERS, type SearchFilters } from './search'
 
 function filter(changes: Partial<SearchFilters> = {}): SearchFilters {
@@ -213,6 +215,65 @@ describe('filter presets', () => {
     expect(presetToFilters(saved).dateRange).toBe(dateRange)
     expect(isPresetActive(saved, range)).toBe(true)
     expect(isPresetActive(saved, EMPTY_FILTERS)).toBe(false)
+  })
+
+  it('仅排除也可保存和应用，按去掉首尾空白的排除词判断重复和选中状态', () => {
+    const current = filter({ excludeQuery: '  API Review  ' })
+    const created = createFilterPreset([], '跳过评审', current)
+    expect(created.ok).toBe(true)
+    expect(created.preset?.filter.excludeQuery).toBe('API Review')
+    const restored = parseFilterPresets(serializeFilterPresets(created.presets))
+    expect(restored).toEqual(created.presets)
+    const saved = restored[0]!
+    expect(presetToFilters(saved).excludeQuery).toBe('API Review')
+    expect(isPresetActive(saved, current)).toBe(true)
+    expect(isPresetActive(saved, EMPTY_FILTERS)).toBe(false)
+    expect(createFilterPreset(restored, '重复', current).error).toBe('duplicate-filter')
+    const other = filter({ excludeQuery: '周会' })
+    expect(isPresetActive(saved, other)).toBe(false)
+    expect(createFilterPreset(restored, '跳过周会', other).ok).toBe(true)
+  })
+
+  it('空白排除视为未设置，不写入存储或备份', () => {
+    const blank = { excludeQuery: ' \t ' }
+    expect(createFilterPreset([], '空', filter(blank)).error).toBe('empty-filter')
+    const current = filter({ query: '会议', ...blank })
+    expect(areSearchFiltersEqual(current, { query: '会议', tag: null })).toBe(true)
+    expect(normalizeSearchFilter(current)).not.toHaveProperty('excludeQuery')
+    const presets = [{ id: 'a', name: '会议', filter: current }]
+    expect(serializeFilterPresets(presets)).not.toContain('excludeQuery')
+    expect(toJSON([], [], presets)).not.toContain('excludeQuery')
+  })
+
+  it('JSON 备份往返保留排除词，合并时区分关键词相同、排除不同的预设', () => {
+    const presets = [
+      { id: 'a', name: '其他会议', filter: filter({ query: '会议', excludeQuery: ' 周会 ' }) },
+      { id: 'b', name: '跳过例会', filter: filter({ excludeQuery: '例会' }) },
+    ]
+    const backup = parseBackup(toJSON([], undefined, presets))
+    expect(backup.filterPresetsInvalid).toBe(0)
+    expect(backup.filterPresets).toEqual([
+      preset('a', { query: '会议', excludeQuery: '周会' }, '其他会议'),
+      preset('b', { excludeQuery: '例会' }, '跳过例会'),
+    ])
+    const local = preset('local', { query: '会议' })
+    expect(mergeFilterPresets([local], backup.filterPresets!).added).toBe(2)
+  })
+
+  it('旧预设和排除字段损坏的预设仍可读取，丢弃坏字段后为空的项跳过', () => {
+    const legacy = { id: '旧', name: '旧', filter: { query: '会议' } }
+    const damaged = [null, 1, true, ['周会'], {}].map((excludeQuery, i) => ({
+      id: String(i), name: String(i), filter: { query: '联调', pinnedOnly: true, excludeQuery },
+    }))
+    const values = [legacy, ...damaged, { id: '空', name: '空', filter: { excludeQuery: false } }]
+    const expected = [
+      preset('旧', { query: '会议' }),
+      ...damaged.map(({ id }) => preset(id, { query: '联调', pinnedOnly: true })),
+    ]
+    expect(tryParseFilterPresets(JSON.stringify(values))).toStrictEqual(expected)
+    const backup = parseBackup(JSON.stringify({ version: 1, entries: [], filterPresets: values }))
+    expect(backup.filterPresets).toStrictEqual(expected)
+    expect(backup.filterPresetsInvalid).toBe(1)
   })
 
   it('规范化自选日期只保留起止日，清除旧精确日和预设范围', () => {

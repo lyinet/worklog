@@ -116,6 +116,7 @@ export function SearchBar({
   onManagePresets,
 }: SearchBarProps) {
   const { query, dateRange = 'all', customRange, pinnedOnly = false, untaggedOnly = false } = filters
+  const excludeQuery = filters.excludeQuery ?? ''
   const dayKey = customRange ? undefined : filters.dayKey
   const invalidCustomRange = customRange !== undefined && !isValidDayRange(customRange)
   const selectedTags = selectedSearchTags(filters)
@@ -277,7 +278,7 @@ export function SearchBar({
             )}
           </div>
         )}
-        <div className="no-scrollbar mt-1.5 flex gap-1.5 overflow-x-auto">
+        <div className="mt-1.5 flex w-full min-w-0 items-center gap-1.5">
           <button
             type="button"
             aria-pressed={pinnedOnly}
@@ -294,6 +295,31 @@ export function SearchBar({
           >
             无标签
           </button>
+          <div className="flex min-w-0 flex-1 items-center rounded-lg border border-[#232326] bg-[#131315] pl-2 focus-within:border-[#3a3a40]">
+            <label className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span className="shrink-0 text-[12px] text-[#a1a1a8]">排除</span>
+              <input
+                type="text"
+                enterKeyHint="search"
+                value={excludeQuery}
+                onChange={(event) => onChange({ excludeQuery: event.target.value })}
+                aria-label="排除"
+                placeholder="例如「周会」"
+                autoComplete="off"
+                className="h-8 w-full min-w-0 flex-1 text-[13px] text-[#ededed] outline-none placeholder:text-[#7a7a80]"
+              />
+            </label>
+            {excludeQuery && (
+              <button
+                type="button"
+                aria-label="清除排除"
+                onClick={() => onChange({ excludeQuery: '' })}
+                className="h-8 w-8 shrink-0 rounded-lg text-[#a1a1a8] focus-visible:outline-2 focus-visible:outline-[#7ee2a8]"
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
       {hasPresetRow && (

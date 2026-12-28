@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { toFilteredMarkdown, toFilteredPlainText } from './export'
 import { applyFilters, type SearchFilters } from './search'
 import type { DayGroup, Entry } from './types'
 import {
@@ -6,6 +7,7 @@ import {
   createSummary,
   dayToMarkdown,
   dayToPlainText,
+  describeSearchFilters,
   formatSearchResultsMarkdown,
   formatSearchResultsPlainText,
   formatSelectedEntriesMarkdown,
@@ -869,6 +871,32 @@ describe('formatSelectedEntriesPlainText', () => {
 
   it('没有所选记录时返回空串', () => {
     expect(formatSelectedEntriesPlainText([])).toBe('')
+  })
+})
+
+describe('排除关键词的筛选说明', () => {
+  it('只填排除也显示说明，忽略空白排除', () => {
+    const filters = { query: '', tag: null }
+    expect(describeSearchFilters({ ...filters, excludeQuery: ' 周会 ' }, 0)).toBe('筛选：排除：周会 · 共 0 条')
+    expect(describeSearchFilters({ ...filters, excludeQuery: ' \t ' }, 2)).toBeNull()
+  })
+
+  it('Markdown 和纯文本复制、导出均保留排除后的正文、条数和筛选顺序', () => {
+    const entries = [
+      entry('周会的会议纪要', '2026-12-03T09:15:00'),
+      entry('评审会议', '2026-12-03T10:30:00'),
+      entry('发布', '2026-12-03T11:00:00'),
+    ]
+    const filters = { query: '会议', tag: null, excludeQuery: ' 周会 ', dayKey: '2026-12-03' }
+    const visible = applyFilters(entries, filters)
+    const description = '筛选：关键词 "会议" · 排除：周会 · 2026-12-03 · 共 1 条'
+    for (const format of [formatSearchResultsMarkdown, formatSearchResultsPlainText, toFilteredMarkdown, toFilteredPlainText]) {
+      const output = format(visible, filters)
+      expect(output.split('\n')).toContain(description)
+      expect(output).toContain('评审会议')
+      expect(output).not.toContain('周会的会议纪要')
+      expect(output).not.toContain('发布')
+    }
   })
 })
 

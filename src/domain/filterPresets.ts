@@ -87,6 +87,7 @@ export function normalizeSearchFilter(filter: Partial<SearchFilters> | undefined
   const normalized: SearchFilters = {
     ...EMPTY_FILTERS,
     query: typeof source.query === 'string' ? source.query.trim() : '',
+    excludeQuery: typeof source.excludeQuery === 'string' ? source.excludeQuery.trim() : '',
     tags,
     tag: tags[0] ?? null,
     tagMatchMode: tags.length >= 2 && source.tagMatchMode === 'all' ? 'all' : 'any',
@@ -102,8 +103,8 @@ export function normalizeSearchFilter(filter: Partial<SearchFilters> | undefined
   if (source.pinnedOnly === true) normalized.pinnedOnly = true
   if (source.untaggedOnly === true) normalized.untaggedOnly = true
 
-  // EMPTY_FILTERS supplies the search defaults. These flags are deliberately
-  // removed from the serialized shape unless they are active.
+  // 不保存 EMPTY_FILTERS 里的未启用可选字段。
+  if (!normalized.excludeQuery) delete normalized.excludeQuery
   if (!normalized.pinnedOnly) delete normalized.pinnedOnly
   if (!normalized.untaggedOnly) delete normalized.untaggedOnly
   return normalized
@@ -135,7 +136,8 @@ export function areSearchFiltersEqual(left: SearchFilters, right: SearchFilters)
   const b = normalizeSearchFilter(right)
   const aTags = effectiveTags(a)
   const bTags = effectiveTags(b)
-  if (a.query !== b.query || a.dateRange !== b.dateRange || a.dayKey !== b.dayKey) return false
+  if (a.query !== b.query || a.excludeQuery !== b.excludeQuery) return false
+  if (a.dateRange !== b.dateRange || a.dayKey !== b.dayKey) return false
   if (a.pinnedOnly === true !== (b.pinnedOnly === true)) return false
   if (a.untaggedOnly === true !== (b.untaggedOnly === true)) return false
   if (aTags.length !== bTags.length || aTags.some((tag) => !bTags.includes(tag))) return false

@@ -17,6 +17,8 @@ export type SearchDateRange =
 
 export interface SearchFilters {
   query: string
+  /** 与关键词使用相同的匹配规则，命中时隐藏记录。 */
+  excludeQuery?: string
   /** 兼容单选调用。提供 tags 时以它为准，合并后 tag 同步为首个已选标签。 */
   tag: string | null
   tags?: string[]
@@ -33,6 +35,7 @@ export interface SearchFilters {
 
 export const EMPTY_FILTERS: SearchFilters = {
   query: '',
+  excludeQuery: '',
   tag: null,
   tags: [],
   tagMatchMode: 'any',
@@ -177,6 +180,7 @@ export function hasActiveFilters(filters: SearchFilters): boolean {
     pinnedOnly ||
     untaggedOnly ||
     query.trim().length > 0 ||
+    Boolean(filters.excludeQuery?.trim()) ||
     selectedSearchTags(filters).length > 0 ||
     dateRange !== 'all' ||
     exactDay !== undefined ||
@@ -214,6 +218,7 @@ export function applyFilters(
   }
   const bounds = searchDateBounds(dateRange, now)
   const tags = selectedSearchTags(filters)
+  const excludeQuery = filters.excludeQuery?.trim()
   function matchesDate(entry: Entry): boolean {
     if (customRange) return isInDayRange(entry.createdAt, customRange)
     // 旧筛选可能同时保存了预设和精确日，继续取交集。
@@ -232,6 +237,7 @@ export function applyFilters(
       (!pinnedOnly || isEntryPinned(e)) &&
       matchesDate(e) &&
       matchesTags(e) &&
-      matchesQuery(e, query),
+      matchesQuery(e, query) &&
+      (!excludeQuery || !matchesQuery(e, excludeQuery)),
   )
 }

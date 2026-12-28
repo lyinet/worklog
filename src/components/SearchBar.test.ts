@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { normalizeFilterPreset, type FilterPreset } from '../domain/filterPresets'
+import { normalizeFilterPreset, presetToFilters, type FilterPreset } from '../domain/filterPresets'
 import { applyFilters, EMPTY_FILTERS, hasActiveFilters, mergeSearchFilters, type SearchFilters } from '../domain/search'
 import { dateRangeChange, handlePresetNameKeyDown, plainSearchCopyLabel, SearchBar, searchCopyLabel } from './SearchBar'
 
@@ -59,6 +59,43 @@ function expectTimeButtons(html: string, selected?: string) {
 }
 
 describe('SearchBar', () => {
+  it('排除框默认可见且可收缩，只填排除也显示命中数、清除和保存入口', () => {
+    const empty = renderSearchBar(EMPTY_FILTERS)
+    expect(empty).toMatch(/<input\b[^>]*aria-label="排除"[^>]*>/)
+    expect(empty).not.toContain('aria-label="清除排除"')
+
+    const html = renderSearchBar({ ...EMPTY_FILTERS, excludeQuery: ' 联调 ' })
+    const input = html.match(/<input\b[^>]*aria-label="排除"[^>]*>/)?.[0]
+    expect(input).toContain('value=" 联调 "')
+    expect(input).toContain('w-full min-w-0')
+    expect(html).toMatch(/<button\b[^>]*aria-label="清除排除"/)
+    expect(html).toContain('找到 1 条')
+    expect(html).toContain('aria-label="清空全部筛选"')
+    expect(html).toContain('保存当前筛选')
+  })
+
+  it('排除框只有空格时仍可单独清除，不激活筛选', () => {
+    const html = renderSearchBar({ ...EMPTY_FILTERS, excludeQuery: '   ' })
+    expect(html).toContain('aria-label="清除排除"')
+    expect(html).not.toContain('找到')
+    expect(html).not.toContain('aria-label="清空全部筛选"')
+    expect(html).not.toContain('保存当前筛选')
+  })
+
+  it('命中关键词的记录也能被排除，清掉排除后恢复其他条件下的结果', () => {
+    const filters = { query: '上线', tag: '发布', excludeQuery: '#测试' }
+    const html = renderSearchBar(filters)
+    expect(html).toContain('找到 0 条')
+    expect(copyButton(html)).toContain('disabled=""')
+    expect(plainCopyButton(html)).toContain('disabled=""')
+
+    const cleared = renderSearchBar(mergeSearchFilters(filters, { excludeQuery: '' }))
+    expect(cleared).not.toContain('aria-label="清除排除"')
+    expect(cleared).toContain('value="上线"')
+    expect(cleared).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>#发布<span/)
+    expect(cleared).toContain('找到 1 条')
+  })
+
   it.each([
     ['yesterday', '昨天'],
     ['recent7', '最近 7 天'],
@@ -276,6 +313,27 @@ describe('SearchBar', () => {
     expect(html).toContain('items-center gap-1 rounded-xl')
     expect(plainCopyButton(html)).toContain('min-w-[5.75rem]')
     expect(html).toContain('</button><span class="sr-only" aria-live="polite" aria-atomic="true"></span>')
+  })
+
+  it('应用预设恢复排除词，切到同关键词的旧预设时清掉排除并切换选中状态', () => {
+    const legacy = { id: 'old', name: '全部上线', filter: { query: '上线', tag: null } }
+    const saved = normalizeFilterPreset({
+      id: 'new', name: '排除测试', filter: { ...legacy.filter, excludeQuery: ' #测试 ' },
+    })
+    const presets = [legacy, saved]
+    const active = renderSearchBar(presetToFilters(saved), undefined, presets)
+    expect(active).toContain('value="#测试"')
+    expect(active).toContain('找到 0 条')
+    expect(active).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>排除测试<\/button>/)
+    expect(active).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>全部上线<\/button>/)
+
+    const restored = presetToFilters(legacy)
+    expect(restored).not.toHaveProperty('excludeQuery')
+    const html = renderSearchBar(restored, undefined, presets)
+    expect(html).not.toContain('aria-label="清除排除"')
+    expect(html).toContain('找到 1 条')
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>排除测试<\/button>/)
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>全部上线<\/button>/)
   })
 
   it('有预设时渲染常用筛选 chips、删除按钮和命中状态', () => {

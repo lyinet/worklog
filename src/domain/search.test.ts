@@ -54,6 +54,66 @@ describe('matchesQuery', () => {
   })
 })
 
+describe('排除关键词', () => {
+  const weekly = entry('weekly', 0, '整理周会的会议纪要')
+  const review = entry('review', 0, '评审会议')
+  const other = entry('other', 0, '发布')
+  const list = [weekly, review, other]
+
+  it('只填排除时隐藏正文命中的记录，同时填关键词时排除优先', () => {
+    const filters = { ...EMPTY_FILTERS, excludeQuery: '  周会  ' }
+    expect(applyFilters(list, filters)).toEqual([review, other])
+    expect(applyFilters(list, { ...filters, query: '会议' })).toEqual([review])
+  })
+
+  it('「会」和「周会」分别用作关键词时，都按完整排除词隐藏记录', () => {
+    expect(applyFilters(list, { query: '会', tag: null, excludeQuery: '周会' })).toEqual([review])
+    expect(applyFilters(list, { query: '周会', tag: null, excludeQuery: '会' })).toEqual([])
+  })
+
+  it('排除与关键词一样忽略大小写，但区分 cafe 和 café', () => {
+    const plain = entry('plain', 0, 'Cafe')
+    const accented = entry('accented', 0, 'Café')
+    const records = [plain, accented]
+    expect(matchesQuery(accented, 'cafe')).toBe(false)
+    expect(matchesQuery(plain, 'CAFÉ')).toBe(false)
+    expect(matchesQuery(accented, 'CAFÉ')).toBe(true)
+    for (const excludeQuery of ['cafe', 'CAFÉ']) {
+      expect(applyFilters(records, { ...EMPTY_FILTERS, excludeQuery })).toEqual(
+        records.filter((record) => !matchesQuery(record, excludeQuery)),
+      )
+    }
+  })
+
+  it.each(['', '  \t '])('排除为 %j 时不改变原有结果', (excludeQuery) => {
+    expect(applyFilters(list, { ...EMPTY_FILTERS, excludeQuery })).toEqual(list)
+    expect(applyFilters(list, { query: '会议', tag: null, excludeQuery })).toEqual([weekly, review])
+  })
+
+  it('忽略大小写，保留内部空格并按整段子串匹配', () => {
+    const phrase = entry('phrase', 0, '准备 API Review 材料')
+    const doubleSpace = entry('double', 0, 'API  review')
+    const word = entry('word', 0, 'API 联调')
+    expect(applyFilters([phrase, doubleSpace, word], {
+      ...EMPTY_FILTERS, excludeQuery: ' api REview ',
+    })).toEqual([doubleSpace, word])
+  })
+
+  it('标签匹配只去掉开头的一个 #，正文匹配保留 #', () => {
+    const tagged = entry('tagged', 0, '联调', ['openapi'])
+    const plain = entry('plain', 0, 'API 文档')
+    const records = [tagged, plain, other]
+    expect(applyFilters(records, { ...EMPTY_FILTERS, excludeQuery: 'api' })).toEqual([other])
+    expect(applyFilters(records, { ...EMPTY_FILTERS, excludeQuery: ' #API ' })).toEqual([plain, other])
+    expect(applyFilters(records, { ...EMPTY_FILTERS, excludeQuery: '##api' })).toEqual(records)
+  })
+
+  it('主搜索中的减号仍是普通字符', () => {
+    const literal = entry('literal', 0, '项目-周会')
+    expect(applyFilters([...list, literal], { query: '-周会', tag: null })).toEqual([literal])
+  })
+})
+
 describe('getSearchDateRangeStart / matchesDateRange', () => {
   function expectBoundary(range: SearchDateRange, now: number, start: number) {
     expect(getSearchDateRangeStart(range, now)).toBe(start)
@@ -246,6 +306,19 @@ describe('mergeSearchFilters', () => {
     ...tagged, tag: null, tags: [], tagMatchMode: 'any', untaggedOnly: true,
   })
   const multi: SearchFilters = { ...tagged, tags: ['api', 'bug'], tagMatchMode: 'all' }
+
+  it('编辑或单独清除排除词保留其余条件，清空全部也会重置排除词', () => {
+    const current = { ...multi, customRange: { start: '2026-05-01', end: '2026-05-06' } }
+    const next = mergeSearchFilters(current, { excludeQuery: '周会 ' })
+    expect(next).toEqual({ ...current, excludeQuery: '周会 ' })
+    expect(mergeSearchFilters(next, { query: '会议' }).excludeQuery).toBe('周会 ')
+    for (const excludeQuery of [undefined, '']) {
+      const cleared = mergeSearchFilters(next, { excludeQuery })
+      expect(cleared).toMatchObject(current)
+      expect(cleared.excludeQuery).toBeFalsy()
+    }
+    expect(mergeSearchFilters(next, EMPTY_FILTERS)).toEqual(EMPTY_FILTERS)
+  })
 
   it('打开无标签会清除具体标签，关闭时不恢复旧标签', () => {
     const next = mergeSearchFilters(tagged, Object.freeze({ untaggedOnly: true }))
@@ -445,6 +518,31 @@ describe('applyFilters', () => {
     older,
   ]
   const filters = { query: '登录', tag: 'api' }
+
+  it.each([
+    { dateRange: 'today' },
+    { dayKey: '2026-05-06' },
+    { customRange: { start: '2026-05-06', end: '2026-05-07' } },
+  ] as const)('排除词与关键词、标签和日期条件 %o 同时生效', (date) => {
+    expect(applyFilters(entries, { ...filters, ...date, excludeQuery: '测试', now })).toEqual([first])
+  })
+
+  it('多标签任意和全部、无标签、仅看置顶均保留排除条件', () => {
+    const both = entry('both', now, '联调', ['api', 'bug'])
+    const hidden = entry('hidden', now, '周会', ['api', 'bug'])
+    const pinned = { ...entry('pinned', now, '部署'), pinned: true }
+    const list = [
+      first, both, hidden, pinned,
+      { ...entry('weekly', now, '周会'), pinned: true },
+      { ...entry('tagged', now, '部署', ['发布']), pinned: true },
+      entry('unpinned', now, '部署'),
+    ]
+    const exclude = { ...EMPTY_FILTERS, excludeQuery: '周会' }
+    const multi = { ...exclude, tags: ['api', 'bug'] }
+    expect(applyFilters(list, { ...multi, tagMatchMode: 'any' })).toEqual([first, both])
+    expect(applyFilters(list, { ...multi, tagMatchMode: 'all' })).toEqual([both])
+    expect(applyFilters(list, { ...exclude, pinnedOnly: true, untaggedOnly: true })).toEqual([pinned])
+  })
 
   it('上周与关键词和标签取交集，排除两端之外的记录', () => {
     const start = new Date(2026, 3, 27).getTime()
@@ -897,6 +995,8 @@ describe('hasActiveFilters', () => {
 
   it.each([
     [{ query: '', tag: null }, false],
+    [{ query: '', tag: null, excludeQuery: ' 周会 ' }, true],
+    [{ query: '', tag: null, excludeQuery: ' \t ' }, false],
     [{ query: ' ', tag: null, pinnedOnly: false }, false],
     [{ query: '', tag: '', pinnedOnly: false }, false],
     [{ query: '', tag: null, untaggedOnly: false }, false],
