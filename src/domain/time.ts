@@ -19,9 +19,15 @@ export function startOfDay(ms: number): number {
 }
 
 export function startOfWeek(ms: number, weekStartsOn = 1): number {
-  const day = new Date(ms).getDay()
-  const diff = (day - weekStartsOn + 7) % 7
-  return startOfDay(ms) - diff * DAY_MS
+  const d = new Date(ms)
+  const diff = (d.getDay() - weekStartsOn + 7) % 7
+  // 按本地日历回退，跨夏令时的一天可能只有 23 小时或长达 25 小时。
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - diff).getTime()
+}
+
+export function startOfMonth(ms: number): number {
+  const d = new Date(ms)
+  return new Date(d.getFullYear(), d.getMonth(), 1, 0, 0, 0, 0).getTime()
 }
 
 export function isSameDay(a: number, b: number): boolean {

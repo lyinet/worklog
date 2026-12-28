@@ -8,8 +8,8 @@
 只解决一件事：让你在想记的那一秒，记录不被界面耽误。
 
 ![CI](https://github.com/lyinet/worklog/actions/workflows/ci.yml/badge.svg)
-![version](https://img.shields.io/badge/version-1.3.0-7ee2a8)
-![tests](https://img.shields.io/badge/tests-211%20passed-7ee2a8)
+![version](https://img.shields.io/badge/version-1.4.0-7ee2a8)
+![tests](https://img.shields.io/badge/tests-293%20passed-7ee2a8)
 ![platform](https://img.shields.io/badge/Android-7.0%2B%20%C2%B7%20PWA-3ddc84)
 ![license](https://img.shields.io/badge/license-MIT-4b8bbe)
 ![deps](https://img.shields.io/badge/runtime%20deps-4-informational)
@@ -48,6 +48,7 @@
 
 - 打开即输入态：启动直接聚焦输入框，回车提交
 - 行内 `#标签`：自动识别、高亮、点击即筛选，写入时已归一化
+- 输入栏 `#标签` 自动补全，支持键盘和触控选择，中文输入法选词时不抢按键。常用标签可直接点选
 - 桌面小部件 2×1：点一下直达输入态，键盘自动弹起
 - 通知栏快捷记录：常驻静音通知，点通知或「记一笔」按钮直达输入态（[docs/NOTIFICATION.md](docs/NOTIFICATION.md)）
 - 通知栏直接回复：在通知里打一句发送就记下了，不用打开 App；App 下次启动自动补入（[docs/NOTIFICATION-REPLY.md](docs/NOTIFICATION-REPLY.md)）
@@ -56,7 +57,9 @@
 **回看**
 
 - 时间线按天分组（今天 / 昨天 / 前天 / 具体日期）
-- 搜索正文与标签；标签点一下就筛
+- 在时间线上一键复制当日记录为 Markdown，筛选后只复制命中的记录
+- 搜索正文与标签，点一下标签就能筛选
+- 按时间范围快捷筛选（全部 / 今天 / 本周 / 本月），实时显示命中条数，可一键清空全部筛选
 - 顶部实时统计：今天 / 本周 / 总计
 - 统计面板：连续记录天数、本周 vs 上周、最近 30 天热力图、标签分布
 
@@ -64,7 +67,7 @@
 
 - 点条目展开：编辑 / 复制 / 删除，删除有二次确认 + 5 秒撤销
 - 导出 Markdown（按天分组，直接贴周报）与 JSON 备份（文件名精确到分钟）
-- 导出周报：选本周 / 上周 / 最近 7 天 / 本月或自选日期，按标签归组 + 按天时间线，直接粘进汇报（[docs/SUMMARY.md](docs/SUMMARY.md)）
+- 周报可选本周 / 上周 / 最近 7 天 / 本月或自选日期，按标签归组，附按天时间线。支持按标签筛选、折叠预览、一键复制 Markdown 或下载文件（[docs/SUMMARY.md](docs/SUMMARY.md)）
 - 从 JSON 备份恢复：**合并**而非覆盖，同 id 保留 `updatedAt` 较新的那条
 
 **装得上**
@@ -88,7 +91,7 @@
 ```bash
 pnpm install
 pnpm dev      # http://localhost:5199
-pnpm test     # 140 个纯逻辑测试
+pnpm test     # 293 个单元测试
 pnpm build    # tsc -b + vite build
 ```
 
@@ -103,10 +106,12 @@ src/
   domain/        纯逻辑：不 import React、不碰 DOM、不摸 window，能在 Node 里跑测试
     types.ts       Entry / DayGroup
     tags.ts        #标签 解析、剥离、分词、增删
+    tagSuggest.ts  #标签 自动补全与常用标签排序
     time.ts        本地日期、时间格式化、周起点
     grouping.ts    按天分组
-    search.ts      子串搜索 + 标签筛选
+    search.ts      子串搜索 + 标签与时间范围筛选
     stats.ts       今日/本周/标签计数
+    summary.ts     周报按标签归组、按天时间线、日报 Markdown
     export.ts      Markdown / JSON 导出
     import.ts      备份校验 + 按 id 合并
     removal.ts     删除的「5 秒可撤销」状态机
@@ -128,7 +133,7 @@ src/
 
 ## 质量与已验证的部分
 
-- **211 个单元测试**覆盖 tags / time / grouping / search / stats / export / import / removal / 语音文本 / 通知状态归一 / 周报摘要 / 通知回复落库。
+- **293 个单元测试**覆盖 tags / time / grouping / search / stats / export / import / removal / 标签补全 / 搜索时间范围筛选 / 语音文本 / 通知状态归一与开关文案 / 周报摘要与日报 Markdown / 通知回复落库。
 - **设备实测**（Android 16 模拟器，emulator-5554）：输入聚焦、标签筛选、统计、删除撤销、小部件点击进输入态、语音权限与错误链路、通知栏点击进输入态与开机恢复。截图在 [docs/screenshots](docs/screenshots)。
 - **release 包单独实测**：minify 打开后 Capacitor 插件仍正常注册，通知链路可用。
 
@@ -161,6 +166,9 @@ src/
 - [x] 通知栏快捷记录（点击即记）
 - [x] 通知内直接回复写入（原生待入库队列，App 启动时补库）
 - [x] 周报导出（按标签归组 + 按天时间线）
+- [x] 输入栏 #标签 自动补全与常用标签快捷点选
+- [x] 周报一键复制 / 折叠预览 / 按标签筛选与时间线按天快捷复制
+- [x] 搜索按时间范围快捷筛选（今天 / 本周 / 本月）与命中计数
 - [x] release 签名发布流程自动化
 - [x] CI：测试 + 构建 + 出 debug APK 产物
 - [ ] 真机上的语音识别实测与错误文案打磨

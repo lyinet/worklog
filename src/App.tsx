@@ -7,7 +7,7 @@ import { Timeline } from './components/Timeline'
 import { TopBar } from './components/TopBar'
 import { UndoBar } from './components/UndoBar'
 import { groupByDay } from './domain/grouping'
-import { applyFilters } from './domain/search'
+import { applyFilters, hasActiveFilters, type SearchDateRange } from './domain/search'
 import { computeStats, summarize } from './domain/stats'
 import { useEntries } from './state/useEntries'
 import { useNotificationReplies } from './state/useNotificationReplies'
@@ -71,6 +71,7 @@ export default function App() {
   const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
   const [activeTag, setActiveTag] = useState<string | null>(null)
+  const [dateRange, setDateRange] = useState<SearchDateRange>('all')
   const [menuOpen, setMenuOpen] = useState(false)
   // 仅开发期：?stats=1 直接展开统计面板，方便截图自查
   const [statsOpen, setStatsOpen] = useState(
@@ -79,13 +80,19 @@ export default function App() {
 
   const summary = useMemo(() => summarize(entries), [entries])
   const stats = useMemo(() => computeStats(entries), [entries])
-  const visible = useMemo(
-    () => applyFilters(entries, { query, tag: activeTag }),
-    [entries, query, activeTag],
+  const filters = useMemo(
+    () => ({ query, tag: activeTag, dateRange }),
+    [query, activeTag, dateRange],
   )
-  const groups = useMemo(() => groupByDay(visible), [visible])
+  const filtered = useMemo(() => applyFilters(entries, filters), [entries, filters])
+  const groups = useMemo(() => groupByDay(filtered), [filtered])
+  const hasFilter = hasActiveFilters(filters)
 
-  const filtered = query.trim() !== '' || activeTag !== null
+  function clearFilters() {
+    setQuery('')
+    setActiveTag(null)
+    setDateRange('all')
+  }
 
   return (
     <div className="flex h-full flex-col bg-[#0b0b0c]">
@@ -96,10 +103,7 @@ export default function App() {
         searching={searching}
         onToggleSearch={() => {
           setSearching((v) => !v)
-          if (searching) {
-            setQuery('')
-            setActiveTag(null)
-          }
+          if (searching) clearFilters()
         }}
         onOpenMenu={() => setMenuOpen(true)}
       />
@@ -111,6 +115,12 @@ export default function App() {
           tags={summary.tags}
           activeTag={activeTag}
           onTagChange={setActiveTag}
+          dateRange={dateRange}
+          onDateRangeChange={setDateRange}
+          matchCount={filtered.length}
+          totalCount={summary.total}
+          hasActiveFilter={hasFilter}
+          onClearFilters={clearFilters}
         />
       )}
 
@@ -129,14 +139,12 @@ export default function App() {
       <main className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-6">
         {status === 'loading' ? (
           <p className="py-16 text-center text-[13px] text-[#4a4a50]">加载中…</p>
-        ) : filtered && visible.length === 0 ? (
+        ) : hasFilter && filtered.length === 0 ? (
           <div className="py-16 text-center">
             <p className="text-[14px] text-[#5d5d64]">没有匹配的记录</p>
             <button
-              onClick={() => {
-                setQuery('')
-                setActiveTag(null)
-              }}
+              type="button"
+              onClick={clearFilters}
               className="mt-2 text-[13px] text-[#7ee2a8]"
             >
               清除筛选
