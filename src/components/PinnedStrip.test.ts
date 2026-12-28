@@ -6,7 +6,7 @@ import { groupByDay } from '../domain/grouping'
 import { hideRemoval, initialRemovalState, undoRemoval } from '../domain/removal'
 import { applyFilters } from '../domain/search'
 import { dayKey } from '../domain/time'
-import type { Entry } from '../domain/types'
+import type { Entry, ReviewOrder } from '../domain/types'
 import { entryRowId } from './entryJump'
 import { usePinnedStrip } from './PinnedStrip'
 import { Timeline } from './Timeline'
@@ -18,9 +18,11 @@ function entry(id: string, changes: Partial<Entry> = {}): Entry {
   return { id, text: id, tags: [], createdAt: now, updatedAt: now, pinned: true, ...changes }
 }
 
-function renderTimeline(entries: Entry[], highlightQuery = '') {
+function renderTimeline(entries: Entry[], highlightQuery = '', reviewOrder: ReviewOrder = 'newest') {
   return renderToStaticMarkup(createElement(Timeline, {
-    groups: groupByDay(entries, now),
+    groups: groupByDay(entries, now, reviewOrder),
+    reviewOrder,
+    onReviewOrderChange: vi.fn(),
     rankedTags: [],
     onUpdate: vi.fn(),
     onTogglePin: vi.fn(),
@@ -95,6 +97,17 @@ describe('时间线置顶区', () => {
     expect(days).toMatch(/今天.*id="entry-new" tabindex="-1".*>今日发布<.*昨天.*id="entry-old" tabindex="-1".*>昨日联调</)
     expect(html.match(/>今日发布</g)).toHaveLength(2)
     expect(html.match(/>昨日联调</g)).toHaveLength(2)
+  })
+
+  it('从早到晚时快捷区仍从新到旧，日期行中的置顶跟随日内时间', () => {
+    const html = renderTimeline([
+      entry('new', { text: '今日发布' }),
+      entry('early', { pinned: false, createdAt: yesterday - 1 }),
+      entry('old', { text: '昨日联调', createdAt: yesterday }),
+      entry('late', { pinned: false, createdAt: yesterday + 1 }),
+    ], '', 'oldest')
+    expect(pinnedSection(html)).toMatch(/>今日发布<.*>昨日联调</)
+    expect(html).toMatch(/昨天.*id="entry-early".*id="entry-old".*id="entry-late".*今天.*id="entry-new"/)
   })
 
   it('同文记录按 id 定位，每个目标只在日期行出现一次，保留键盘焦点样式', () => {

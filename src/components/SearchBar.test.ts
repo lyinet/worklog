@@ -1,9 +1,17 @@
-import { createElement } from 'react'
+import { createElement, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { normalizeFilterPreset, presetToFilters, type FilterPreset } from '../domain/filterPresets'
 import { applyFilters, EMPTY_FILTERS, hasActiveFilters, mergeSearchFilters, type SearchFilters } from '../domain/search'
-import { dateRangeChange, handlePresetNameKeyDown, plainSearchCopyLabel, SearchBar, searchCopyLabel } from './SearchBar'
+import * as clipboard from './clipboard'
+import {
+  dateRangeChange,
+  handlePresetNameKeyDown,
+  plainSearchCopyLabel,
+  SearchBar,
+  searchCopyLabel,
+  useSearchCopy,
+} from './SearchBar'
 
 function renderSearchBar(
   filters: SearchFilters,
@@ -20,6 +28,7 @@ function renderSearchBar(
     inputRef: null,
     filters,
     entries: applyFilters(entries, filters),
+    reviewOrder: 'newest',
     tags,
     totalCount: entries.length,
     hasActiveFilter: hasActiveFilters(filters),
@@ -382,6 +391,42 @@ describe('handlePresetNameKeyDown', () => {
     expect(otherEvent.preventDefault).not.toHaveBeenCalled()
     expect(otherEvent.stopPropagation).not.toHaveBeenCalled()
     expect(cancel).toHaveBeenCalledOnce()
+  })
+})
+
+describe('搜索复制的回看顺序', () => {
+  it('只切换顺序时两种复制都跟随屏幕，切回时也不复用旧反馈', () => {
+    const filters = { query: '联调', tag: null }
+    const entries = ['联调开始', '联调完成'].map((text, index) => {
+      const createdAt = new Date(2026, 2, 2, 9 + index).getTime()
+      return { id: text, text, tags: [], createdAt, updatedAt: createdAt }
+    })
+    const copy = vi.fn()
+    const feedback = vi.spyOn(clipboard, 'useCopyFeedback').mockReturnValue({ copy, feedback: null })
+    function Probe() {
+      const [step, setStep] = useState(0)
+      const actions = useSearchCopy(entries, filters, step === 1 ? 'oldest' : 'newest')
+      actions.copyMarkdown()
+      actions.copyPlainText()
+      if (step < 2) setStep(step + 1)
+      return null
+    }
+    try {
+      renderToStaticMarkup(createElement(Probe))
+      const first = '筛选：关键词 "联调" · 共 2 条\n\n'
+      const markdown = first + '## 2026-03-02\n\n'
+      const plain = first + '2026-03-02\n'
+      const newest = [markdown + '- 10:00 联调完成\n- 09:00 联调开始\n', plain + '10:00 联调完成\n09:00 联调开始\n']
+      expect(copy.mock.calls.map(([text]) => text)).toEqual([
+        ...newest,
+        markdown + '- 09:00 联调开始\n- 10:00 联调完成\n',
+        plain + '09:00 联调开始\n10:00 联调完成\n',
+        ...newest,
+      ])
+      expect(new Set(copy.mock.calls.map(([, key]) => key)).size).toBe(6)
+    } finally {
+      feedback.mockRestore()
+    }
   })
 })
 

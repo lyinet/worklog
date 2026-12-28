@@ -19,6 +19,8 @@ function entry(id: string, day: number, changes: Partial<Entry> = {}): Entry {
 function renderTimeline(entries: Entry[]) {
   return renderToStaticMarkup(createElement(Timeline, {
     groups: groupByDay(entries, now),
+    reviewOrder: 'newest',
+    onReviewOrderChange: vi.fn(),
     rankedTags: [],
     onUpdate: vi.fn(),
     onTogglePin: vi.fn(),

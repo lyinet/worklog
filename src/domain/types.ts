@@ -70,6 +70,8 @@ export interface DayRange {
   end: string
 }
 
+export type ReviewOrder = 'newest' | 'oldest'
+
 export type DayGroup<T> = {
   /** Local calendar day, `YYYY-MM-DD`. */
   key: string

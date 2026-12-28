@@ -34,6 +34,7 @@ import { useNotificationReplies } from './state/useNotificationReplies'
 import { useSnippets } from './state/useSnippets'
 import { createStore } from './storage/idb'
 import { clearEditDraft, loadEditDraft, type EditDraft } from './storage/editDraft'
+import { loadReviewOrder, saveReviewOrder } from './storage/reviewOrder'
 import { MemoryStore } from './storage/types'
 
 /** 原生壳里手动拉起软键盘；浏览器里什么都不做。 */
@@ -110,6 +111,7 @@ export default function App() {
 
   const [searching, setSearching] = useState(false)
   const [filters, setFilters] = useState(EMPTY_FILTERS)
+  const [reviewOrder, setReviewOrder] = useState(() => loadReviewOrder())
   const [duplicateId, setDuplicateId] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [filterPresetManagerOpen, setFilterPresetManagerOpen] = useState(false)
@@ -137,7 +139,7 @@ export default function App() {
   const filtered = useMemo(() => applyFilters(entries, filters), [entries, filters])
   const visibleIds = useMemo(() => new Set(filtered.map((entry) => entry.id)), [filtered])
   const selectedIdSet = new Set(selectedIds)
-  const groups = useMemo(() => groupByDay(filtered), [filtered])
+  const groups = useMemo(() => groupByDay(filtered, undefined, reviewOrder), [filtered, reviewOrder])
   const hasFilter = hasActiveFilters(filters)
   const highlightQuery = searching && filters.query.trim() ? filters.query : ''
 
@@ -415,6 +417,7 @@ export default function App() {
           onChange={updateFilters}
           tags={summary.tags}
           entries={filtered}
+          reviewOrder={reviewOrder}
           totalCount={summary.total}
           hasActiveFilter={hasFilter}
           onClearFilters={clearFilters}
@@ -466,6 +469,8 @@ export default function App() {
           <Timeline
             ref={timelineRef}
             groups={groups}
+            reviewOrder={reviewOrder}
+            onReviewOrderChange={(order) => setReviewOrder(saveReviewOrder(order))}
             rankedTags={rankedTags}
             onUpdate={update}
             onTogglePin={togglePin}

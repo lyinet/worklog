@@ -8,7 +8,7 @@ function entry(id: string, createdAt: number): Entry {
 }
 
 describe('可跳转日期', () => {
-  it('合并同一天的分组，按日期从新到旧统计，不改动入参', () => {
+  it('合并同一天的分组，保留日期首次出现的顺序，不改动入参', () => {
     const first = new Date(2026, 11, 18, 12).getTime()
     const last = new Date(2026, 11, 20, 12).getTime()
     const groups = [
@@ -17,10 +17,20 @@ describe('可跳转日期', () => {
     ]
     const before = structuredClone(groups)
     expect(getAvailableDays(groups)).toEqual([
-      { dayKey: '2026-12-20', count: 2 },
       { dayKey: '2026-12-18', count: 2 },
+      { dayKey: '2026-12-20', count: 2 },
     ])
     expect(groups).toEqual(before)
+  })
+
+  it('跟随回看顺序，两个日期等距时始终跳到较晚一天', () => {
+    const entries = [entry('a', new Date(2026, 11, 18).getTime()), entry('b', new Date(2026, 11, 20).getTime())]
+    for (const order of ['newest', 'oldest'] as const) {
+      const groups = groupByDay(entries, undefined, order)
+      const keys = getAvailableDays(groups).map((day) => day.dayKey)
+      expect(keys).toEqual(groups.map((group) => group.key))
+      expect(resolveNearestDayKey('2026-12-19', keys)).toEqual({ dayKey: '2026-12-20', exact: false })
+    }
   })
 
   it('只在本地午夜切换日期', () => {

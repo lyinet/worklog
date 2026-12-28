@@ -1,11 +1,12 @@
-import type { DayGroup, Entry } from './types'
+import type { DayGroup, Entry, ReviewOrder } from './types'
 import { dayKey, formatDayLabel, relativeDayLabel } from './time'
 
-/**
- * Group entries into local days, newest day first and newest entry first
- * within each day. Input order does not matter.
- */
-export function groupByDay(entries: readonly Entry[], now = Date.now()): DayGroup<Entry>[] {
+/** 按本地日分组，默认日期和日内记录都从新到旧。 */
+export function groupByDay(
+  entries: readonly Entry[],
+  now = Date.now(),
+  order: ReviewOrder = 'newest',
+): DayGroup<Entry>[] {
   const buckets = new Map<string, Entry[]>()
 
   for (const entry of entries) {
@@ -15,7 +16,7 @@ export function groupByDay(entries: readonly Entry[], now = Date.now()): DayGrou
     else buckets.set(key, [entry])
   }
 
-  return [...buckets.entries()]
+  const groups = [...buckets.entries()]
     .map(([key, list]) => {
       const sorted = [...list].sort((a, b) => b.createdAt - a.createdAt)
       const first = sorted[0]
@@ -30,4 +31,11 @@ export function groupByDay(entries: readonly Entry[], now = Date.now()): DayGrou
     })
     .sort((a, b) => b.at - a.at)
     .map(({ at: _at, ...group }) => group)
+
+  // 默认稳定排序保留同一时刻的输入顺序。反转排序结果，让并列项也严格反向。
+  if (order === 'oldest') {
+    groups.reverse()
+    for (const group of groups) group.entries.reverse()
+  }
+  return groups
 }

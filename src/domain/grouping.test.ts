@@ -110,7 +110,45 @@ describe('groupByDay', () => {
     expect(groups[0]?.entries.map((e) => e.id)).toEqual(['b', 'a'])
   })
 
+  it('从早到晚反转日期和日内记录，跨本地午夜仍按原日分桶，切回后恢复默认', () => {
+    const entries = Object.freeze([
+      entry('night', '深夜', '2026-05-05T23:59:59'),
+      entry('noon', '午间', '2026-05-06T12:00:00'),
+      entry('early', '早会', '2026-05-05T08:00:00'),
+      entry('midnight', '零点', '2026-05-06T00:00:00'),
+    ])
+    const newest = groupByDay(entries, now)
+    const oldest = groupByDay(entries, now, 'oldest')
+    expect(oldest.map(({ key, relative, entries }) => [key, relative, entries.map((e) => e.id)])).toEqual([
+      ['2026-05-05', '昨天', ['early', 'night']],
+      ['2026-05-06', '今天', ['midnight', 'noon']],
+    ])
+    expect(newest.map((group) => group.entries.map((e) => e.id))).toEqual([['noon', 'midnight'], ['night', 'early']])
+    expect(groupByDay(entries, now, 'newest')).toEqual(newest)
+  })
+
+  it('同一时间默认保持输入顺序，从早到晚严格反转并列项，重复分组结果一致', () => {
+    const entries = ['b', 'a', 'c'].map((id) => entry(id, id, '2026-05-06T10:00'))
+    expect(groupByDay(entries, now)[0]?.entries).toEqual(entries)
+    const oldest = groupByDay(entries, now, 'oldest')
+    expect(oldest[0]?.entries.map((e) => e.id)).toEqual(['c', 'a', 'b'])
+    expect(groupByDay(entries, now, 'oldest')).toEqual(oldest)
+    expect(entries.map((e) => e.id)).toEqual(['b', 'a', 'c'])
+  })
+
+  it('关键词筛选只保留命中记录，置顶仍按时间排在所属日期内', () => {
+    const morning = entry('a', '联调准备', '2026-05-04T08:00')
+    const pinned = { ...entry('b', '联调进展', '2026-05-04T10:00'), pinned: true }
+    const evening = entry('c', '联调复盘', '2026-05-04T18:00')
+    const next = entry('d', '联调完成', '2026-05-06T12:00')
+    const hidden = entry('e', '其他', '2026-05-05T10:00')
+    const visible = applyFilters([pinned, next, morning, hidden, evening], { ...EMPTY_FILTERS, query: '联调' })
+    expect(groupByDay(visible, now).map((day) => day.entries)).toEqual([[next], [evening, pinned, morning]])
+    expect(groupByDay(visible, now, 'oldest').map((day) => day.entries)).toEqual([[morning, pinned, evening], [next]])
+  })
+
   it('returns an empty list for no entries', () => {
     expect(groupByDay([], now)).toEqual([])
+    expect(groupByDay([], now, 'oldest')).toEqual([])
   })
 })

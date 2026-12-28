@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useMemo, type Ref } from 'react'
 import { dayToMarkdown, dayToPlainText } from '../domain/summary'
 import type { TagSuggestion } from '../domain/tagSuggest'
-import type { DayGroup, Entry } from '../domain/types'
+import type { DayGroup, Entry, ReviewOrder } from '../domain/types'
 import type { EditDraft } from '../storage/editDraft'
 import { useCopyFeedback } from './clipboard'
 import { DayJumpBar } from './DayJumpBar'
@@ -10,6 +10,10 @@ import { EntryRow } from './EntryRow'
 import { PinnedStrip } from './PinnedStrip'
 
 const copyButton = 'h-9 shrink-0 rounded-lg px-1.5 text-[12px] whitespace-nowrap text-[#7ee2a8] active:bg-[#14201a]'
+const reviewOptions = [
+  { order: 'newest', label: '从新到旧' },
+  { order: 'oldest', label: '从早到晚' },
+] as const
 
 export interface TimelineHandle {
   jump: (id: string) => void
@@ -18,6 +22,8 @@ export interface TimelineHandle {
 interface TimelineProps {
   ref?: Ref<TimelineHandle>
   groups: DayGroup<Entry>[]
+  reviewOrder: ReviewOrder
+  onReviewOrderChange: (order: ReviewOrder) => void
   rankedTags: readonly TagSuggestion[]
   onUpdate: (id: string, text: string, createdAt?: number) => Promise<boolean | void>
   onTogglePin: (id: string) => Promise<void>
@@ -33,9 +39,26 @@ interface TimelineProps {
   onRestoredEdit?: (id: string) => void
 }
 
+export function useDayCopy(reviewOrder: ReviewOrder) {
+  const { copy, feedback } = useCopyFeedback(1800)
+
+  // 日报会稳定地按时间升序排列，先还原同一时刻记录的原始先后。
+  function dayForCopy(group: DayGroup<Entry>) {
+    return reviewOrder === 'oldest' ? { ...group, entries: [...group.entries].reverse() } : group
+  }
+
+  return {
+    feedback,
+    copyMarkdown: (group: DayGroup<Entry>) => void copy(dayToMarkdown(dayForCopy(group)), group.key),
+    copyPlainText: (group: DayGroup<Entry>) => void copy(dayToPlainText(dayForCopy(group)), group.key + ':plain'),
+  }
+}
+
 export function Timeline({
   ref,
   groups,
+  reviewOrder,
+  onReviewOrderChange,
   rankedTags,
   onUpdate,
   onTogglePin,
@@ -50,7 +73,7 @@ export function Timeline({
   restoredEdit,
   onRestoredEdit,
 }: TimelineProps) {
-  const { copy, feedback } = useCopyFeedback(1800)
+  const { copyMarkdown, copyPlainText, feedback } = useDayCopy(reviewOrder)
   const { jump, jumpToDay, clear } = useMemo(createEntryJump, [])
   useImperativeHandle(ref, () => ({ jump }), [jump])
   useEffect(() => clear, [clear])
@@ -75,6 +98,20 @@ export function Timeline({
 
   return (
     <div className="space-y-1">
+      <div role="group" aria-label="回看顺序" className="mb-2 flex min-w-0 items-center gap-1">
+        <span className="mr-auto min-w-0 truncate text-[13px] text-[#9a9aa2]">回看顺序</span>
+        {reviewOptions.map(({ order, label }) => (
+          <button
+            key={order}
+            type="button"
+            aria-pressed={reviewOrder === order}
+            onClick={() => onReviewOrderChange(order)}
+            className="h-10 shrink-0 rounded-lg px-3 text-[13px] whitespace-nowrap text-[#9a9aa2] focus-visible:outline-2 focus-visible:outline-[#7ee2a8] aria-pressed:bg-[#14201a] aria-pressed:font-medium aria-pressed:text-[#7ee2a8] aria-pressed:inset-ring-1 aria-pressed:inset-ring-[#2f4a3c]"
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <DayJumpBar groups={groups} onJump={jumpToDay} />
       {!selectionMode && (
         <PinnedStrip
@@ -101,7 +138,7 @@ export function Timeline({
             <button
               type="button"
               aria-label={`复制 ${group.label} 的记录`}
-              onClick={() => void copy(dayToMarkdown(group), group.key)}
+              onClick={() => copyMarkdown(group)}
               className={copyButton}
             >
               <span aria-live="polite">
@@ -113,7 +150,7 @@ export function Timeline({
             <button
               type="button"
               aria-label={`复制 ${group.label} 的记录为纯文本`}
-              onClick={() => void copy(dayToPlainText(group), group.key + ':plain')}
+              onClick={() => copyPlainText(group)}
               className={`${copyButton} -mr-1.5`}
             >
               <span aria-live="polite">

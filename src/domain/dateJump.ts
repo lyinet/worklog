@@ -1,15 +1,13 @@
 import type { DayGroup, Entry } from './types'
 
-/** 复用 groupByDay 按本地 dayKey 分好的桶，只统计当前可见的记录。 */
+/** Map 保留日期首次出现的顺序，让跳转列表与当前可见分组一致。 */
 export function getAvailableDays(groups: readonly DayGroup<Entry>[]) {
   const counts = new Map<string, number>()
   for (const { key, entries } of groups) {
     if (!entries.length || !isValidDayKey(key)) continue
     counts.set(key, (counts.get(key) ?? 0) + entries.length)
   }
-  return [...counts]
-    .sort(([a], [b]) => b.localeCompare(a))
-    .map(([dayKey, count]) => ({ dayKey, count }))
+  return [...counts].map(([dayKey, count]) => ({ dayKey, count }))
 }
 
 // 已经是本地日历日。用 UTC 零点作比较坐标，避免夏令时影响两天之间的距离。

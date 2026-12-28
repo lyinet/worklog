@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { toFilteredMarkdown, toFilteredPlainText } from './export'
+import { toFilteredMarkdown, toFilteredPlainText, toJSON, toMarkdown, toPlainText } from './export'
+import { groupByDay } from './grouping'
 import { applyFilters, type SearchFilters } from './search'
 import type { DayGroup, Entry } from './types'
 import {
@@ -897,6 +898,70 @@ describe('排除关键词的筛选说明', () => {
       expect(output).not.toContain('周会的会议纪要')
       expect(output).not.toContain('发布')
     }
+  })
+})
+
+describe('回看时的复制和导出顺序', () => {
+  const filters = { query: '联调', tag: null }
+  const visible = applyFilters([
+    entry('联调开始', '2026-11-14T09:00'),
+    entry('联调准备', '2026-11-13T18:00'),
+    entry('其他任务', '2026-11-15T09:00'),
+    entry('联调完成', '2026-11-14T17:00'),
+  ], filters)
+  const description = '筛选：关键词 "联调" · 共 3 条\n\n'
+  const newestMarkdown = '## 2026-11-14\n\n- 17:00 联调完成\n- 09:00 联调开始\n\n## 2026-11-13\n\n- 18:00 联调准备\n'
+  const newestPlain = '2026-11-14\n17:00 联调完成\n09:00 联调开始\n\n2026-11-13\n18:00 联调准备\n'
+
+  it('搜索复制的两种格式都跟随可见日期和日内顺序，切回后恢复默认', () => {
+    const oldestMarkdown = '## 2026-11-13\n\n- 18:00 联调准备\n\n## 2026-11-14\n\n- 09:00 联调开始\n- 17:00 联调完成\n'
+    const oldestPlain = '2026-11-13\n18:00 联调准备\n\n2026-11-14\n09:00 联调开始\n17:00 联调完成\n'
+    expect(formatSearchResultsMarkdown(visible, filters)).toBe(description + newestMarkdown)
+    expect(formatSearchResultsPlainText(visible, filters)).toBe(description + newestPlain)
+    expect(formatSearchResultsMarkdown(visible, filters, 'oldest')).toBe(description + oldestMarkdown)
+    expect(formatSearchResultsPlainText(visible, filters, 'oldest')).toBe(description + oldestPlain)
+    expect(formatSearchResultsMarkdown(visible, filters, 'newest')).toBe(description + newestMarkdown)
+    expect(formatSearchResultsPlainText(visible, filters, 'newest')).toBe(description + newestPlain)
+  })
+
+  it('从早到晚复制未筛选的结果时，同一时刻也严格反转', () => {
+    const entries = [entry('甲', '2026-11-14T09:00'), entry('乙', '2026-11-14T09:00')]
+    expect(formatSearchResultsMarkdown(entries, undefined, 'oldest')).toBe('## 2026-11-14\n\n- 09:00 乙\n- 09:00 甲\n')
+    expect(formatSearchResultsPlainText(entries, undefined, 'oldest')).toBe('2026-11-14\n09:00 乙\n09:00 甲\n')
+  })
+
+  it('精确日期筛选后，两种回看顺序下按日复制都从早到晚', () => {
+    const matches = applyFilters(visible, { ...filters, dayKey: '2026-11-14' })
+    for (const order of ['newest', 'oldest'] as const) {
+      const day = groupByDay(matches, NOW, order)[0]!
+      expect(dayToMarkdown(day)).toBe('# 工作日报 · 11月14日 周六\n\n- 09:00 联调开始\n- 17:00 联调完成\n')
+      expect(dayToPlainText(day)).toBe('工作日报 · 11月14日 周六\n\n09:00 联调开始\n17:00 联调完成\n')
+    }
+  })
+
+  it('从早到晚复制后，纯文本导出和多选复制仍按日期和日内时间倒序', () => {
+    expect(formatSearchResultsPlainText(visible, filters, 'oldest')).not.toBe(description + newestPlain)
+    expect(toPlainText(visible)).toBe(newestPlain)
+    expect(toFilteredPlainText(visible, filters)).toBe(description + newestPlain)
+    expect(formatSelectedEntriesPlainText(visible)).toBe('所选记录 · 共 3 条\n\n' + newestPlain)
+    expect(formatSelectedEntriesMarkdown(visible)).toBe('# 所选记录 · 共 3 条\n\n' + newestMarkdown)
+  })
+
+  it('回看不改变 JSON 备份的记录顺序，也不写入排序偏好', () => {
+    const original = structuredClone(visible)
+    groupByDay(visible, NOW, 'oldest')
+    expect(JSON.parse(toJSON(visible))).toEqual({
+      version: 1, exportedAt: expect.any(String), entries: original,
+    })
+  })
+
+  it('Markdown 文件仍按日期倒序、日内正序，周报时间线始终正序', () => {
+    const body = '## 2026-11-14\n\n- 09:00 联调开始\n- 17:00 联调完成\n\n## 2026-11-13\n\n- 18:00 联调准备\n'
+    expect(toMarkdown(visible)).toBe('# 工作记录\n\n' + body)
+    expect(toFilteredMarkdown(visible, filters)).toBe('# 工作记录（筛选结果）\n' + description + body)
+    expect(createSummary(visible, RANGE).timeline.map((day) => day.entries.map((item) => item.id))).toEqual([
+      ['联调准备'], ['联调开始', '联调完成'],
+    ])
   })
 })
 

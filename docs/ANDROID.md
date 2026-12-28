@@ -193,12 +193,9 @@ android/app/build/outputs/apk/debug/app-debug.apk
 首次构建会下载 Gradle 8.14.3（约 230 MB）和全部依赖，5–15 分钟很正常；
 后面增量构建几十秒。`gradlew` 没有执行权限时先 `chmod +x gradlew`。
 
-发新版前改两处版本号（`package.json` 和 `android/app/build.gradle`）：
-
-```gradle
-versionCode 2          // 每次必须 +1
-versionName "1.1"      // 必须和 package.json 的 version 完全一致，显示给用户
-```
+发新版前，将 `package.json` 的 `version` 和 `android/app/build.gradle` 的
+`appVersionName` 设为同一版本，并将 `versionCode` 加 1。
+当前版本为 `1.21.0`，`versionCode` 为 `22`。
 
 `build.gradle` 在配置阶段会用 `JsonSlurper` 读根目录 `package.json` 的
 `version` 做校验，不一致直接 `GradleException` 终止构建，避免 APK 版本和

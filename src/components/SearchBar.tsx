@@ -8,7 +8,7 @@ import {
 import { selectedSearchTags, toggleSearchTag, type SearchDateRange, type SearchFilters } from '../domain/search'
 import { formatSearchResultsMarkdown, formatSearchResultsPlainText } from '../domain/summary'
 import { isValidDayRange } from '../domain/time'
-import type { Entry } from '../domain/types'
+import type { Entry, ReviewOrder } from '../domain/types'
 import { useCopyFeedback, type CopyFeedback } from './clipboard'
 
 const DATE_RANGES = [
@@ -70,12 +70,34 @@ export function plainSearchCopyLabel(feedback: CopyFeedback | null, key: symbol)
   return feedback.ok ? '已复制纯文本' : '复制失败'
 }
 
+export function useSearchCopy(entries: readonly Entry[], filters: SearchFilters, reviewOrder: ReviewOrder) {
+  const { copy, feedback } = useCopyFeedback(1800)
+  // 切回相同条件或顺序时也不复用之前的反馈，包括迟到的剪贴板写入结果。
+  const [copyKey, plainCopyKey] = useMemo(
+    () => [Symbol('markdown'), Symbol('plain')] as const,
+    [entries, filters, reviewOrder],
+  )
+  const copyLabel = searchCopyLabel(feedback, copyKey)
+  const plainCopyLabel = plainSearchCopyLabel(feedback, plainCopyKey)
+  const copyAnnouncement = feedback?.key === copyKey
+    ? copyLabel
+    : feedback?.key === plainCopyKey
+      ? plainCopyLabel
+      : ''
+  return {
+    copyLabel, plainCopyLabel, copyAnnouncement,
+    copyMarkdown: () => void copy(formatSearchResultsMarkdown(entries, filters, reviewOrder), copyKey),
+    copyPlainText: () => void copy(formatSearchResultsPlainText(entries, filters, reviewOrder), plainCopyKey),
+  }
+}
+
 interface SearchBarProps {
   inputRef: Ref<HTMLInputElement>
   filters: SearchFilters
   onChange: (changes: Partial<SearchFilters>) => void
   tags: { tag: string; count: number }[]
   entries: readonly Entry[]
+  reviewOrder: ReviewOrder
   totalCount: number
   hasActiveFilter: boolean
   onClearFilters: () => void
@@ -106,6 +128,7 @@ export function SearchBar({
   onChange,
   tags,
   entries,
+  reviewOrder,
   totalCount,
   hasActiveFilter,
   onClearFilters,
@@ -127,17 +150,8 @@ export function SearchBar({
   for (const tag of selectedTags) {
     if (!tagCounts.has(tag)) tagCounts.set(tag, 0)
   }
-  const { copy, feedback } = useCopyFeedback(1800)
-  // 切回相同条件也不复用之前的反馈，包括迟到的剪贴板写入结果。
-  const copyKey = useMemo(() => Symbol('markdown'), [entries, filters])
-  const plainCopyKey = useMemo(() => Symbol('plain'), [entries, filters])
-  const copyLabel = searchCopyLabel(feedback, copyKey)
-  const plainCopyLabel = plainSearchCopyLabel(feedback, plainCopyKey)
-  const copyAnnouncement = feedback?.key === copyKey
-    ? copyLabel
-    : feedback?.key === plainCopyKey
-      ? plainCopyLabel
-      : ''
+  const { copyLabel, plainCopyLabel, copyAnnouncement, copyMarkdown, copyPlainText } =
+    useSearchCopy(entries, filters, reviewOrder)
   const matchCount = entries.length
   const [savingPreset, setSavingPreset] = useState(false)
   const [presetName, setPresetName] = useState('')
@@ -205,7 +219,7 @@ export function SearchBar({
           type="button"
           aria-label="复制结果为 Markdown"
           disabled={matchCount === 0}
-          onClick={() => void copy(formatSearchResultsMarkdown(entries, filters), copyKey)}
+          onClick={copyMarkdown}
           className={`h-9 w-16 shrink-0 rounded-lg whitespace-nowrap text-[13px] active:bg-[#14201a] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8] disabled:opacity-40 ${
             copyLabel === '复制失败' ? 'text-[#e8b4b4]' : 'text-[#7ee2a8]'
           }`}
@@ -216,7 +230,7 @@ export function SearchBar({
           type="button"
           aria-label="复制结果为纯文本"
           disabled={matchCount === 0}
-          onClick={() => void copy(formatSearchResultsPlainText(entries, filters), plainCopyKey)}
+          onClick={copyPlainText}
           className={`h-9 min-w-[5.75rem] shrink-0 rounded-lg px-1.5 whitespace-nowrap text-[13px] active:bg-[#14201a] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8] disabled:opacity-40 ${
             plainCopyLabel === '复制失败' ? 'text-[#e8b4b4]' : 'text-[#7ee2a8]'
           }`}

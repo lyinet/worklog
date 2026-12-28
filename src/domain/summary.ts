@@ -1,4 +1,4 @@
-import type { DayGroup, DayRange, Entry } from './types'
+import type { DayGroup, DayRange, Entry, ReviewOrder } from './types'
 import { selectedSearchTags, type SearchDateRange, type SearchFilters } from './search'
 import { groupByDay } from './grouping'
 import { normalizeTag } from './tags'
@@ -277,8 +277,9 @@ type SearchResultsFormat = 'markdown' | 'plain'
 /** 由调用方提供可见结果，筛选条件仅用于说明。 */
 function formatSearchResults(
   entries: readonly Entry[],
-  filters?: SearchFilters,
-  format: SearchResultsFormat = 'markdown',
+  filters: SearchFilters | undefined,
+  format: SearchResultsFormat,
+  order: ReviewOrder = 'newest',
 ): string {
   if (!entries.length) return ''
 
@@ -289,7 +290,7 @@ function formatSearchResults(
     if (description) lines.push(description, '')
   }
 
-  for (const group of groupByDay(entries)) {
+  for (const group of groupByDay(entries, undefined, order)) {
     lines.push(markdown ? '## ' + group.key : group.key)
     if (markdown) lines.push('')
     for (const entry of group.entries) {
@@ -306,15 +307,17 @@ function formatSearchResults(
 export function formatSearchResultsMarkdown(
   entries: readonly Entry[],
   filters?: SearchFilters,
+  order?: ReviewOrder,
 ): string {
-  return formatSearchResults(entries, filters)
+  return formatSearchResults(entries, filters, 'markdown', order)
 }
 
 export function formatSearchResultsPlainText(
   entries: readonly Entry[],
   filters?: SearchFilters,
+  order?: ReviewOrder,
 ): string {
-  return formatSearchResults(entries, filters, 'plain')
+  return formatSearchResults(entries, filters, 'plain', order)
 }
 
 export function formatSelectedEntriesMarkdown(entries: readonly Entry[]): string {
