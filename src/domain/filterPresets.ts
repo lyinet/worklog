@@ -49,7 +49,7 @@ export function filterFilterPresets(presets: readonly FilterPreset[], query: str
 }
 
 const DATE_RANGES = new Set<SearchFilters['dateRange']>([
-  'all', 'today', 'yesterday', 'recent7', 'lastWeek', 'thisWeek', 'thisMonth', 'lastMonth', 'thisYear',
+  'all', 'today', 'yesterday', 'recent7', 'lastWeek', 'thisWeek', 'thisMonth', 'lastMonth', 'thisYear', 'lastYear',
 ])
 
 function defaultId(): string {

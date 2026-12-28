@@ -201,6 +201,7 @@ describe('filter presets', () => {
     ['recent7', '最近 7 天'],
     ['lastMonth', '上月'],
     ['thisYear', '今年'],
+    ['lastYear', '去年'],
   ] as const)('只选%s也能保存，序列化后重新应用仍保留时间范围', (dateRange, name) => {
     const range = filter({ dateRange })
     const created = createFilterPreset([], name, range)

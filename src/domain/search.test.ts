@@ -197,6 +197,23 @@ describe('getSearchDateRangeStart / matchesDateRange', () => {
     expect(matchesDateRange(leapDay, 'thisYear', now)).toBe(true)
   })
 
+  it.each([2025, 2026])('去年覆盖上一个本地自然年，排除今年及年内未来记录（%i）', (year) => {
+    const now = new Date(year, 5, 15, 12).getTime()
+    const start = new Date(year - 1, 0, 1).getTime()
+    const end = new Date(year, 0, 1).getTime()
+    const future = entry('future', new Date(year, 11, 31, 12).getTime())
+    expectBoundary('lastYear', now, start)
+    expect(matchesDateRange(entry('end-before', end - 1), 'lastYear', now)).toBe(true)
+    expect(matchesDateRange(entry('end', end), 'lastYear', now)).toBe(false)
+    expect(matchesDateRange(future, 'lastYear', now)).toBe(false)
+  })
+
+  it('去年为闰年时包含 2 月 29 日', () => {
+    const now = new Date(2025, 0, 1).getTime()
+    const leapDay = entry('leap', new Date(2024, 1, 29, 12).getTime())
+    expect(matchesDateRange(leapDay, 'lastYear', now)).toBe(true)
+  })
+
   it.each(['all', 'today', 'recent7', 'thisWeek', 'thisMonth'] as const)('%s accepts future entries', (range) => {
     const now = new Date(2026, 4, 6, 12).getTime()
     expect(matchesDateRange(entry('future', new Date(2027, 0, 1).getTime()), range, now)).toBe(true)
@@ -503,10 +520,33 @@ describe('applyFilters', () => {
     expect(applyFilters([last, first], { ...year, now: midnight })).toEqual([first])
   })
 
-  it('今年与关键词、多标签、置顶、无标签和精确日取交集', () => {
+  it('去年在本地元旦零点切换到刚结束的自然年', () => {
+    const midnight = new Date(2025, 0, 1).getTime()
+    const start2024 = new Date(2024, 0, 1).getTime()
+    const last2023 = entry('last-2023', start2024 - 1)
+    const first2024 = entry('first-2024', start2024)
+    const last2024 = entry('last-2024', midnight - 1)
+    const list = [last2023, first2024, last2024, entry('first-2025', midnight)]
+    const year = { ...EMPTY_FILTERS, dateRange: 'lastYear' as const }
+    expect(applyFilters(list, { ...year, now: midnight - 1 })).toEqual([last2023])
+    expect(applyFilters(list, { ...year, now: midnight })).toEqual([first2024, last2024])
+  })
+
+  it('去年为平年时保留二月底和三月初的记录，精确日 2 月 29 日不命中', () => {
+    const march = new Date(2025, 2, 1).getTime()
+    const list = [entry('feb-28', march - 1), entry('mar-1', march)]
+    const year = { ...EMPTY_FILTERS, dateRange: 'lastYear' as const, now }
+    expect(applyFilters(list, year)).toEqual(list)
+    expect(applyFilters(list, { ...year, dayKey: '2025-02-29' })).toEqual([])
+  })
+
+  it.each([
+    ['今年', 'thisYear', now],
+    ['去年', 'lastYear', new Date(2027, 4, 6, 12).getTime()],
+  ] as const)('%s与关键词、多标签、置顶、无标签和精确日取交集', (_, dateRange, referenceTime) => {
     const allTags = { ...entry('all', now, '登录联调', ['api', 'bug']), pinned: true }
-    const future = new Date(2026, 11, 20, 10).getTime()
-    const anyTag = { ...entry('any', future, '登录修复', ['bug']), pinned: true }
+    const december = new Date(2026, 11, 20, 10).getTime()
+    const anyTag = { ...entry('any', december, '登录修复', ['bug']), pinned: true }
     const untagged = { ...entry('untagged', now, '登录记录'), pinned: true }
     const list = [
       allTags, anyTag, untagged,
@@ -517,7 +557,7 @@ describe('applyFilters', () => {
       { ...allTags, id: 'next-year', createdAt: new Date(2027, 2, 1, 12).getTime() },
     ]
     const year = {
-      ...filters, dateRange: 'thisYear' as const, now,
+      ...filters, dateRange, now: referenceTime,
       tags: ['api', 'bug'], tagMatchMode: 'any' as const, pinnedOnly: true,
     }
     expect(applyFilters(list, year)).toEqual([allTags, anyTag])
@@ -767,15 +807,19 @@ describe('hasActiveFilters', () => {
     [{ query: ' ', tag: null, dateRange: 'thisWeek' }, true],
     [{ query: '', tag: null, dateRange: 'thisMonth' }, true],
     [{ query: '', tag: null, dateRange: 'thisYear' }, true],
+    [{ query: '', tag: null, dateRange: 'lastYear' }, true],
     [{ query: '登录', tag: 'api', dateRange: 'today' }, true],
   ] as const)('%j → %s', (filters, expected) => {
     expect(hasActiveFilters(filters)).toBe(expected)
   })
 
   it('clears a date-only filter when switching back to all', () => {
-    const ranges: SearchDateRange[] = ['all', 'today', 'yesterday', 'recent7', 'lastWeek', 'thisWeek', 'thisMonth', 'lastMonth', 'all']
+    const ranges: SearchDateRange[] = [
+      'all', 'today', 'yesterday', 'recent7', 'lastWeek', 'thisWeek', 'thisMonth', 'lastMonth',
+      'thisYear', 'lastYear', 'all',
+    ]
     const active = ranges.map((dateRange) => hasActiveFilters({ query: ' ', tag: null, dateRange }))
-    expect(active).toEqual([false, true, true, true, true, true, true, true, false])
+    expect(active).toEqual([false, true, true, true, true, true, true, true, true, true, false])
   })
 
   it.each([

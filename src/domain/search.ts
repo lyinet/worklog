@@ -13,6 +13,7 @@ export type SearchDateRange =
   | 'thisMonth'
   | 'lastMonth'
   | 'thisYear'
+  | 'lastYear'
 
 export interface SearchFilters {
   query: string
@@ -130,6 +131,13 @@ function searchDateBounds(range: SearchDateRange, now = Date.now()): SearchDateB
       return {
         start: new Date(year, 0, 1).getTime(),
         endExclusive: new Date(year + 1, 0, 1).getTime(),
+      }
+    }
+    case 'lastYear': {
+      const year = new Date(now).getFullYear()
+      return {
+        start: new Date(year - 1, 0, 1).getTime(),
+        endExclusive: new Date(year, 0, 1).getTime(),
       }
     }
   }

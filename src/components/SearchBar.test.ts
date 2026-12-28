@@ -50,7 +50,8 @@ function expectTimeButtons(html: string, selected?: string) {
   const group = html.match(/<div role="group" aria-label="按时间筛选"[^>]*>.*?<\/div>/)?.[0] ?? ''
   expect(group).toContain('grid-cols-3')
   expect(group).not.toContain('overflow-x-auto')
-  const labels = ['全部', '今天', '昨天', '最近 7 天', '上周', '本周', '本月', '上月', '今年']
+  const labels = ['全部', '今天', '昨天', '最近 7 天', '上周', '本周', '本月', '上月', '今年', '去年']
+  expect(group.match(/<button\b/g)).toHaveLength(10)
   const buttons = group.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g)
   expect(Array.from(buttons, ([, pressed, label]) => [label, pressed])).toEqual(
     labels.map((label) => [label, String(label === selected)]),
@@ -63,12 +64,13 @@ describe('SearchBar', () => {
     ['recent7', '最近 7 天'],
     ['lastMonth', '上月'],
     ['thisYear', '今年'],
-  ] as const)('九个时间按钮按顺序排列，选择 %s 时仅对应按钮高亮', (dateRange, label) => {
+    ['lastYear', '去年'],
+  ] as const)('十个时间按钮按顺序排列，选择 %s 时仅对应按钮高亮', (dateRange, label) => {
     const html = renderSearchBar({ query: '', tag: null, dateRange })
     expectTimeButtons(html, label)
   })
 
-  it.each(['lastWeek', 'thisYear'] as const)('指定精确日时 %s 不高亮，置顶和无标签仍可选中', (dateRange) => {
+  it.each(['lastWeek', 'thisYear', 'lastYear'] as const)('指定精确日时 %s 不高亮，置顶和无标签仍可选中', (dateRange) => {
     const html = renderSearchBar({
       query: '', tag: null, dateRange, dayKey: '2026-05-03',
       pinnedOnly: true, untaggedOnly: true,
@@ -78,11 +80,15 @@ describe('SearchBar', () => {
     expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>无标签<\/button>/)
   })
 
-  it('从精确日切到今年会清除日期，再选全部恢复未筛选状态', () => {
+  it.each([
+    ['今年', 'thisYear'],
+    ['去年', 'lastYear'],
+  ] as const)('从精确日切到%s会清除日期，再选全部恢复未筛选状态', (label, dateRange) => {
     const exact = { ...EMPTY_FILTERS, dayKey: '2026-05-03' }
-    const year = mergeSearchFilters(exact, dateRangeChange('thisYear'))
+    const year = mergeSearchFilters(exact, dateRangeChange(dateRange))
+    expect(year.dayKey).toBeUndefined()
     const selected = renderSearchBar(year)
-    expectTimeButtons(selected, '今年')
+    expectTimeButtons(selected, label)
     expect(selected).not.toContain('清除日期筛选')
     expect(selected).toContain('aria-label="清空全部筛选"')
 

@@ -870,6 +870,7 @@ describe('formatSearchResultsPlainText', () => {
     ['最近 7 天', { query: '', tag: null, dateRange: 'recent7' }, '筛选：最近 7 天 · 共 1 条'],
     ['上月', { query: '', tag: null, dateRange: 'lastMonth' }, '筛选：上月 · 共 1 条'],
     ['今年', { query: '', tag: null, dateRange: 'thisYear' }, '筛选：今年 · 共 1 条'],
+    ['去年', { query: '', tag: null, dateRange: 'lastYear' }, '筛选：去年 · 共 1 条'],
     ['精确日', { query: '', tag: null, dayKey: '2026-12-03' }, '筛选：2026-12-03 · 共 1 条'],
     ['仅看置顶', { query: '', tag: null, pinnedOnly: true }, '筛选：仅看置顶 · 共 1 条'],
     ['无标签', { query: '', tag: null, untaggedOnly: true }, '筛选：无标签 · 共 1 条'],

@@ -72,7 +72,7 @@ describe('parseBackup', () => {
     expect(JSON.parse(toJSON([]))).not.toHaveProperty('filterPresets')
   })
 
-  it('备份往返保留今年和旧预设的时间范围，未知范围回退为全部', () => {
+  it('备份往返保留去年、今年和旧预设的时间范围，未知范围回退为全部', () => {
     const filterPresets = [
       { id: 'last', name: '上周', filter: { dateRange: 'lastWeek' } },
       { id: 'yesterday', name: '昨天', filter: { dateRange: 'yesterday' } },
@@ -81,12 +81,13 @@ describe('parseBackup', () => {
       { id: 'month', name: '本月', filter: { dateRange: 'thisMonth' } },
       { id: 'last-month', name: '上月', filter: { dateRange: 'lastMonth' } },
       { id: 'this-year', name: '今年', filter: { dateRange: 'thisYear' } },
+      { id: 'last-year', name: '去年', filter: { dateRange: 'lastYear' } },
       { id: 'unknown', name: '联调', filter: { dateRange: 'unknown', query: '联调' } },
     ]
     const parsed = parseBackup(JSON.stringify({ version: 1, entries: [], filterPresets }), now)
     expect(parsed.filterPresetsInvalid).toBe(0)
     expect(parsed.filterPresets?.map(({ filter }) => filter.dateRange)).toEqual([
-      'lastWeek', 'yesterday', 'recent7', 'thisWeek', 'thisMonth', 'lastMonth', 'thisYear', 'all',
+      'lastWeek', 'yesterday', 'recent7', 'thisWeek', 'thisMonth', 'lastMonth', 'thisYear', 'lastYear', 'all',
     ])
     expect(parsed.filterPresets?.at(-1)?.filter.query).toBe('联调')
     const exported = toJSON([], undefined, parsed.filterPresets)

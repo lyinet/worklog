@@ -71,6 +71,17 @@ describe('useFilterPresets', () => {
     expect(loadFilterPresets(storage)).toHaveLength(1)
   })
 
+  it('已有今年预设时可另存去年，从本地存储读回后保留两个时间范围', () => {
+    const { storage } = memoryStorage([
+      { id: 'this-year', name: '今年', filter: { query: '', tag: null, dateRange: 'thisYear' } },
+    ])
+    const result = runMutation(storage, ({ create }) => create('去年', {
+      query: '', tag: null, dateRange: 'lastYear',
+    }))
+    expect(result.outcome?.ok).toBe(true)
+    expect(loadFilterPresets(storage).map(({ filter }) => filter.dateRange)).toEqual(['thisYear', 'lastYear'])
+  })
+
   it.each([
     ['非法 JSON', '{bad'],
     ['顶层不是数组', '{}'],

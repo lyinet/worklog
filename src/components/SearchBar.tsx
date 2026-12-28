@@ -20,6 +20,7 @@ const DATE_RANGES = [
   ['thisMonth', '本月'],
   ['lastMonth', '上月'],
   ['thisYear', '今年'],
+  ['lastYear', '去年'],
 ] as const
 
 const TAG_MATCH_MODES = [

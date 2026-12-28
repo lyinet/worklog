@@ -145,9 +145,12 @@ describe('toFilteredMarkdown', () => {
     ])
   })
 
-  it('导出今年的筛选结果时，Markdown 和纯文本都写明今年和命中数', () => {
-    const filters: SearchFilters = { query: '', tag: null, dateRange: 'thisYear' }
-    const description = '筛选：今年 · 共 1 条'
+  it.each([
+    ['今年', 'thisYear'],
+    ['去年', 'lastYear'],
+  ] as const)('导出%s的筛选结果时，Markdown 和纯文本都写明时间范围和命中数', (label, dateRange) => {
+    const filters: SearchFilters = { query: '', tag: null, dateRange }
+    const description = `筛选：${label} · 共 1 条`
     expect(toFilteredMarkdown([bug], filters).split('\n')[1]).toBe(description)
     expect(toFilteredPlainText([bug], filters).split('\n')[0]).toBe(description)
   })
