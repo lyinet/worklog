@@ -1,9 +1,12 @@
 import type { Ref } from 'react'
 import type { TagCount } from '../domain/stats'
+import type { BatchDateDraft } from './batchDate'
 
 interface BatchTagBarProps {
   selectedIds: readonly string[]
+  hiddenCount: number
   deleteSelection: readonly string[] | null
+  dateDraft: BatchDateDraft | null
   visibleCount: number
   tags: readonly TagCount[]
   tagInput: string
@@ -21,6 +24,8 @@ interface BatchTagBarProps {
   onUnpin: () => void
   onCopySelected: () => void
   onCopySelectedPlainText: () => void
+  onDateInputChange: (value: string | null) => void
+  onConfirmDate: () => void
   onRequestDelete: () => void
   onDeleteSelected: () => void
   onDone: () => void
@@ -42,7 +47,9 @@ export function formatBatchPinFeedback(pinned: boolean, updatedCount: number, sk
 
 export function BatchTagBar({
   selectedIds,
+  hiddenCount,
   deleteSelection,
+  dateDraft,
   visibleCount,
   tags,
   tagInput,
@@ -60,6 +67,8 @@ export function BatchTagBar({
   onUnpin,
   onCopySelected,
   onCopySelectedPlainText,
+  onDateInputChange,
+  onConfirmDate,
   onRequestDelete,
   onDeleteSelected,
   onDone,
@@ -69,9 +78,10 @@ export function BatchTagBar({
   // App 每次更改选择都会创建新数组。即使条数相同，换选后也要重新确认。
   const confirmingDelete = !selectionDisabled && deleteSelection === selectedIds
   const deleteLabel = confirmingDelete ? `确认删除 ${selectedCount} 条` : '删除所选'
+  const confirmingDate = !selectionDisabled && dateDraft?.confirmedIds === selectedIds
   return (
     <div className="safe-bottom border-t border-[#232326] bg-[#0e0e10]/98 px-3 pt-2.5 pb-2 backdrop-blur">
-      <div className="flex items-center gap-2 text-[13px]">
+      <div className="flex flex-wrap items-center gap-2 text-[13px]">
         <span className="shrink-0 text-[#c9c9ce]">已选 {selectedCount} 条</span>
         <button type="button" onClick={onSelectAll} disabled={visibleCount === 0 || busy} className={`${action} text-[#7ee2a8]`}>
           全选当前
@@ -83,6 +93,9 @@ export function BatchTagBar({
           完成
         </button>
       </div>
+      {hiddenCount > 0 && (
+        <p className="text-[12px] text-[#c9c9ce]">所选记录中有 {hiddenCount} 条不在当前筛选内</p>
+      )}
       <div className="mt-1 flex flex-wrap gap-1">
         <button type="button" onClick={onPin} disabled={selectionDisabled} className={selectionAction}>
           置顶
@@ -98,6 +111,15 @@ export function BatchTagBar({
         </button>
         <button
           type="button"
+          aria-expanded={dateDraft !== null}
+          onClick={() => onDateInputChange(dateDraft ? null : '')}
+          disabled={selectionDisabled}
+          className={selectionAction}
+        >
+          改日期
+        </button>
+        <button
+          type="button"
           onClick={confirmingDelete ? onDeleteSelected : onRequestDelete}
           disabled={selectionDisabled}
           aria-label={confirmingDelete ? deleteLabel : '删除所选记录'}
@@ -106,6 +128,36 @@ export function BatchTagBar({
           {deleteLabel}
         </button>
       </div>
+      {dateDraft && (
+        <div role="group" aria-label="批量改日期" className="mt-2 flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            aria-label="目标日期"
+            value={dateDraft.targetDate}
+            onChange={(event) => onDateInputChange(event.target.value)}
+            disabled={busy}
+            className="min-h-10 min-w-0 max-w-full grow basis-36 rounded-xl border border-[#2a2a2e] bg-[#17171a] px-2 text-[14px] text-[#f2f2f4] [color-scheme:dark]"
+          />
+          <div className="ml-auto flex max-w-full flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              onClick={onConfirmDate}
+              disabled={selectionDisabled}
+              className={`${action} min-w-0 max-w-full bg-[#7ee2a8] text-[#0b0b0c]`}
+            >
+              {confirmingDate ? `确认把 ${selectedCount} 条改到 ${dateDraft.targetDate}` : '确认改日期'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onDateInputChange(null)}
+              disabled={busy}
+              className={`${action} shrink-0 text-[#c9c9ce]`}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
       <div className="mt-2 rounded-xl border border-[#2a2a2e] bg-[#17171a] px-3 focus-within:border-[#7ee2a8]">
         <input
           ref={inputRef}

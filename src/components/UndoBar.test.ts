@@ -5,6 +5,14 @@ import { hideRemovals, initialRemovalState } from '../domain/removal'
 import { UndoBar } from './UndoBar'
 
 describe('UndoBar', () => {
+  it('批量改日期后显示实际移动数、目标日期和独立的撤销按钮', () => {
+    const pending = { count: 3, targetDate: '2026-12-01', deadline: Date.now() + 12_000 }
+    const html = renderToStaticMarkup(createElement(UndoBar, { pending, onUndo: vi.fn() }))
+    expect(html.replace(/<[^>]+>/g, '')).toContain('已把 3 条改到 2026-12-01 · 可撤销')
+    expect(html).toContain('aria-label="撤销改日期"')
+    expect(html).not.toContain('清空')
+  })
+
   it('清空后显示记录数、12 秒期限和撤销清空按钮', () => {
     const pending = { count: 1, deadline: Date.now() + 12_000 }
     const html = renderToStaticMarkup(createElement(UndoBar, { pending, onUndo: vi.fn() }))

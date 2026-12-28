@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  batchSetPinnedInEntries, duplicateEntry, editEntry, isEntryPinned, sortNewestFirst, toggleEntryPin,
+  batchSetDateInEntries, batchSetPinnedInEntries, duplicateEntry, editEntry, isEntryPinned,
+  sortNewestFirst, toggleEntryPin, undoDateInEntries,
 } from './entries'
+import { dayKey } from './time'
 import type { Entry } from './types'
 
 const original: Entry = {
@@ -137,6 +139,89 @@ describe('batchSetPinnedInEntries', () => {
     expect(result).toStrictEqual({ next: entries, changed: [], updatedCount: 0, skippedCount: 0 })
     expect(result.next).not.toBe(entries)
     expect(result.next[0]).toBe(original)
+  })
+})
+
+describe('batchSetDateInEntries', () => {
+  const late = {
+    ...original, text: '  登录 #api  ', tags: ['api', '旧标签'], pinned: true, deleteAfter: 400,
+    createdAt: new Date(2023, 11, 31, 23, 59, 58, 987).getTime(),
+    updatedAt: new Date(2025, 0, 1).getTime(),
+  }
+  const early = {
+    ...original, id: 'b', createdAt: new Date(2024, 0, 31, 0, 1, 2, 3).getTime(),
+    updatedAt: new Date(2024, 0, 31, 9).getTime(),
+  }
+  const leapDay = { ...original, id: 'c', createdAt: new Date(2024, 1, 29, 12).getTime() }
+
+  it('跨年、跨月移到闰日，保留每条本地时刻和其他字段，按新时间和旧版本递增', () => {
+    const other = { ...original, id: 'd' }
+    const entries = [late, early, leapDay, other]
+    const before = structuredClone(entries)
+    const result = batchSetDateInEntries(entries, ['a', 'a', 'b', 'c', 'c', '未知'], '2024-02-29', early.updatedAt)
+    const morning = new Date(2024, 1, 29, 0, 1, 2, 3).getTime()
+    expect(result.changed).toStrictEqual([
+      { ...late, createdAt: new Date(2024, 1, 29, 23, 59, 58, 987).getTime(), updatedAt: late.updatedAt + 1 },
+      { ...early, createdAt: morning, updatedAt: morning },
+    ])
+    expect(result.changed.map(entry => dayKey(entry.createdAt))).toEqual(['2024-02-29', '2024-02-29'])
+    expect(result.updatedCount).toBe(2)
+    expect(result.skippedCount).toBe(1)
+    expect([...result.undo.keys()]).toEqual(['a', 'b'])
+    expect(result.next[2]).toBe(leapDay)
+    expect(result.next[3]).toBe(other)
+    expect(entries).toStrictEqual(before)
+  })
+
+  it.each(['', ' 2024-02-29', '2024-2-29', '2024-02-29T12:00', '2025-02-29', '2026-13-01', '2026-04-31'])(
+    '拒绝无效日期「%s」', (date) => {
+      expect(() => batchSetDateInEntries([early], ['b'], date)).toThrow('请选择有效日期。')
+    },
+  )
+
+  it('12 月 31 日移到次年 1 月 1 日，保留午夜前的时分秒和毫秒', () => {
+    const { changed } = batchSetDateInEntries([late], ['a'], '2024-01-01')
+    expect(changed[0]?.createdAt).toBe(new Date(2024, 0, 1, 23, 59, 58, 987).getTime())
+  })
+
+  it.each([
+    { date: '2026-03-08', month: 2, day: 8, hour: 2 },
+    { date: '2026-03-08', month: 2, day: 8, hour: 18 },
+    { date: '2026-11-01', month: 10, day: 1, hour: 1 },
+    { date: '2026-11-01', month: 10, day: 1, hour: 15 },
+  ])('切换日 $date 的 $hour 点按本地时间构造，跳过的时刻自然顺延', ({ date, month, day, hour }) => {
+    const entry = { ...early, createdAt: new Date(2026, 0, 2, hour, 35, 42, 501).getTime() }
+    const { changed } = batchSetDateInEntries([entry], ['b'], date)
+    expect(changed[0]?.createdAt).toBe(new Date(2026, month, day, hour, 35, 42, 501).getTime())
+    expect(dayKey(changed[0]!.createdAt)).toBe(date)
+  })
+
+  it('从前一天移到切换日，纽约缺失的时刻顺延，重叠时刻取第一次，同日第二次不改写', () => {
+    const inNewYork = Intl.DateTimeFormat().resolvedOptions().timeZone === 'America/New_York'
+    const spring = { ...original, createdAt: new Date(2026, 2, 7, 2, 35, 42, 501).getTime() }
+    const fall = { ...original, createdAt: new Date(2026, 9, 31, 1, 35, 42, 501).getTime() }
+    const repeated = {
+      ...original, id: 'b',
+      createdAt: new Date(inNewYork ? '2026-11-01T01:35:42.501-05:00' : '2026-11-01T01:35:42.501').getTime(),
+    }
+    const march = batchSetDateInEntries([spring], ['a'], '2026-03-08')
+    const november = batchSetDateInEntries([fall, repeated], ['a', 'b'], '2026-11-01')
+    const springTime = inNewYork ? '2026-03-08T03:35:42.501-04:00' : '2026-03-08T02:35:42.501'
+    const fallTime = inNewYork ? '2026-11-01T01:35:42.501-04:00' : '2026-11-01T01:35:42.501'
+    expect(march.changed[0]?.createdAt).toBe(new Date(springTime).getTime())
+    expect(november.changed[0]?.createdAt).toBe(new Date(fallTime).getTime())
+    expect(november.skippedCount).toBe(1)
+    expect(november.next[1]).toBe(repeated)
+  })
+
+  it('撤销只恢复时间，保留库中其他字段，跳过带删除标记、已编辑或缺失的记录', () => {
+    const entries = [late, early, leapDay, { ...original, id: 'd' }]
+    const { next, undo } = batchSetDateInEntries(entries, ['a', 'b', 'c', 'd'], '2026-12-01')
+    const edited = { ...next[2]!, updatedAt: next[2]!.updatedAt + 1 }
+    const current = [next[0]!, { ...next[1]!, pinned: true }, edited]
+    const restored = undoDateInEntries(current, undo)
+    expect(restored.writes).toStrictEqual([{ ...early, pinned: true }])
+    expect(restored.next).toStrictEqual([next[0], ...restored.writes, edited])
   })
 })
 

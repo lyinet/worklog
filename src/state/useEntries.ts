@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Entry } from '../domain/types'
 import {
-  batchSetPinnedInEntries, createEntry, duplicateEntry, editEntry, sortNewestFirst, toggleEntryPin,
+  batchSetDateInEntries, batchSetPinnedInEntries, createEntry, duplicateEntry, editEntry,
+  sortNewestFirst, toggleEntryPin, undoDateInEntries,
 } from '../domain/entries'
 import type { ParsedBackup } from '../domain/import'
 import {
@@ -38,11 +39,11 @@ export interface ClearUndoWindow {
   readonly deadline: number
 }
 
-interface ClearSnapshot {
-  entries: Entry[]
-  window: ClearUndoWindow
-  timer: ReturnType<typeof setTimeout>
+export interface DateUndoWindow extends ClearUndoWindow {
+  readonly targetDate: string
 }
+
+type RestorePlan = (all: Entry[]) => { next: Entry[]; writes: Entry[] }
 
 interface BatchCounts {
   updatedCount: number
@@ -60,6 +61,10 @@ export interface UseEntries {
   renameTag: (sourceTag: string, targetTag: string) => Promise<TagRenamePreview>
   batchUpdateTag: (ids: readonly string[], mode: BatchTagMode, rawTag: string) => Promise<BatchCounts>
   batchSetPinned: (ids: readonly string[], pinned: boolean) => Promise<BatchCounts>
+  batchSetDate: (ids: readonly string[], targetDate: string) =>
+    Promise<BatchCounts & { movedVersions: ReadonlyMap<string, number> }>
+  pendingDateChange: DateUndoWindow | null
+  undoDateChange: () => Promise<void>
   /** 删除：先隐藏 + 写墓碑，5 秒内可撤销，不立刻落库删除。 */
   remove: (id: string) => Promise<number>
   /** 返回实际隐藏的记录数，未命中或写入失败时返回 0。 */
@@ -83,15 +88,50 @@ function messageOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
-async function restoreClearedEntries(store: EntryStore, snapshot: Entry[]) {
-  // 库中已有的 id（包括清空后产生的墓碑）都不能覆盖。共享库在同一事务内查重、写回。
-  function plan(all: Entry[]) {
-    const existing = new Set(all.map(entry => entry.id))
-    return { all, writes: snapshot.filter(entry => !existing.has(entry.id)) }
-  }
-  const result = store.applyChanges ? await store.applyChanges(plan) : plan(await store.all())
-  if (!store.applyChanges && result.writes.length) await store.putMany(result.writes)
-  return visibleEntriesOf([...result.all, ...result.writes])
+/** 清空和改日期各持有一个独立窗口，只有同类操作会替换快照。 */
+function useBatchUndo<W extends ClearUndoWindow>(
+  writer: RemovalWriter,
+  restore: (plan: RestorePlan) => Promise<boolean>,
+) {
+  const [pending, setPending] = useState<W | null>(null)
+  const snapshot = useRef<{ window: W; plan: RestorePlan; timer: ReturnType<typeof setTimeout> } | null>(null)
+
+  const discard = useCallback(() => {
+    if (!snapshot.current) return
+    clearTimeout(snapshot.current.timer)
+    snapshot.current = null
+    setPending(null)
+  }, [])
+
+  useEffect(() => () => {
+    if (snapshot.current) clearTimeout(snapshot.current.timer)
+    snapshot.current = null
+  }, [])
+
+  const open = useCallback((window: W, plan: RestorePlan) => {
+    if (snapshot.current) clearTimeout(snapshot.current.timer)
+    const timer = setTimeout(() => {
+      if (snapshot.current?.window === window) discard()
+    }, CLEAR_UNDO_WINDOW_MS)
+    snapshot.current = { window, plan, timer }
+    setPending(window)
+  }, [discard])
+
+  const undo = useCallback(() => {
+    // 绑定点击时的窗口，到队首再核对，避免重复撤销或误撤销下一批。
+    const requested = snapshot.current
+    return writer.run(async () => {
+      if (!requested || requested !== snapshot.current) return
+      if (Date.now() >= requested.window.deadline) {
+        discard()
+        return
+      }
+      const restored = await restore(requested.plan)
+      if (restored || Date.now() >= requested.window.deadline) discard()
+    })
+  }, [writer, restore, discard])
+
+  return { pending, open, undo }
 }
 
 export function useEntries(store: EntryStore): UseEntries {
@@ -99,28 +139,18 @@ export function useEntries(store: EntryStore): UseEntries {
   const [status, setStatus] = useState<LoadStatus>('loading')
   const [error, setError] = useState<string | null>(null)
   const [pendingRemoval, setPendingRemoval] = useState<RemovalWindow | null>(null)
-  const [pendingClear, setPendingClear] = useState<ClearUndoWindow | null>(null)
-  const clearSnapshot = useRef<ClearSnapshot | null>(null)
 
   // 状态机镜像在 ref 里：纯函数要读「当前状态」，但不能让每次渲染都重建回调。
   const state = useRef<RemovalState>({ entries: [], pending: null })
   const writer = useMemo(() => new RemovalWriter(), [])
   const mounted = useRef(true)
 
-  const discardClear = useCallback(() => {
-    if (!clearSnapshot.current) return
-    clearTimeout(clearSnapshot.current.timer)
-    clearSnapshot.current = null
-    if (mounted.current) setPendingClear(null)
-  }, [])
-
   useEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
-      discardClear()
     }
-  }, [discardClear])
+  }, [])
 
   function publish(next: RemovalState) {
     state.current = next
@@ -132,6 +162,26 @@ export function useEntries(store: EntryStore): UseEntries {
   function fail(cause: unknown) {
     if (mounted.current) setError(messageOf(cause))
   }
+
+  const restoreBatch = useCallback(async (plan: RestorePlan) => {
+    try {
+      // 共享库在同一事务内核对版本和墓碑，再写回允许恢复的记录。
+      const result = store.applyChanges ? await store.applyChanges(plan) : plan(await store.all())
+      if (!store.applyChanges && result.writes.length) await store.putMany(result.writes)
+      publish({ ...state.current, entries: visibleEntriesOf(result.next) })
+      if (mounted.current) setError(null)
+      return true
+    } catch (cause) {
+      // 未写回时保留现有列表，窗口内可重试。
+      fail(cause)
+      return false
+    }
+  }, [store])
+
+  const { pending: pendingClear, open: openClearUndo, undo: undoClear } =
+    useBatchUndo<ClearUndoWindow>(writer, restoreBatch)
+  const { pending: pendingDateChange, open: openDateUndo, undo: undoDateChange } =
+    useBatchUndo<DateUndoWindow>(writer, restoreBatch)
 
   /** 在当前写任务中重读并发布，避免后续改写读到导入前的记录。 */
   const refreshFromStore = useCallback(async () => {
@@ -333,6 +383,35 @@ export function useEntries(store: EntryStore): UseEntries {
     [changeBatch],
   )
 
+  const batchSetDate = useCallback(
+    (ids: readonly string[], targetDate: string) =>
+      writer.run(async () => {
+        const current = state.current
+        const { next, changed, updatedCount, skippedCount, undo } =
+          batchSetDateInEntries(current.entries, ids, targetDate)
+        if (updatedCount > 0) {
+          // 和单条改时间一样，整批写成功才移动分组。失败时原列表和上次撤销窗口都不动。
+          try {
+            await store.putMany(changed)
+          } catch (cause) {
+            fail(cause)
+            throw cause
+          }
+          publish({ ...current, entries: sortNewestFirst(next) })
+          if (mounted.current) {
+            openDateUndo(
+              { count: updatedCount, targetDate, deadline: Date.now() + CLEAR_UNDO_WINDOW_MS },
+              all => undoDateInEntries(all, undo),
+            )
+          }
+        }
+        if (mounted.current) setError(null)
+        const movedVersions = new Map(changed.map(entry => [entry.id, entry.updatedAt]))
+        return { updatedCount, skippedCount, movedVersions }
+      }),
+    [store, writer, openDateUndo],
+  )
+
   const removeMany = useCallback(
     (ids: readonly string[]) => runRemoval(current => hideRemovals(current, ids, Date.now())),
     [runRemoval],
@@ -361,41 +440,17 @@ export function useEntries(store: EntryStore): UseEntries {
         return false
       }
       if (!mounted.current) return true
-      discardClear()
-      const pending = { count: snapshot.length, deadline: Date.now() + CLEAR_UNDO_WINDOW_MS }
-      const timer = setTimeout(() => {
-        if (clearSnapshot.current?.window === pending) discardClear()
-      }, CLEAR_UNDO_WINDOW_MS)
-      clearSnapshot.current = { entries: snapshot, window: pending, timer }
-      setPendingClear(pending)
+      openClearUndo({ count: snapshot.length, deadline: Date.now() + CLEAR_UNDO_WINDOW_MS }, all => {
+        // 库中已有的 id（包括清空后产生的墓碑）都不能覆盖。
+        const existing = new Set(all.map(entry => entry.id))
+        const writes = snapshot.filter(entry => !existing.has(entry.id))
+        return { next: [...all, ...writes], writes }
+      })
       setError(null)
       return true
     }),
-    [store, writer, discardClear],
+    [store, writer, openClearUndo],
   )
-
-  const undoClear = useCallback(() => {
-    // 点击只绑定当时的窗口，排到队首再核对期限和快照，避免重复撤销或撤销下一次清空。
-    const requested = clearSnapshot.current?.window
-    return writer.run(async () => {
-      const snapshot = clearSnapshot.current
-      if (!snapshot || snapshot.window !== requested) return
-      if (Date.now() >= snapshot.window.deadline) {
-        discardClear()
-        return
-      }
-      try {
-        const restored = await restoreClearedEntries(store, snapshot.entries)
-        publish({ ...state.current, entries: restored })
-        discardClear()
-        if (mounted.current) setError(null)
-      } catch (cause) {
-        // 写入成功才发布合并结果，失败时保留原列表和剩余的重试时间。
-        if (Date.now() >= snapshot.window.deadline) discardClear()
-        fail(cause)
-      }
-    })
-  }, [store, writer, discardClear])
 
   // 菜单里的 entries 不含墓碑。预览也排在先前的写任务之后，读取最新的撤销窗口。
   function pendingIds() {
@@ -440,6 +495,9 @@ export function useEntries(store: EntryStore): UseEntries {
       renameTag,
       batchUpdateTag,
       batchSetPinned,
+      batchSetDate,
+      pendingDateChange,
+      undoDateChange,
       remove,
       removeMany,
       undoRemove,
@@ -463,6 +521,9 @@ export function useEntries(store: EntryStore): UseEntries {
       renameTag,
       batchUpdateTag,
       batchSetPinned,
+      batchSetDate,
+      pendingDateChange,
+      undoDateChange,
       remove,
       removeMany,
       undoRemove,

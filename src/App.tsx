@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BackupImportResult } from './components/BackupImportResult'
+import {
+  batchDateStep, formatBatchDateFeedback, reconcileBatchSelection, type BatchDateDraft, type MovedSelection,
+} from './components/batchDate'
 import { BatchTagBar, formatBatchPinFeedback } from './components/BatchTagBar'
 import { CaptureBar } from './components/CaptureBar'
 import { copyTextToClipboard } from './components/clipboard'
@@ -71,6 +74,9 @@ export default function App() {
     renameTag,
     batchUpdateTag,
     batchSetPinned,
+    batchSetDate,
+    pendingDateChange,
+    undoDateChange,
     remove,
     removeMany,
     undoRemove,
@@ -119,6 +125,8 @@ export default function App() {
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [deleteSelection, setDeleteSelection] = useState<readonly string[] | null>(null)
+  const [dateDraft, setDateDraft] = useState<BatchDateDraft | null>(null)
+  const movedSelection = useRef<MovedSelection | null>(null)
   const [batchTagInput, setBatchTagInput] = useState('')
   const [batchFeedback, setBatchFeedback] = useState<{ message: string; error: boolean } | null>(null)
   const [batchBusy, setBatchBusy] = useState(false)
@@ -139,6 +147,7 @@ export default function App() {
   const filtered = useMemo(() => applyFilters(entries, filters), [entries, filters])
   const visibleIds = useMemo(() => new Set(filtered.map((entry) => entry.id)), [filtered])
   const selectedIdSet = new Set(selectedIds)
+  const hiddenCount = selectedIds.filter(id => !visibleIds.has(id)).length
   const groups = useMemo(() => groupByDay(filtered, undefined, reviewOrder), [filtered, reviewOrder])
   const hasFilter = hasActiveFilters(filters)
   const highlightQuery = searching && filters.query.trim() ? filters.query : ''
@@ -174,11 +183,10 @@ export default function App() {
   useEffect(() => {
     // 乐观更新可能让记录暂时不符合筛选，等写入完成再清理，失败时仍可重试。
     if (batchBusy) return
-    setSelectedIds((current) => {
-      const next = current.filter((id) => visibleIds.has(id))
-      return next.length === current.length ? current : next
-    })
-  }, [visibleIds, batchBusy])
+    const next = reconcileBatchSelection(selectedIds, visibleIds, entries, filters, movedSelection.current)
+    movedSelection.current = next.moved
+    if (next.selectedIds !== selectedIds) setSelectedIds(next.selectedIds)
+  }, [selectedIds, visibleIds, entries, filters, batchBusy])
 
   function openSelection() {
     setSelectionMode(true)
@@ -190,6 +198,8 @@ export default function App() {
     setSelectionMode(false)
     setSelectedIds([])
     setDeleteSelection(null)
+    setDateDraft(null)
+    movedSelection.current = null
     setBatchFeedback(null)
   }
 
@@ -216,6 +226,7 @@ export default function App() {
     }
     batchBusyRef.current = true
     setDeleteSelection(null)
+    setDateDraft(draft => draft && { targetDate: draft.targetDate })
     setBatchBusy(true)
     setBatchFeedback(null)
     try {
@@ -256,9 +267,35 @@ export default function App() {
     })
   }
 
+  function handleDateInputChange(value: string | null) {
+    setDeleteSelection(null)
+    setBatchFeedback(null)
+    setDateDraft(value === null ? null : { targetDate: value })
+  }
+
+  function handleBatchDate() {
+    if (!dateDraft || batchBusyRef.current || selectedIds.length === 0) return
+    const step = batchDateStep(dateDraft, selectedIds)
+    if (step.kind === 'invalid') {
+      setBatchFeedback({ message: step.message, error: true })
+      return
+    }
+    if (step.kind === 'confirm') {
+      setBatchFeedback(null)
+      setDateDraft(step.draft)
+      return
+    }
+    return runBatch(async () => {
+      const { updatedCount, skippedCount, movedVersions } = await batchSetDate(selectedIds, step.targetDate)
+      if (updatedCount > 0) movedSelection.current = { filters, versions: movedVersions }
+      setDateDraft(step.draft)
+      return formatBatchDateFeedback(step.targetDate, updatedCount, skippedCount)
+    }, '改日期失败，数据未修改。请重试。')
+  }
+
   function handleCopySelected(format: 'markdown' | 'plain') {
     return runBatch(async () => {
-      const selected = filtered.filter((entry) => selectedIdSet.has(entry.id))
+      const selected = (hiddenCount ? entries : filtered).filter((entry) => selectedIdSet.has(entry.id))
       const text = format === 'plain'
         ? formatSelectedEntriesPlainText(selected)
         : formatSelectedEntriesMarkdown(selected)
@@ -491,10 +528,34 @@ export default function App() {
         )}
       </main>
 
+      <div className="relative">
+        <div className={`pointer-events-none inset-x-0 z-40 flex flex-col items-center gap-2 px-3 ${selectionMode
+          ? 'absolute bottom-full mb-2'
+          : 'fixed bottom-[calc(env(safe-area-inset-bottom,0px)+88px)]'}`}>
+          {!menuOpen && !statsOpen && backup.feedback && (
+            <BackupImportResult
+              compact
+              feedback={backup.feedback}
+              onUndo={backup.undo}
+              onViewKept={viewKept}
+              onDismiss={backup.dismissResult}
+            />
+          )}
+          <UndoBar pending={pendingClear} onUndo={() => void undoClear()} />
+          <UndoBar pending={pendingRemoval} onUndo={() => void undoRemove()} />
+          <UndoBar pending={pendingDateChange} onUndo={() => {
+            setBatchFeedback(null)
+            void undoDateChange()
+          }} />
+        </div>
+      </div>
+
       {selectionMode ? (
         <BatchTagBar
           selectedIds={selectedIds}
+          hiddenCount={hiddenCount}
           deleteSelection={deleteSelection}
+          dateDraft={dateDraft}
           visibleCount={filtered.length}
           tags={editableTags}
           tagInput={batchTagInput}
@@ -511,7 +572,12 @@ export default function App() {
           onUnpin={() => void handleBatchPin(false)}
           onCopySelected={() => void handleCopySelected('markdown')}
           onCopySelectedPlainText={() => void handleCopySelected('plain')}
-          onRequestDelete={() => setDeleteSelection(selectedIds)}
+          onDateInputChange={handleDateInputChange}
+          onConfirmDate={() => void handleBatchDate()}
+          onRequestDelete={() => {
+            setDateDraft(null)
+            setDeleteSelection(selectedIds)
+          }}
           onDeleteSelected={() => void handleDeleteSelected()}
           onDone={closeSelection}
         />
@@ -523,20 +589,6 @@ export default function App() {
           inputRef={captureInputRef}
         />
       )}
-
-      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom,0px)+88px)] z-40 flex flex-col items-center gap-2 px-3">
-        {!menuOpen && !statsOpen && backup.feedback && (
-          <BackupImportResult
-            compact
-            feedback={backup.feedback}
-            onUndo={backup.undo}
-            onViewKept={viewKept}
-            onDismiss={backup.dismissResult}
-          />
-        )}
-        <UndoBar pending={pendingClear} onUndo={() => void undoClear()} />
-        <UndoBar pending={pendingRemoval} onUndo={() => void undoRemove()} />
-      </div>
 
       <MenuSheet
         ref={menuRef}

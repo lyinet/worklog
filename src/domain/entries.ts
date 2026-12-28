@@ -1,4 +1,5 @@
 import { parseTags } from './tags'
+import { dayKey, isLocalDay } from './time'
 import type { Entry, EntryDraft } from './types'
 
 export function newId(): string {
@@ -83,6 +84,57 @@ export function batchSetPinnedInEntries(
     return updated
   })
   return { next, changed, updatedCount: changed.length, skippedCount }
+}
+
+export interface DateChange {
+  createdAt: number
+  updatedAt: number
+  writtenUpdatedAt: number
+}
+
+export function batchSetDateInEntries(
+  entries: readonly Entry[],
+  ids: readonly string[],
+  targetDate: string,
+  now = Date.now(),
+) {
+  if (!isLocalDay(targetDate)) throw new RangeError('请选择有效日期。')
+  const target = new Date(targetDate + 'T00:00:00')
+  const selected = new Set(ids)
+  const changed: Entry[] = []
+  const undo = new Map<string, DateChange>()
+  let skippedCount = 0
+  const next = entries.map((entry) => {
+    if (!selected.has(entry.id)) return entry
+    if (dayKey(entry.createdAt) === targetDate) {
+      skippedCount++
+      return entry
+    }
+    // 一次替换本地年月日，保留时分秒和毫秒。夏令时跳过的时刻由 Date 顺延。
+    const local = new Date(entry.createdAt)
+    const createdAt = local.setFullYear(target.getFullYear(), target.getMonth(), target.getDate())
+    const updated = { ...entry, createdAt }
+    updated.updatedAt = nextUpdatedAt(updated, now)
+    changed.push(updated)
+    undo.set(entry.id, {
+      createdAt: entry.createdAt, updatedAt: entry.updatedAt, writtenUpdatedAt: updated.updatedAt,
+    })
+    return updated
+  })
+  return { next, changed, updatedCount: changed.length, skippedCount, undo }
+}
+
+/** 按库中最新版本核对，只还原两个时间字段，绝不复活已删除记录。 */
+export function undoDateInEntries(entries: readonly Entry[], undo: ReadonlyMap<string, DateChange>) {
+  const writes: Entry[] = []
+  const next = entries.map((entry) => {
+    const previous = undo.get(entry.id)
+    if (!previous || entry.deleteAfter !== undefined || entry.updatedAt !== previous.writtenUpdatedAt) return entry
+    const restored = { ...entry, createdAt: previous.createdAt, updatedAt: previous.updatedAt }
+    writes.push(restored)
+    return restored
+  })
+  return { next, writes }
 }
 
 export function sortNewestFirst(entries: readonly Entry[]): Entry[] {

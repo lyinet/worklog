@@ -13,7 +13,7 @@ export function dayKey(ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
-function isLocalDay(value: unknown): value is string {
+export function isLocalDay(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
   // 用本地日键回读，拒绝 2 月 30 日等会被 Date 自动进位的日期。
   const ms = new Date(value + 'T00:00:00').getTime()

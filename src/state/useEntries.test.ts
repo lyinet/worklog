@@ -1,14 +1,14 @@
-import { createElement, useState } from 'react'
+import { createElement, useEffect, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Entry } from '../domain/types'
 import { IndexedDBStore } from '../storage/idb'
 import { MemoryStore, type EntryStore } from '../storage/types'
-import { useEntries, type UseEntries } from './useEntries'
+import { CLEAR_UNDO_WINDOW_MS, useEntries, type UseEntries } from './useEntries'
 
 vi.mock('react', async (importOriginal) => {
   const react = await importOriginal<typeof import('react')>()
-  return { ...react, useState: vi.fn(react.useState) }
+  return { ...react, useState: vi.fn(react.useState), useEffect: vi.fn(react.useEffect) }
 })
 
 const db = vi.hoisted(() => ({ getAll: vi.fn(), clear: vi.fn(), transaction: vi.fn() }))
@@ -82,7 +82,7 @@ describe('useEntries 批量删除', () => {
   })
 })
 
-describe('useEntries 清空撤销', () => {
+describe('useEntries 批量改日期和清空撤销', () => {
   const original: Entry[] = [
     { id: 'b', text: '新 #项目', tags: ['项目'], pinned: true, createdAt: 3, updatedAt: 8 },
     { id: 'a', text: '同一时间', tags: [], createdAt: 3, updatedAt: 4 },
@@ -91,10 +91,12 @@ describe('useEntries 清空撤销', () => {
 
   beforeEach(() => {
     vi.useFakeTimers()
+    db.transaction.mockClear()
   })
 
   afterEach(() => {
     vi.mocked(useState).mockReset()
+    vi.mocked(useEffect).mockClear()
     vi.restoreAllMocks()
     vi.useRealTimers()
   })
@@ -118,11 +120,219 @@ describe('useEntries 清空撤销', () => {
     const api = await loadEntries(store)
     function view() {
       index = 0
-      const { entries, pendingClear, pendingRemoval, error } = renderEntries(store)
-      return { entries, pendingClear, pendingRemoval, error }
+      const { entries, pendingClear, pendingDateChange, pendingRemoval, error } = renderEntries(store)
+      return { entries, pendingClear, pendingDateChange, pendingRemoval, error }
     }
     return { api, store, view }
   }
+
+  describe('批量改日期', () => {
+    const target = '2026-12-01'
+    const fixtures = [
+      { ...original[0]!, createdAt: new Date(2026, 11, 1, 12).getTime() },
+      { ...original[1]!, createdAt: new Date(2026, 10, 30, 8, 2, 33, 456).getTime() },
+      { ...original[2]!, createdAt: new Date(2025, 11, 31, 18, 4, 55, 678).getTime() },
+    ].map(entry => ({ ...entry, updatedAt: entry.createdAt + 100 }))
+
+    it('仅一次写入实际移动的记录，重读后按新时间排序，重复撤销只原样写回一次', async () => {
+      const { api, store, view } = await setup(fixtures)
+      const putMany = vi.spyOn(store, 'putMany')
+      const result = await api.batchSetDate(['a', 'b', 'c', 'a'], target)
+      const [same, morning, evening] = await store.all()
+      expect(result).toEqual({
+        updatedCount: 2, skippedCount: 1,
+        movedVersions: new Map([['a', morning!.updatedAt], ['c', evening!.updatedAt]]),
+      })
+      expect(same).toStrictEqual(fixtures[0])
+      expect(morning?.createdAt).toBe(new Date(2026, 11, 1, 8, 2, 33, 456).getTime())
+      expect(evening?.createdAt).toBe(new Date(2026, 11, 1, 18, 4, 55, 678).getTime())
+      expect(putMany).toHaveBeenCalledExactlyOnceWith([morning, evening])
+      expect(view().entries).toStrictEqual([evening, same, morning])
+      expect(view().pendingDateChange).toStrictEqual({
+        count: 2, targetDate: target, deadline: Date.now() + CLEAR_UNDO_WINDOW_MS,
+      })
+      await api.reload()
+      expect(view().entries).toStrictEqual([evening, same, morning])
+      putMany.mockClear()
+      await Promise.all([api.undoDateChange(), api.undoDateChange()])
+      expect(putMany).toHaveBeenCalledExactlyOnceWith(fixtures.slice(1))
+      expect(await store.all()).toStrictEqual(fixtures)
+      expect(view().entries).toStrictEqual(fixtures)
+      expect(view().pendingDateChange).toBeNull()
+    })
+
+    it('无效日期和全部同日不写库、不开窗口，不改变时间和版本', async () => {
+      const { api, store, view } = await setup(fixtures)
+      const before = view()
+      const putMany = vi.spyOn(store, 'putMany')
+      for (const date of ['', '2025-02-29', '2026-13-01', '2026-1-1']) {
+        await expect(api.batchSetDate(['a'], date)).rejects.toThrow('请选择有效日期。')
+      }
+      expect(await api.batchSetDate(['b', 'b'], target)).toEqual({
+        updatedCount: 0, skippedCount: 1, movedVersions: new Map(),
+      })
+      expect(putMany).not.toHaveBeenCalled()
+      expect(view()).toStrictEqual(before)
+      expect(await store.all()).toStrictEqual(fixtures)
+    })
+
+    it('改日期写入失败时不发布新列表，后续重试读到原版本，撤销失败也可重试', async () => {
+      const { api, store, view } = await setup(fixtures)
+      const before = view()
+      const putMany = vi.spyOn(store, 'putMany').mockRejectedValueOnce(new Error('改日期失败'))
+      await expect(api.batchSetDate(['a', 'c'], target)).rejects.toThrow('改日期失败')
+      expect(view()).toStrictEqual({ ...before, error: '改日期失败' })
+      expect(await store.all()).toStrictEqual(fixtures)
+      expect((await api.batchSetDate(['a', 'c'], target)).updatedCount).toBe(2)
+      const moved = view()
+      expect(moved.error).toBeNull()
+      putMany.mockRejectedValueOnce(new Error('撤销失败'))
+      await api.undoDateChange()
+      expect(view()).toStrictEqual({ ...moved, error: '撤销失败' })
+      await api.undoDateChange()
+      expect(view()).toStrictEqual(before)
+      expect(await store.all()).toStrictEqual(fixtures)
+    })
+
+    it('串行执行改日期、编辑和删除，撤销跳过编辑和墓碑，保留删除撤销窗口', async () => {
+      const { api, store, view } = await setup(fixtures)
+      await Promise.all([
+        api.batchSetDate(['a', 'b', 'c'], '2024-02-29'),
+        api.update('a', '后续编辑'),
+        api.remove('c'),
+      ])
+      const pending = view().pendingRemoval
+      expect(pending?.entry.id).toBe('c')
+      const [, edited, deleted] = await store.all()
+      expect(edited?.text).toBe('后续编辑')
+      expect(edited?.createdAt).toBe(new Date(2024, 1, 29, 8, 2, 33, 456).getTime())
+      expect(deleted?.deleteAfter).toBe(pending?.deadline)
+      const putMany = vi.spyOn(store, 'putMany')
+      await api.undoDateChange()
+      expect(putMany).toHaveBeenCalledExactlyOnceWith([fixtures[0]])
+      expect(await store.all()).toStrictEqual([fixtures[0], edited, deleted])
+      expect(view().entries).toStrictEqual([fixtures[0], edited])
+      expect(view().pendingRemoval).toBe(pending)
+      await api.undoRemove()
+      expect(view().entries).toStrictEqual([fixtures[0], pending!.entry, edited])
+    })
+
+    it('MemoryStore 撤销重读时所有记录均已修改、标记删除或物理删除，不写空批次', async () => {
+      const { api, store, view } = await setup(fixtures)
+      await api.batchSetDate(['a', 'b', 'c'], '2024-02-29')
+      const [b, a] = await store.all()
+      const edited = { ...b!, text: '后来改过', updatedAt: b!.updatedAt + 1 }
+      const tombstone = { ...a!, deleteAfter: Date.now() + 5000 }
+      await store.putMany([edited, tombstone])
+      await store.delete('c')
+      const putMany = vi.spyOn(store, 'putMany')
+      await api.undoDateChange()
+      expect(putMany).not.toHaveBeenCalled()
+      expect(await store.all()).toStrictEqual([edited, tombstone])
+      expect(view().entries).toStrictEqual([edited])
+      expect(view().pendingDateChange).toBeNull()
+    })
+
+    it('IndexedDB 撤销在同一事务重读并核对版本，不覆盖其他页面的修改或复活已删记录', async () => {
+      db.getAll.mockResolvedValueOnce(fixtures)
+      const { api, view } = await observeStore(new IndexedDBStore())
+      const putBatch = vi.fn(async (entry: Entry) => entry.id)
+      db.transaction.mockReturnValueOnce({ store: { put: putBatch }, done: Promise.resolve() })
+      await api.batchSetDate(['a', 'b', 'c'], '2024-02-29')
+      expect(putBatch).toHaveBeenCalledTimes(3)
+      const [moved, , morning] = view().entries
+      const edited = { ...morning!, text: '其他页面修改', updatedAt: morning!.updatedAt + 1 }
+      const getAll = vi.fn(async () => [moved!, edited])
+      const put = vi.fn(async (entry: Entry) => entry.id)
+      db.transaction.mockReturnValueOnce({ store: { getAll, put }, done: Promise.resolve() })
+      await api.undoDateChange()
+      expect(db.transaction).toHaveBeenCalledTimes(2)
+      expect(db.transaction).toHaveBeenLastCalledWith('entries', 'readwrite')
+      expect(getAll).toHaveBeenCalledTimes(1)
+      expect(put).toHaveBeenCalledExactlyOnceWith(fixtures[2])
+      expect(view().entries).toStrictEqual([fixtures[2], edited])
+    })
+
+    it.each([true, false])('到期后不再撤销，定时器已触发 %s', async (fired) => {
+      const { api, store, view } = await setup(fixtures)
+      await api.batchSetDate(['a'], target)
+      const moved = await store.all()
+      const putMany = vi.spyOn(store, 'putMany')
+      if (fired) {
+        vi.advanceTimersByTime(CLEAR_UNDO_WINDOW_MS)
+        expect(view().pendingDateChange).toBeNull()
+        vi.setSystemTime(Date.now() - 1000)
+        await api.undoDateChange()
+      } else {
+        const queued = api.undoDateChange()
+        vi.setSystemTime(Date.now() + CLEAR_UNDO_WINDOW_MS)
+        await queued
+      }
+      expect(putMany).not.toHaveBeenCalled()
+      expect(await store.all()).toStrictEqual(moved)
+      expect(view().pendingDateChange).toBeNull()
+    })
+
+    it('后一批写入失败不替换前一批的撤销窗口', async () => {
+      const { api, store, view } = await setup(fixtures)
+      await api.batchSetDate(['a'], target)
+      const previous = view().pendingDateChange
+      vi.spyOn(store, 'putMany').mockRejectedValueOnce(new Error('写入失败'))
+      await expect(api.batchSetDate(['c'], target)).rejects.toThrow('写入失败')
+      expect(view().pendingDateChange).toBe(previous)
+      await api.undoDateChange()
+      expect(await store.all()).toStrictEqual(fixtures)
+      expect(view().error).toBeNull()
+    })
+
+    it('只替换成功移动的窗口，旧的点击或定时器不能撤销新一批', async () => {
+      const { api, store, view } = await setup(fixtures)
+      await api.batchSetDate(['a'], target)
+      const first = await store.all()
+      const previous = view().pendingDateChange
+      vi.advanceTimersByTime(5000)
+      await api.batchSetDate(['a'], target)
+      expect(view().pendingDateChange).toBe(previous)
+      await Promise.all([api.batchSetDate(['a'], '2027-01-01'), api.undoDateChange()])
+      vi.advanceTimersByTime(CLEAR_UNDO_WINDOW_MS - 5000)
+      expect(view().pendingDateChange?.targetDate).toBe('2027-01-01')
+      await api.undoDateChange()
+      expect(await store.all()).toStrictEqual(first)
+    })
+
+    it('改日期和清空的窗口独立，先撤销清空后仍可恢复日期', async () => {
+      const { api, store, view } = await setup(fixtures)
+      await api.batchSetDate(['a'], target)
+      const pending = view().pendingDateChange
+      await api.clearAll()
+      expect(view().pendingClear?.count).toBe(3)
+      expect(view().pendingDateChange).toBe(pending)
+      await api.undoClear()
+      expect(view().pendingDateChange).toBe(pending)
+      await api.undoDateChange()
+      expect(await store.all()).toStrictEqual(fixtures)
+    })
+  })
+
+  it('卸载同时释放清空和改日期的定时器与快照，已经排队的撤销也不写库', async () => {
+    const effects = vi.mocked(useEffect).mockClear()
+    const { api, store } = await setup()
+    // 静态渲染不执行 effect，只模拟空依赖的挂载和卸载。
+    const cleanups = effects.mock.calls
+      .filter(([, deps]) => deps?.length === 0)
+      .map(([effect]) => effect())
+    const timers = vi.getTimerCount()
+    await api.batchSetDate(['a'], '2026-12-01')
+    await api.clearAll()
+    expect(vi.getTimerCount()).toBe(timers + 2)
+    const all = vi.spyOn(store, 'all')
+    const queued = Promise.all([api.undoClear(), api.undoDateChange()])
+    for (const cleanup of cleanups) if (cleanup) cleanup()
+    expect(vi.getTimerCount()).toBe(timers)
+    await queued
+    expect(all).not.toHaveBeenCalled()
+    expect(await store.all()).toEqual([])
+  })
 
   it('只清空可见记录，撤销原样恢复字段和同时间顺序，不恢复之前的待删除记录', async () => {
     const { api, store, view } = await setup([original[2]!, ...original.slice(0, 2)])
@@ -130,7 +340,7 @@ describe('useEntries 清空撤销', () => {
     await api.clearAll()
     expect(await store.all()).toEqual([])
     expect(view()).toStrictEqual({
-      entries: [], pendingRemoval: null, error: null,
+      entries: [], pendingRemoval: null, pendingDateChange: null, error: null,
       pendingClear: { count: 2, deadline: Date.now() + 12_000 },
     })
     await api.undoClear()
@@ -277,6 +487,8 @@ describe('useEntries 清空撤销', () => {
     expect(await store.all()).toStrictEqual([added])
     expect(view()).toMatchObject({ entries: [added], error: '写回失败', pendingClear: { count: 3 } })
     await api.undoClear()
-    expect(view()).toStrictEqual({ entries: [added, ...original], pendingRemoval: null, pendingClear: null, error: null })
+    expect(view()).toStrictEqual({
+      entries: [added, ...original], pendingRemoval: null, pendingClear: null, pendingDateChange: null, error: null,
+    })
   })
 })
