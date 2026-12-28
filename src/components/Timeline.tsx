@@ -1,8 +1,11 @@
+import { useEffect, useMemo } from 'react'
 import { dayToMarkdown } from '../domain/summary'
 import type { TagSuggestion } from '../domain/tagSuggest'
 import type { DayGroup, Entry } from '../domain/types'
 import { useCopyFeedback } from './clipboard'
+import { createEntryJump, entryRowId } from './entryJump'
 import { EntryRow } from './EntryRow'
+import { PinnedStrip } from './PinnedStrip'
 
 interface TimelineProps {
   groups: DayGroup<Entry>[]
@@ -24,6 +27,8 @@ export function Timeline({
   onTryRecord,
 }: TimelineProps) {
   const { copy, feedback } = useCopyFeedback(1800)
+  const { jump, clear } = useMemo(createEntryJump, [])
+  useEffect(() => clear, [clear])
 
   if (groups.length === 0) {
     return (
@@ -45,6 +50,7 @@ export function Timeline({
 
   return (
     <div className="space-y-1">
+      <PinnedStrip groups={groups} onJump={jump} onTogglePin={onTogglePin} />
       {groups.map((group) => (
         <section key={group.key}>
           <h2 className="sticky top-0 z-10 -mx-4 flex items-center gap-2 bg-[#0b0b0c]/95 px-4 backdrop-blur">
@@ -70,15 +76,21 @@ export function Timeline({
           </h2>
           <div className="divide-y divide-[#17171a]">
             {group.entries.map((entry) => (
-              <EntryRow
+              <div
                 key={entry.id}
-                entry={entry}
-                rankedTags={rankedTags}
-                onUpdate={onUpdate}
-                onTogglePin={onTogglePin}
-                onDelete={onDelete}
-                onTagClick={onTagClick}
-              />
+                id={entryRowId(entry.id)}
+                tabIndex={-1}
+                className="focus-visible:outline-2 focus-visible:outline-[#7ee2a8] data-[highlighted]:rounded-xl data-[highlighted]:bg-[#14201a] data-[highlighted]:ring-1 data-[highlighted]:ring-[#7ee2a8]"
+              >
+                <EntryRow
+                  entry={entry}
+                  rankedTags={rankedTags}
+                  onUpdate={onUpdate}
+                  onTogglePin={onTogglePin}
+                  onDelete={onDelete}
+                  onTagClick={onTagClick}
+                />
+              </div>
             ))}
           </div>
         </section>

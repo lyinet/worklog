@@ -8,8 +8,8 @@
 只解决一件事：让你在想记的那一秒，记录不被界面耽误。
 
 ![CI](https://github.com/lyinet/worklog/actions/workflows/ci.yml/badge.svg)
-![version](https://img.shields.io/badge/version-1.5.0-7ee2a8)
-![tests](https://img.shields.io/badge/tests-433%20passed-7ee2a8)
+![version](https://img.shields.io/badge/version-1.6.0-7ee2a8)
+![tests](https://img.shields.io/badge/tests-549%20passed-7ee2a8)
 ![platform](https://img.shields.io/badge/Android-7.0%2B%20%C2%B7%20PWA-3ddc84)
 ![license](https://img.shields.io/badge/license-MIT-4b8bbe)
 ![deps](https://img.shields.io/badge/dependencies-7-informational)
@@ -49,6 +49,7 @@
 - 打开即输入态：启动直接聚焦输入框，回车提交
 - 行内 `#标签`：自动识别、高亮、点击即筛选，写入时已归一化
 - 输入栏 `#标签` 自动补全，支持键盘和触控选择，中文输入法选词时不抢按键。常用标签可直接点选
+- 编辑已有记录时，光标在 `#标签` 词元内也会出现同样的标签补全，键盘和触控都能选择，中文输入法选词时不抢按键
 - 桌面小部件 2×1：点一下直达输入态，键盘自动弹起
 - 通知栏快捷记录：常驻静音通知，点通知或「记一笔」按钮直达输入态（[docs/NOTIFICATION.md](docs/NOTIFICATION.md)）
 - 通知栏直接回复：在通知里打一句发送就记下了，不用打开 App；App 下次启动自动补入（[docs/NOTIFICATION-REPLY.md](docs/NOTIFICATION-REPLY.md)）
@@ -58,8 +59,10 @@
 
 - 时间线按天分组（今天 / 昨天 / 前天 / 具体日期）
 - 在记录的「⋯」菜单里置顶或取消置顶。时间线仍按时间排列，搜索时可选「仅看置顶」，也能叠加关键词、标签和日期筛选
+- 时间线上方的「置顶」快捷区只列出当前筛选结果里的置顶记录，最新在前，超过 3 条可展开全部。原记录仍留在各自的日期分组里。点摘要可跳转到原记录并短暂高亮，也可以在快捷区直接取消置顶
 - 在时间线上一键复制当日记录为 Markdown，筛选后只复制命中的记录
 - 搜索正文与标签，点一下标签就能筛选
+- 在搜索栏一键把当前筛选结果复制为 Markdown
 - 按时间范围快捷筛选（全部 / 今天 / 本周 / 本月），实时显示命中条数，可一键清空全部筛选
 - 顶部实时统计：今天 / 本周 / 总计
 - 统计面板显示连续记录天数、周对比和月度对比。本月与上月按本地自然月统计条数和有记录的天数，并显示条数增减。上月有记录时还会显示变化百分比
@@ -94,7 +97,7 @@
 ```bash
 pnpm install
 pnpm dev      # http://localhost:5199
-pnpm test     # 433 个测试
+pnpm test     # 549 个测试
 pnpm build    # tsc -b + vite build
 ```
 
@@ -109,6 +112,7 @@ src/
   domain/        纯逻辑：不 import React、不碰 DOM、不摸 window，能在 Node 里跑测试
     types.ts       Entry / DayGroup
     entries.ts     新建、编辑、置顶与取消置顶
+    pinnedStrip.ts 置顶记录排序、折叠与单行摘要
     tags.ts        #标签 解析、剥离、分词、增删
     tagSuggest.ts  #标签 自动补全与常用标签排序
     tagManage.ts   标签重命名与合并、变更预览、当前筛选同步
@@ -125,7 +129,11 @@ src/
   components/     UI，深色移动优先
     TagManagerSheet.tsx  预览并确认标签重命名或合并
     StatsSheet.tsx       展示统计，点标签或有记录的日期跳转搜索
-    SearchBar.tsx        组合筛选、清除精确日与查看命中条数
+    SearchBar.tsx        组合筛选、清除精确日、查看命中条数与复制筛选结果
+    useTagSuggest.ts     输入栏与编辑框共用的标签补全和键盘操作
+    EntryEditor.tsx      编辑已有记录，支持多行输入与标签补全
+    PinnedStrip.tsx      时间线置顶快捷区，支持展开、跳转与取消置顶
+    entryJump.ts         定位日期分组里的原记录，滚动、聚焦并短暂高亮
   App.tsx         连接统计面板与搜索栏，切换筛选并管理焦点
   plugins/        Capacitor 原生桥（语音、通知栏）
 ```
@@ -142,7 +150,7 @@ src/
 
 ## 质量与已验证的部分
 
-- **433 个测试**覆盖记录置顶、标签解析与补全、重命名与合并、时间分组、精确日与组合筛选、跨年和闰年月度对比、热力图空日禁用及统计面板文案。还覆盖导入导出、删除撤销、周报与日报 Markdown、语音文本、通知设置和回复落库。
+- **549 个测试**覆盖记录置顶与快捷区跳转、标签解析、输入和编辑时的标签补全、重命名与合并、时间分组、精确日与组合筛选、筛选结果复制、跨年和闰年月度对比、热力图空日禁用及统计面板文案。还覆盖导入导出、删除撤销、周报与日报 Markdown、语音文本、通知设置和回复落库。
 - **设备实测**（Android 16 模拟器，emulator-5554）：输入聚焦、标签筛选、统计、删除撤销、小部件点击进输入态、语音权限与错误链路、通知栏点击进输入态与开机恢复。截图在 [docs/screenshots](docs/screenshots)。
 - **release 包单独实测**：minify 打开后 Capacitor 插件仍正常注册，通知链路可用。
 
@@ -181,6 +189,9 @@ src/
 - [x] v1.5.0 记录置顶、取消置顶与「仅看置顶」筛选
 - [x] v1.5.0 标签管理（重命名与合并）
 - [x] v1.5.0 统计面板按标签或日期钻取搜索、月度对比
+- [x] v1.6.0 筛选结果复制为 Markdown
+- [x] v1.6.0 编辑记录时 #标签 自动补全
+- [x] v1.6.0 时间线置顶快捷区
 - [x] release 签名发布流程自动化
 - [x] CI：测试 + 构建 + 出 debug APK 产物
 - [ ] 真机上的语音识别实测与错误文案打磨
