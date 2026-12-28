@@ -21,10 +21,20 @@ export interface SummaryTagGroup {
   entries: Entry[]
 }
 
+export type SummaryTagMatchMode = 'any' | 'all'
+
+export interface SummaryFilterOptions {
+  tag?: string | null
+  tags?: readonly string[]
+  tagMatchMode?: SummaryTagMatchMode
+}
+
 export interface WorkSummary {
   range: SummaryRange
   rangeLabel: string
   filterTag: string | null
+  filterTags: string[]
+  tagMatchMode: SummaryTagMatchMode
   total: number
   activeDays: number
   tags: SummaryTagGroup[]
@@ -77,8 +87,43 @@ function inRange(entry: Entry, range: SummaryRange): boolean {
   return key >= range.start && key <= range.end
 }
 
-function normalizeSummaryTag(raw: string): string {
+export function normalizeSummaryTag(raw: string): string {
   return normalizeTag(raw.replace(/^[\s#]+/, ''))
+}
+
+export function selectedSummaryTags(options?: Pick<SummaryFilterOptions, 'tag' | 'tags'>): string[] {
+  const rawTags = options?.tags === undefined ? [options?.tag ?? ''] : options.tags
+  return [...new Set(rawTags.map(normalizeSummaryTag).filter(Boolean))]
+}
+
+export function reconcileSummaryTags(selected: string[], available: readonly SummaryTagOption[]): string[] {
+  if (selected.every((tag) => available.some((option) => option.tag === tag))) return selected
+  const availableTags = new Set(available.map(({ tag }) => tag))
+  return selected.filter((tag) => availableTags.has(tag))
+}
+
+export function toggleSummaryTag(selected: readonly string[], rawTag: string): string[] {
+  const tag = normalizeSummaryTag(rawTag)
+  if (!tag) return [...selected]
+  return selected.includes(tag)
+    ? selected.filter((item) => item !== tag)
+    : [...selected, tag]
+}
+
+export function clearSummaryTags(): string[] {
+  return []
+}
+
+export function summaryTagFilterLabel(
+  selected: readonly string[],
+  tagMatchMode: SummaryTagMatchMode = 'any',
+): string {
+  const tags = selectedSummaryTags({ tags: selected }).map((tag) => '#' + tag)
+  if (tags.length === 0) return ''
+  if (tags.length === 1) return tags[0]!
+  return tagMatchMode === 'all'
+    ? `${tags.join(' + ')}（满足全部）`
+    : `${tags.join(' / ')}（满足任意）`
 }
 
 function summaryTags(entry: Entry): Set<string> {
@@ -103,17 +148,26 @@ export function collectSummaryTags(entries: readonly Entry[], range: SummaryRang
 export function createSummary(
   entries: readonly Entry[],
   range: SummaryRange,
-  options?: { tag?: string | null },
+  options?: SummaryFilterOptions,
 ): WorkSummary {
   if (!isSummaryRangeValid(range)) throw new Error('请选择有效的日期范围')
 
-  const filterTag = normalizeSummaryTag(options?.tag ?? '') || null
+  const filterTags = selectedSummaryTags(options)
+  const filterTag = filterTags.length === 1 ? filterTags[0]! : null
+  const tagMatchMode: SummaryTagMatchMode = filterTags.length >= 2 && options?.tagMatchMode === 'all'
+    ? 'all'
+    : 'any'
   const selected: Entry[] = []
   const buckets = new Map<string | null, Entry[]>()
   for (const entry of entries) {
     if (!inRange(entry, range)) continue
     const tags = summaryTags(entry)
-    if (filterTag && !tags.has(filterTag)) continue
+    if (
+      filterTags.length > 0 &&
+      (tagMatchMode === 'all'
+        ? !filterTags.every((tag) => tags.has(tag))
+        : !filterTags.some((tag) => tags.has(tag)))
+    ) continue
     selected.push(entry)
     for (const tag of tags.size ? tags : [null]) {
       const bucket = buckets.get(tag)
@@ -134,6 +188,8 @@ export function createSummary(
     range: { ...range },
     rangeLabel: range.start + ' ~ ' + range.end,
     filterTag,
+    filterTags,
+    tagMatchMode,
     total: selected.length,
     activeDays: timeline.length,
     tags,
@@ -211,7 +267,8 @@ export function formatSelectedEntriesMarkdown(entries: readonly Entry[]): string
 }
 
 export function summaryStatsLine(summary: WorkSummary): string {
-  const filter = summary.filterTag ? ' · 筛选 #' + summary.filterTag : ''
+  const filterLabel = summaryTagFilterLabel(summary.filterTags, summary.tagMatchMode)
+  const filter = filterLabel ? ' · 筛选 ' + filterLabel : ''
   return `共 ${summary.total} 条记录 · 有记录 ${summary.activeDays} 天${filter}`
 }
 

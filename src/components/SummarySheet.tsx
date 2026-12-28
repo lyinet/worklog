@@ -2,19 +2,25 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Entry } from '../domain/types'
 import {
   collectSummaryTags,
+  clearSummaryTags,
   createSummary,
   isSummaryRangeValid,
+  reconcileSummaryTags,
+  selectedSummaryTags,
   summaryRange,
   summaryStatsLine,
   summaryToMarkdown,
+  toggleSummaryTag,
 } from '../domain/summary'
-import type { SummaryPreset, SummaryRange } from '../domain/summary'
+import type { SummaryPreset, SummaryRange, SummaryTagMatchMode } from '../domain/summary'
 import { useCopyFeedback } from './clipboard'
 
 interface SummarySheetProps {
   entries: readonly Entry[]
   onClose: () => void
   onDownload: (markdown: string) => void
+  initialSelectedTags?: readonly string[]
+  initialTagMatchMode?: SummaryTagMatchMode
 }
 
 const PRESETS: { value: SummaryPreset; label: string }[] = [
@@ -24,24 +30,35 @@ const PRESETS: { value: SummaryPreset; label: string }[] = [
   { value: 'thisMonth', label: '本月' },
 ]
 
-export function SummarySheet({ entries, onClose, onDownload }: SummarySheetProps) {
+export function SummarySheet({
+  entries,
+  onClose,
+  onDownload,
+  initialSelectedTags = [],
+  initialTagMatchMode = 'any',
+}: SummarySheetProps) {
   const [preset, setPreset] = useState<SummaryPreset | 'custom'>('thisWeek')
   const [range, setRange] = useState<SummaryRange>(() => summaryRange('thisWeek'))
-  const [selectedTag, setSelectedTag] = useState<string | null>(null)
+  const [selectedTags, setSelectedTags] = useState<string[]>(() => selectedSummaryTags({ tags: initialSelectedTags }))
+  const [tagMatchMode, setTagMatchMode] = useState<SummaryTagMatchMode>(initialTagMatchMode)
   const [previewOpen, setPreviewOpen] = useState(false)
   const activeButton = useRef<HTMLButtonElement>(null)
   const { copy, feedback } = useCopyFeedback(2000)
 
   const tags = useMemo(() => collectSummaryTags(entries, range), [entries, range])
-  const filterTag = tags.some(({ tag }) => tag === selectedTag) ? selectedTag : null
+  const filterTags = useMemo(() => reconcileSummaryTags(selectedTags, tags), [selectedTags, tags])
+  const effectiveTagMatchMode: SummaryTagMatchMode = filterTags.length >= 2 ? tagMatchMode : 'any'
   useEffect(() => {
-    if (selectedTag !== filterTag) setSelectedTag(filterTag)
+    if (selectedTags !== filterTags) setSelectedTags(filterTags)
+    if (filterTags.length < 2 && tagMatchMode !== 'any') setTagMatchMode('any')
     activeButton.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [tags, selectedTag, filterTag])
+  }, [filterTags, selectedTags, tagMatchMode])
 
   const summary = useMemo(
-    () => isSummaryRangeValid(range) ? createSummary(entries, range, { tag: filterTag }) : null,
-    [entries, range, filterTag],
+    () => isSummaryRangeValid(range)
+      ? createSummary(entries, range, { tags: filterTags, tagMatchMode: effectiveTagMatchMode })
+      : null,
+    [entries, range, filterTags, effectiveTagMatchMode],
   )
   const markdown = useMemo(() => summary ? summaryToMarkdown(summary) : '', [summary])
   const copied = feedback?.key === markdown ? feedback.ok : null
@@ -110,14 +127,44 @@ export function SummarySheet({ entries, onClose, onDownload }: SummarySheetProps
             {[{ tag: null, count: 0 }, ...tags].map(({ tag, count }) => (
               <button
                 key={tag ?? ''}
-                ref={tag === filterTag ? activeButton : undefined}
+                ref={tag === null
+                  ? filterTags.length === 0 ? activeButton : undefined
+                  : tag === filterTags.at(-1) ? activeButton : undefined}
                 type="button"
-                aria-pressed={tag === filterTag}
-                onClick={() => setSelectedTag(tag)}
+                aria-pressed={tag === null ? filterTags.length === 0 : filterTags.includes(tag)}
+                onClick={() => {
+                  if (tag === null) {
+                    setSelectedTags(clearSummaryTags())
+                    setTagMatchMode('any')
+                    return
+                  }
+                  const nextTags = toggleSummaryTag(selectedTags, tag)
+                  setSelectedTags(nextTags)
+                  if (nextTags.length < 2) setTagMatchMode('any')
+                }}
                 className="flex h-9 max-w-full shrink-0 items-center gap-1 rounded-full border border-[#2a2a2e] px-3 text-[13px] text-[#c9c9ce] aria-pressed:border-[#2f4a3c] aria-pressed:bg-[#14201a] aria-pressed:text-[#7ee2a8]"
               >
                 <span className="truncate">{tag === null ? '全部' : '#' + tag}</span>
                 {tag !== null && <span className="text-[12px] tabular-nums opacity-75">({count})</span>}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {filterTags.length >= 2 && (
+          <div role="group" aria-label="多标签匹配方式" className="mt-2 flex gap-1.5">
+            {([
+              ['any', '满足任意'],
+              ['all', '满足全部'],
+            ] as const).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={effectiveTagMatchMode === mode}
+                onClick={() => setTagMatchMode(mode)}
+                className="shrink-0 whitespace-nowrap rounded-full border border-[#2a2a2e] px-2.5 py-1 text-[12px] text-[#7a7a80] aria-pressed:border-[#2f4a3c] aria-pressed:bg-[#14201a] aria-pressed:text-[#7ee2a8]"
+              >
+                {label}
               </button>
             ))}
           </div>
@@ -167,7 +214,7 @@ export function SummarySheet({ entries, onClose, onDownload }: SummarySheetProps
           <span aria-hidden="true" className="mr-1 size-2 rotate-45 border-r border-b border-[#8b8b90] in-aria-expanded:rotate-225" />
         </button>
         <pre
-          key={`${summary?.rangeLabel}-${filterTag ?? ''}`}
+          key={`${summary?.rangeLabel}-${summary?.filterTags.join(',') ?? ''}-${summary?.tagMatchMode ?? ''}`}
           id="summary-preview"
           hidden={!showPreview}
           className="mb-3 max-h-56 overflow-auto rounded-xl border border-[#232326] bg-[#0b0b0c] p-3 font-mono text-[12px] leading-5 whitespace-pre-wrap break-words text-[#c9c9ce]"

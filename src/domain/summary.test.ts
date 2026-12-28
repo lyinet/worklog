@@ -8,9 +8,13 @@ import {
   formatSearchResultsMarkdown,
   formatSelectedEntriesMarkdown,
   isSummaryRangeValid,
+  reconcileSummaryTags,
   summaryBody,
   summaryRange,
+  summaryStatsLine,
+  summaryTagFilterLabel,
   summaryToMarkdown,
+  toggleSummaryTag,
 } from './summary'
 import type { SummaryPreset } from './summary'
 
@@ -85,6 +89,109 @@ describe('createSummary', () => {
     expect(summary.activeDays).toBe(2)
     expect(summary.timeline.flatMap((day) => day.entries.map((item) => item.id))).toEqual(['single', 'multi'])
     expect(summary.tags.map((group) => group.tag)).toEqual(['api', '开发'])
+  })
+
+  it('旧单标签调用与等价的 tags 调用结果一致', () => {
+    const entries = [
+      entry('work', '2026-11-10T09:00:00', ['work']),
+      entry('other', '2026-11-11T09:00:00', ['ops']),
+    ]
+    expect(createSummary(entries, RANGE, { tag: '#Work' }))
+      .toEqual(createSummary(entries, RANGE, { tags: ['work'] }))
+  })
+
+  it('多标签按选择顺序归一化去重，满足任意或全部', () => {
+    const entries = [
+      entry('both', '2026-11-10T09:00:00', ['work', 'ops']),
+      entry('work', '2026-11-11T09:00:00', ['work']),
+      entry('ops', '2026-11-12T09:00:00', ['ops']),
+      entry('other', '2026-11-13T09:00:00', ['design']),
+    ]
+    const any = createSummary(entries, RANGE, {
+      tags: [' #Work ', 'ops', 'WORK', ''],
+      tagMatchMode: 'any',
+    })
+    const all = createSummary(entries, RANGE, {
+      tags: [' #Work ', 'ops', 'WORK', ''],
+      tagMatchMode: 'all',
+    })
+
+    expect(any).toMatchObject({ filterTags: ['work', 'ops'], filterTag: null, tagMatchMode: 'any', total: 3 })
+    expect(all).toMatchObject({ filterTags: ['work', 'ops'], filterTag: null, tagMatchMode: 'all', total: 1 })
+    expect(all.timeline.flatMap((day) => day.entries.map((item) => item.id))).toEqual(['both'])
+  })
+
+  it('三个标签满足全部时，只含其中两个的记录不命中', () => {
+    const summary = createSummary([
+      entry('two', '2026-11-10T09:00:00', ['work', 'ops']),
+      entry('three', '2026-11-11T09:00:00', ['work', 'ops', 'release']),
+    ], RANGE, { tags: ['work', 'ops', 'release'], tagMatchMode: 'all' })
+
+    expect(summary.total).toBe(1)
+    expect(summary.timeline.flatMap((day) => day.entries.map((item) => item.id))).toEqual(['three'])
+  })
+
+  it('0 个标签不过滤，单个 tags 标签保留兼容字段', () => {
+    const entries = [
+      entry('api', '2026-11-10T09:00:00', ['api']),
+      entry('plain', '2026-11-11T09:00:00'),
+    ]
+    const empty = createSummary(entries, RANGE, { tags: [], tagMatchMode: 'all' })
+    const single = createSummary(entries, RANGE, { tags: [' #API '], tagMatchMode: 'all' })
+
+    expect(empty).toMatchObject({ filterTags: [], filterTag: null, tagMatchMode: 'any', total: 2 })
+    expect(single).toMatchObject({ filterTags: ['api'], filterTag: 'api', tagMatchMode: 'any', total: 1 })
+  })
+
+  it('重复或带井号的标签去重后只剩一个时按单标签处理', () => {
+    const summary = createSummary([
+      entry('work', '2026-11-10T09:00:00', ['work']),
+      entry('ops', '2026-11-11T09:00:00', ['ops']),
+    ], RANGE, { tags: ['#Work', 'work', ' ##WORK '], tagMatchMode: 'all' })
+
+    expect(summary).toMatchObject({ filterTags: ['work'], filterTag: 'work', tagMatchMode: 'any', total: 1 })
+  })
+
+  it('日期范围和多标签筛选同时生效，范围外记录不参与匹配', () => {
+    const summary = createSummary([
+      entry('inside', '2026-11-16T23:59:59.999', ['work', 'ops']),
+      entry('outside', '2026-11-17T00:00:00', ['work', 'ops']),
+      entry('partial', '2026-11-16T12:00:00', ['work']),
+    ], { start: '2026-11-16', end: '2026-11-16' }, { tags: ['work', 'ops'], tagMatchMode: 'all' })
+
+    expect(summary.total).toBe(1)
+    expect(summary.timeline[0]?.entries.map((item) => item.id)).toEqual(['inside'])
+  })
+
+  it('多标签没有匹配记录时保留筛选条件', () => {
+    const summary = createSummary(
+      [entry('api', '2026-11-14T10:00:00', ['api'])],
+      RANGE,
+      { tags: ['work', 'ops'], tagMatchMode: 'all' },
+    )
+    expect(summary).toMatchObject({ filterTags: ['work', 'ops'], filterTag: null, tagMatchMode: 'all', total: 0 })
+    expect(summary.tags).toEqual([])
+    expect(summary.timeline).toEqual([])
+    expect(summaryToMarkdown(summary)).toContain([
+      '共 0 条记录 · 有记录 0 天 · 筛选 #work + #ops（满足全部）',
+      '',
+      '这段时间没有记录。',
+    ].join('\n'))
+  })
+
+  it('摘要筛选标签说明和统计行按单标签、任意、全部输出', () => {
+    const entries = [entry('both', '2026-11-14T10:00:00', ['work', 'ops'])]
+    const one = createSummary(entries, RANGE, { tags: ['work'] })
+    const any = createSummary(entries, RANGE, { tags: ['work', 'ops'], tagMatchMode: 'any' })
+    const all = createSummary(entries, RANGE, { tags: ['work', 'ops'], tagMatchMode: 'all' })
+
+    expect(summaryTagFilterLabel([], 'all')).toBe('')
+    expect(summaryTagFilterLabel(['work'])).toBe('#work')
+    expect(summaryTagFilterLabel(['work', 'ops'], 'any')).toBe('#work / #ops（满足任意）')
+    expect(summaryTagFilterLabel(['work', 'ops'], 'all')).toBe('#work + #ops（满足全部）')
+    expect(summaryStatsLine(one)).toBe('共 1 条记录 · 有记录 1 天 · 筛选 #work')
+    expect(summaryStatsLine(any)).toContain('筛选 #work / #ops（满足任意）')
+    expect(summaryToMarkdown(all)).toContain('共 1 条记录 · 有记录 1 天 · 筛选 #work + #ops（满足全部）')
   })
 
   it('没有匹配记录时保留筛选条件', () => {
@@ -206,6 +313,23 @@ describe('createSummary', () => {
     ], { start: '2025-12-31', end: '2026-01-01' })
     expect(summary.activeDays).toBe(2)
     expect(summary.timeline.map((day) => day.key)).toEqual(['2025-12-31', '2026-01-01'])
+  })
+})
+
+describe('summary tag helpers', () => {
+  it('移除当前范围不存在的标签，全部存在时复用原数组', () => {
+    const selected = ['work', 'ops']
+    const available = [{ tag: 'work', count: 1 }, { tag: 'ops', count: 1 }]
+    expect(reconcileSummaryTags(selected, available)).toBe(selected)
+    expect(reconcileSummaryTags(selected, [{ tag: 'work', count: 1 }])).toEqual(['work'])
+    expect(reconcileSummaryTags(selected, [])).toEqual([])
+  })
+
+  it('切换标签保持顺序并去掉已选项，空标签不改变选择', () => {
+    const selected = ['work']
+    expect(toggleSummaryTag(selected, ' #ops ')).toEqual(['work', 'ops'])
+    expect(toggleSummaryTag(['work', 'ops'], '#work')).toEqual(['ops'])
+    expect(toggleSummaryTag(selected, ' ### ')).toEqual(['work'])
   })
 })
 

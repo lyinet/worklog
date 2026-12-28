@@ -1,0 +1,74 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import type { Entry } from '../domain/types'
+import { SummarySheet } from './SummarySheet'
+
+function summaryEntries(): Entry[] {
+  const createdAt = Date.now()
+  return [
+    { id: 'both', text: '完成联调', tags: ['work', 'ops'], createdAt, updatedAt: createdAt },
+    { id: 'work', text: '补充测试', tags: ['work'], createdAt: createdAt - 60_000, updatedAt: createdAt - 60_000 },
+  ]
+}
+
+function renderSummarySheet(
+  initialSelectedTags: readonly string[] = [],
+  initialTagMatchMode: 'any' | 'all' = 'any',
+) {
+  return renderToStaticMarkup(createElement(SummarySheet, {
+    entries: summaryEntries(),
+    onClose: () => {},
+    onDownload: () => {},
+    initialSelectedTags,
+    initialTagMatchMode,
+  }))
+}
+
+describe('SummarySheet', () => {
+  it('多选标签 chip 显示选中状态和满足任意', () => {
+    const html = renderSummarySheet(['work', 'ops'])
+
+    expect(html).toMatch(/<div role="group" aria-label="按标签筛选"[^>]*>/)
+    expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>.*?#work<\/span>/)
+    expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>.*?#ops<\/span>/)
+    expect(html).toMatch(/<div role="group" aria-label="多标签匹配方式"[^>]*>.*?满足任意/s)
+    expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>满足任意<\/button>/)
+    expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*>满足全部<\/button>/)
+    expect(html).toContain('筛选 #work / #ops（满足任意）')
+  })
+
+  it('没有选中标签时全部 chip 按下，匹配方式隐藏', () => {
+    const html = renderSummarySheet()
+
+    expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>.*?全部<\/span>/)
+    expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*>.*?#work<\/span>/)
+    expect(html).not.toContain('多标签匹配方式')
+  })
+
+  it('只有一个标签时隐藏匹配方式，全部按钮保持未选中', () => {
+    const html = renderSummarySheet(['work'], 'all')
+
+    expect(html).not.toContain('多标签匹配方式')
+    expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*>.*?全部<\/span>/)
+    expect(html).toContain('筛选 #work')
+    expect(html).not.toContain('筛选 #work / #ops')
+  })
+
+  it('两个标签可以初始为满足全部', () => {
+    const html = renderSummarySheet(['work', 'ops'], 'all')
+
+    expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*>满足任意<\/button>/)
+    expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>满足全部<\/button>/)
+    expect(html).toContain('筛选 #work + #ops（满足全部）')
+  })
+
+  it('初始标签中当前范围不存在的标签会被忽略，全部 chip 仍存在', () => {
+    const html = renderSummarySheet(['work', 'missing'])
+
+    expect(html).toContain('全部')
+    expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>.*?#work<\/span>/)
+    expect(html).not.toContain('#missing')
+    expect(html).not.toContain('多标签匹配方式')
+  })
+})
