@@ -5,6 +5,13 @@ import { hideRemovals, initialRemovalState } from '../domain/removal'
 import { UndoBar } from './UndoBar'
 
 describe('UndoBar', () => {
+  it('清空后显示记录数、12 秒期限和撤销清空按钮', () => {
+    const pending = { count: 1, deadline: Date.now() + 12_000 }
+    const html = renderToStaticMarkup(createElement(UndoBar, { pending, onUndo: vi.fn() }))
+    expect(html.replace(/<[^>]+>/g, '')).toContain('已清空 1 条 · 12 秒内可撤销')
+    expect(html).toMatch(/<button[^>]*aria-label="撤销清空"[^>]*>.*撤销<\/button>/)
+  })
+
   it.each([
     { ids: ['a'], label: '已删除 · 可撤销' },
     { ids: ['a', 'b'], label: '已删除 2 条 · 可撤销' },

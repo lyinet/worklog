@@ -17,16 +17,32 @@ import {
   reconcileRemovals,
   tombstonesFrom,
   undoRemoval,
+  visibleEntriesOf,
   type RemovalState,
   type RemovalTransition,
   type RemovalWindow,
 } from '../domain/removal'
 import type { EntryStore } from '../storage/types'
-import { applyParsedBackup, previewBackup as readBackupPreview, undoBackup, type ImportUndoToken } from './importBackup'
+import {
+  applyParsedBackup, IMPORT_UNDO_WINDOW_MS, previewBackup as readBackupPreview, undoBackup, type ImportUndoToken,
+} from './importBackup'
 import { applyTransition, RemovalWriter } from './removalEffects'
 import { saveNotificationEntry, type NotificationEntrySource } from './notificationEntries'
 
 export type LoadStatus = 'loading' | 'ready' | 'error'
+
+export const CLEAR_UNDO_WINDOW_MS = IMPORT_UNDO_WINDOW_MS
+
+export interface ClearUndoWindow {
+  readonly count: number
+  readonly deadline: number
+}
+
+interface ClearSnapshot {
+  entries: Entry[]
+  window: ClearUndoWindow
+  timer: ReturnType<typeof setTimeout>
+}
 
 interface BatchCounts {
   updatedCount: number
@@ -53,6 +69,8 @@ export interface UseEntries {
   /** 当前可撤销的窗口，null 表示没有。 */
   pendingRemoval: RemovalWindow | null
   clearAll: () => Promise<void>
+  pendingClear: ClearUndoWindow | null
+  undoClear: () => Promise<void>
   /** 只读预览，解析或结构错误交给菜单显示。 */
   previewBackup: (text: string) => ReturnType<typeof readBackupPreview>
   /** 确认后合并已校验的备份，写入成功后刷新列表。 */
@@ -65,22 +83,44 @@ function messageOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
+async function restoreClearedEntries(store: EntryStore, snapshot: Entry[]) {
+  // 库中已有的 id（包括清空后产生的墓碑）都不能覆盖。共享库在同一事务内查重、写回。
+  function plan(all: Entry[]) {
+    const existing = new Set(all.map(entry => entry.id))
+    return { all, writes: snapshot.filter(entry => !existing.has(entry.id)) }
+  }
+  const result = store.applyChanges ? await store.applyChanges(plan) : plan(await store.all())
+  if (!store.applyChanges && result.writes.length) await store.putMany(result.writes)
+  return visibleEntriesOf([...result.all, ...result.writes])
+}
+
 export function useEntries(store: EntryStore): UseEntries {
   const [entries, setEntries] = useState<Entry[]>([])
   const [status, setStatus] = useState<LoadStatus>('loading')
   const [error, setError] = useState<string | null>(null)
   const [pendingRemoval, setPendingRemoval] = useState<RemovalWindow | null>(null)
+  const [pendingClear, setPendingClear] = useState<ClearUndoWindow | null>(null)
+  const clearSnapshot = useRef<ClearSnapshot | null>(null)
 
   // 状态机镜像在 ref 里：纯函数要读「当前状态」，但不能让每次渲染都重建回调。
   const state = useRef<RemovalState>({ entries: [], pending: null })
   const writer = useMemo(() => new RemovalWriter(), [])
   const mounted = useRef(true)
+
+  const discardClear = useCallback(() => {
+    if (!clearSnapshot.current) return
+    clearTimeout(clearSnapshot.current.timer)
+    clearSnapshot.current = null
+    if (mounted.current) setPendingClear(null)
+  }, [])
+
   useEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
+      discardClear()
     }
-  }, [])
+  }, [discardClear])
 
   function publish(next: RemovalState) {
     state.current = next
@@ -307,16 +347,52 @@ export function useEntries(store: EntryStore): UseEntries {
   const clearAll = useCallback(
     () => writer.run(async () => {
       const current = state.current
+      if (!current.entries.length) return
+      // 只复制可见记录。成功清空会连同待删除窗口里的墓碑一起永久删除。
+      const snapshot = current.entries.map(entry => ({ ...entry, tags: [...entry.tags] }))
       publish({ entries: [], pending: null })
       try {
         await store.clear()
       } catch (cause) {
         publish(current)
         fail(cause)
+        return
       }
+      if (!mounted.current) return
+      discardClear()
+      const pending = { count: snapshot.length, deadline: Date.now() + CLEAR_UNDO_WINDOW_MS }
+      const timer = setTimeout(() => {
+        if (clearSnapshot.current?.window === pending) discardClear()
+      }, CLEAR_UNDO_WINDOW_MS)
+      clearSnapshot.current = { entries: snapshot, window: pending, timer }
+      setPendingClear(pending)
+      setError(null)
     }),
-    [store, writer],
+    [store, writer, discardClear],
   )
+
+  const undoClear = useCallback(() => {
+    // 点击只绑定当时的窗口，排到队首再核对期限和快照，避免重复撤销或撤销下一次清空。
+    const requested = clearSnapshot.current?.window
+    return writer.run(async () => {
+      const snapshot = clearSnapshot.current
+      if (!snapshot || snapshot.window !== requested) return
+      if (Date.now() >= snapshot.window.deadline) {
+        discardClear()
+        return
+      }
+      try {
+        const restored = await restoreClearedEntries(store, snapshot.entries)
+        publish({ ...state.current, entries: restored })
+        discardClear()
+        if (mounted.current) setError(null)
+      } catch (cause) {
+        // 写入成功才发布合并结果，失败时保留原列表和剩余的重试时间。
+        if (Date.now() >= snapshot.window.deadline) discardClear()
+        fail(cause)
+      }
+    })
+  }, [store, writer, discardClear])
 
   // 菜单里的 entries 不含墓碑。预览也排在先前的写任务之后，读取最新的撤销窗口。
   function pendingIds() {
@@ -366,6 +442,8 @@ export function useEntries(store: EntryStore): UseEntries {
       undoRemove,
       pendingRemoval,
       clearAll,
+      pendingClear,
+      undoClear,
       previewBackup,
       importBackup,
       undoImport,
@@ -387,6 +465,8 @@ export function useEntries(store: EntryStore): UseEntries {
       undoRemove,
       pendingRemoval,
       clearAll,
+      pendingClear,
+      undoClear,
       previewBackup,
       importBackup,
       undoImport,

@@ -3,11 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { EMPTY_FILTERS } from '../domain/search'
 import type { Entry } from '../domain/types'
-import { markdownFilename, MenuSheet } from './MenuSheet'
+import { clearConfirmationText, markdownFilename, MenuSheet } from './MenuSheet'
 
-function renderMenu(filters = EMPTY_FILTERS, filtered: readonly Entry[] = []) {
+function renderMenu(filters = EMPTY_FILTERS, filtered: readonly Entry[] = [], entries: readonly Entry[] = []) {
   return renderToStaticMarkup(createElement(MenuSheet, {
-    open: true, entries: [], filtered, filters, snippets: [], importFeedback: null, onUndoImport: vi.fn(),
+    open: true, entries, filtered, filters, snippets: [], importFeedback: null, onUndoImport: vi.fn(),
     onViewKept: vi.fn(), onDismissImportResult: vi.fn(),
     onClose: vi.fn(), onClearAll: vi.fn(), onOpenStats: vi.fn(), onPreviewBackup: vi.fn(),
     onImportBackup: vi.fn(), onRenameTag: vi.fn(), onAddSnippet: vi.fn(),
@@ -21,6 +21,26 @@ it('菜单底部列出桌面快捷键', () => {
   expect(html).toContain('/ 或 Ctrl/Cmd + K 搜索')
   expect(html).toContain('n 新建记录')
   expect(html).toContain('Esc 关闭面板或搜索')
+})
+
+it('没有可见记录时禁用清空全部数据', () => {
+  expect(renderMenu()).toMatch(/<button[^>]*disabled=""[^>]*>清空全部数据<\/button>/)
+})
+
+it('有记录时可清空全部数据，即使当前筛选没有命中', () => {
+  const html = renderMenu({ ...EMPTY_FILTERS, query: '未命中' }, [], [
+    { id: '1', text: '项目', tags: [], createdAt: 1, updatedAt: 1 },
+  ])
+  const button = html.match(/<button[^>]*>清空全部数据<\/button>/)?.[0]
+  expect(button).toBeDefined()
+  expect(button).not.toContain('disabled=""')
+  expect(html).not.toContain('>全部清空</button>')
+})
+
+it('清空确认文案包含记录数和撤销期限', () => {
+  const text = clearConfirmationText(7)
+  expect(text).toBe('清空全部 7 条记录？清空后 12 秒内可撤销。')
+  expect(text).not.toContain('不可恢复')
 })
 
 it('无筛选时只显示全部记录的 Markdown 导出按钮', () => {

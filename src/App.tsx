@@ -73,6 +73,8 @@ export default function App() {
     undoRemove,
     pendingRemoval,
     clearAll,
+    pendingClear,
+    undoClear,
     previewBackup,
     importBackup,
     undoImport,
@@ -454,12 +456,8 @@ export default function App() {
         />
       )}
 
-      <UndoBar pending={pendingRemoval} onUndo={() => void undoRemove()} />
-
-      {!menuOpen && !statsOpen && backup.feedback && (
-        <div className={`pointer-events-none fixed inset-x-0 z-40 flex justify-center px-3 ${
-          pendingRemoval ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+160px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+88px)]'
-        }`}>
+      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom,0px)+88px)] z-40 flex flex-col items-center gap-2 px-3">
+        {!menuOpen && !statsOpen && backup.feedback && (
           <BackupImportResult
             compact
             feedback={backup.feedback}
@@ -467,8 +465,10 @@ export default function App() {
             onViewKept={viewKept}
             onDismiss={backup.dismissResult}
           />
-        </div>
-      )}
+        )}
+        <UndoBar pending={pendingClear} onUndo={() => void undoClear()} />
+        <UndoBar pending={pendingRemoval} onUndo={() => void undoRemove()} />
+      </div>
 
       <MenuSheet
         ref={menuRef}

@@ -4,7 +4,7 @@ import type { FilterPreset } from '../domain/filterPresets'
 import { EMPTY_FILTERS, hasActiveFilters, type SearchFilters } from '../domain/search'
 import { toFilteredMarkdown, toJSON, toMarkdown } from '../domain/export'
 import type { BackupImportSummary } from '../state/importBackup'
-import type { UseEntries } from '../state/useEntries'
+import { CLEAR_UNDO_WINDOW_MS, type UseEntries } from '../state/useEntries'
 import type { ImportFeedback } from '../state/useImportUndo'
 import { BackupImportPreview } from './BackupImportPreview'
 import { BackupImportResult } from './BackupImportResult'
@@ -88,6 +88,10 @@ export function minuteStamp(date = new Date()): string {
 
 export function markdownFilename(filtered: boolean, date = new Date()): string {
   return `工作记录-${filtered ? '筛选-' : ''}${minuteStamp(date)}.md`
+}
+
+export function clearConfirmationText(count: number): string {
+  return `清空全部 ${count} 条记录？清空后 ${CLEAR_UNDO_WINDOW_MS / 1000} 秒内可撤销。`
 }
 
 export function MenuSheet({
@@ -364,7 +368,9 @@ export function MenuSheet({
 
           {sheet === 'confirm-clear' ? (
             <div className="rounded-xl border border-[#5a2a2a] bg-[#1d1414] p-3">
-              <p className="text-[14px] text-[#e8b4b4]">清空全部 {entries.length} 条记录？不可恢复。</p>
+              <p className="text-[14px] text-[#e8b4b4]">
+                {clearConfirmationText(entries.length)}
+              </p>
               <div className="mt-2 flex justify-end gap-2 text-[13px]">
                 <button
                   onClick={closeSheet}
@@ -373,12 +379,13 @@ export function MenuSheet({
                   取消
                 </button>
                 <button
+                  disabled={!entries.length}
                   onClick={() => {
                     void onClearAll()
                     setSheet(null)
                     onClose()
                   }}
-                  className="rounded-lg bg-[#e06c6c] px-3 py-1.5 font-medium text-[#150808]"
+                  className="rounded-lg bg-[#e06c6c] px-3 py-1.5 font-medium text-[#150808] disabled:opacity-40"
                 >
                   全部清空
                 </button>
@@ -387,8 +394,9 @@ export function MenuSheet({
           ) : (
             <button
               ref={triggers['confirm-clear']}
+              disabled={!entries.length}
               onClick={() => setSheet('confirm-clear')}
-              className="w-full rounded-xl border border-[#232326] px-3 py-3 text-left text-[15px] text-[#c98b8b]"
+              className="w-full rounded-xl border border-[#232326] px-3 py-3 text-left text-[15px] text-[#c98b8b] disabled:opacity-40"
             >
               清空全部数据
             </button>
