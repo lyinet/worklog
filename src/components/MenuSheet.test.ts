@@ -1,6 +1,6 @@
 import { createElement, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   toFilteredMarkdown,
   toFilteredMarkdownByTag,
@@ -142,7 +142,7 @@ it('导出分组默认按天，只有 Markdown 和纯文本按钮显示分组提
 
 it('无筛选时显示全部记录的 Markdown 和纯文本导出按钮', () => {
   const html = renderMenu()
-  expect(html).not.toContain('保留换行')
+  expect(html).toContain('保留换行')
   expect(html).toContain('>导出 Markdown')
   expect(html).toContain('>导出纯文本')
   expect(html).not.toContain('当前筛选结果')
@@ -222,55 +222,174 @@ it.each([true, false])('菜单 open=%s 时重置为按天，重置只依赖菜�
   expect(setGrouping).toHaveBeenCalledWith('day')
 })
 
-it('按天筛选时开关独占一行，两种下载保留换行，菜单关闭再打开后恢复关闭', async () => {
+it('390px 下按天导出只有一个默认关闭的开关，独占一行，说明和下载按钮可换行', () => {
+  const filtered = renderMenu({ ...EMPTY_FILTERS, query: '联调' })
+  for (const [html, count] of [[renderMenu(), 2], [filtered, 4]] as const) {
+    expect(html.match(/保留换行/g)).toHaveLength(1)
+    expect(html).toMatch(/按标签<\/button><\/div><\/div><label[^>]*min-h-11 min-w-0 flex-wrap/)
+    expect(html).toMatch(/<span[^>]*min-w-0 break-all[^>]*>导出备注<\/span><input[^>]*>保留换行<\/label><button/)
+    const checkbox = html.match(/<input[^>]*type="checkbox"[^>]*>保留换行/)?.[0]
+    expect(checkbox).toContain('shrink-0')
+    expect(checkbox).not.toContain('checked=')
+    const buttons = html.match(/<button[^>]*>[^<]*<span[^>]*>按天分组<\/span><\/button>/g) ?? []
+    expect(buttons).toHaveLength(count)
+    for (const button of buttons) expect(button).toContain('w-full flex-wrap')
+  }
+})
+
+it.each([
+  { label: '导出 Markdown', filtered: false, markdown: true },
+  { label: '导出纯文本', filtered: false, markdown: false },
+  { label: '导出当前筛选结果，共 1 条', filtered: true, markdown: true },
+  { label: '导出当前筛选结果的纯文本，共 1 条', filtered: true, markdown: false },
+])('勾选后点击「$label」保留换行，关闭菜单再打开后下载恢复单行', async ({ label, filtered, markdown }) => {
   const createdAt = new Date(2026, 0, 1, 9).getTime()
   const entries = [{ id: '1', text: '联调', tags: [], createdAt, updatedAt: createdAt }]
-  const filters = { ...EMPTY_FILTERS, query: '联调' }
+  const filters = filtered ? { ...EMPTY_FILTERS, query: '联调' } : EMPTY_FILTERS
   const notes = [{ day: '2026-01-01', text: '发布\r\n验收\n\n回归', updatedAt: 1 }]
   const closing: MenuProbe = {}
   function Probe(props: Parameters<typeof MenuSheet>[0]) {
     const [step, setStep] = useState(0)
     if (step === 2) menuProbe = closing
-    const view = MenuSheet({ ...props, open: step !== 2 })
+    const view = MenuSheet({
+      ...props, open: step !== 2,
+      onClose: () => {
+        if (step === 1) setStep(2)
+      },
+    })
     const { option, click } = noteExportControls(view)
     if (step === 0) {
       expect(option?.checked).toBe(false)
       option!.onChange(true)
-    } else if (step === 1) {
-      expect(option?.checked).toBe(true)
-      click('导出当前筛选结果，共 1 条')
-      click('导出当前筛选结果的纯文本，共 1 条')
+      setStep(1)
     } else if (step === 2) {
       expect(view).toBeNull()
       expect(closing.effect?.deps).toEqual([false])
       closing.effect!.run()
+      setStep(3)
     } else {
-      expect(option?.checked).toBe(false)
+      expect(option?.checked).toBe(step === 1)
+      click(label)
     }
-    if (step < 3) setStep(step + 1)
     return view
   }
 
-  vi.useFakeTimers()
-  const files = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test')
-  vi.stubGlobal('document', { createElement: () => ({ click: vi.fn() }) })
+  const files = await captureMenuDownloads(() => renderMenu(filters, entries, entries, true, notes, Probe))
+  const record = markdown ? '\n\n- 09:00 联调\n' : '\n09:00 联调\n'
+  expect(files).toHaveLength(2)
+  expect(files[0]!.content).toContain('备注：发布\n验收\n\n回归' + record)
+  expect(files[1]!.content).toContain('备注：发布 验收 回归' + record)
+  expect(files[1]!.filename).toBe(files[0]!.filename)
+})
+
+const downloadTime = new Date(2026, 0, 4, 8, 9)
+
+async function captureMenuDownloads(render: () => void) {
+  vi.useFakeTimers({ now: downloadTime })
+  const blobs = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test')
+  const filenames: string[] = []
+  const link = { download: '', click() { filenames.push(this.download) } }
+  vi.stubGlobal('document', { createElement: () => link })
   try {
-    const html = renderMenu(filters, entries, entries, true, notes, Probe)
-    expect(html.match(/保留换行/g)).toHaveLength(1)
-    expect(html).toMatch(/按标签<\/button><\/div><\/div><label[^>]*min-h-11 min-w-0 flex-wrap/)
-    expect(html).toMatch(/当前筛选结果的备注<\/span><input[^>]*type="checkbox"[^>]*>保留换行<\/label><button/)
-    expect(html).not.toMatch(/<input[^>]*type="checkbox"[^>]*checked=/)
-    expect(files).toHaveBeenCalledTimes(2)
-    const markdown = await (files.mock.calls[0]![0] as Blob).text()
-    const plain = await (files.mock.calls[1]![0] as Blob).text()
-    expect(markdown).toContain('备注：发布\n验收\n\n回归\n\n- 09:00 联调\n')
-    expect(plain).toContain('备注：发布\n验收\n\n回归\n09:00 联调\n')
+    render()
+    expect(blobs).toHaveBeenCalledTimes(filenames.length)
+    const files = await Promise.all(filenames.map(async (filename, index) => ({
+      filename, content: await (blobs.mock.calls[index]![0] as Blob).text(),
+    })))
+    return files
   } finally {
     menuProbe = undefined
-    files.mockRestore()
+    blobs.mockRestore()
     vi.unstubAllGlobals()
     vi.useRealTimers()
   }
+}
+
+describe('有筛选时勾选保留换行后点击下载', () => {
+  const morning = new Date(2026, 0, 2, 9).getTime()
+  const evening = new Date(2026, 0, 2, 18).getTime()
+  const kept = { id: '1', text: '联调 #演练', tags: ['演练'], createdAt: morning, updatedAt: morning }
+  const other = { id: '2', text: '归档 #演练', tags: ['演练'], createdAt: evening, updatedAt: evening }
+  const entries = [other, kept]
+  const filters = { ...EMPTY_FILTERS, query: '联调' }
+  const dayNotes = [
+    { day: '2026-01-02', text: '排期\r\n\r\n复盘', updatedAt: 1 },
+    { day: '2026-01-01', text: '联调\n准备', updatedAt: 2 },
+  ]
+
+  async function download(label: string, byTag = false) {
+    function Probe(props: Parameters<typeof MenuSheet>[0]) {
+      const [step, setStep] = useState(0)
+      const view = MenuSheet(props)
+      const { option, click } = noteExportControls(view)
+      if (step === 0) {
+        expect(option?.checked).toBe(false)
+        option!.onChange(true)
+        setStep(1)
+      } else if (step === 1 && byTag) {
+        expect(option?.checked).toBe(true)
+        click('按标签')
+        setStep(2)
+      } else {
+        if (byTag) expect(option).toBeUndefined()
+        else expect(option?.checked).toBe(true)
+        click(label)
+        expect(props.onClose).toHaveBeenCalledOnce()
+      }
+      return view
+    }
+
+    const files = await captureMenuDownloads(() => renderMenu(filters, [kept], entries, true, dayNotes, Probe))
+    expect(files).toHaveLength(1)
+    return files[0]!
+  }
+
+  it('全部记录保留当天完整备注和未命中的记录，不插入仅备注命中的日期', async () => {
+    expect(await download('全部记录')).toEqual({
+      filename: '工作记录-20260104-0809.md',
+      content: '# 工作记录\n\n## 2026-01-02\n\n备注：排期\n\n复盘\n\n- 09:00 联调 #演练\n- 18:00 归档 #演练\n',
+    })
+    expect(await download('导出全部记录的纯文本')).toEqual({
+      filename: 'worklog-20260104-0809.txt',
+      content: '2026-01-02\n备注：排期\n\n复盘\n18:00 归档 #演练\n09:00 联调 #演练\n',
+    })
+  })
+
+  it('当前筛选结果只含命中的记录和相关备注，保留筛选说明和仅备注命中的日期', async () => {
+    const description = '筛选：关键词 "联调" · 共 1 条\n\n'
+    expect(await download('导出当前筛选结果，共 1 条，备注命中 1 天')).toEqual({
+      filename: '工作记录-筛选-20260104-0809.md',
+      content: '# 工作记录（筛选结果）\n' + description +
+        '## 2026-01-02\n\n备注：排期\n\n复盘\n\n- 09:00 联调 #演练\n\n## 2026-01-01\n\n备注：联调\n准备\n',
+    })
+    expect(await download('导出当前筛选结果的纯文本，共 1 条，备注命中 1 天')).toEqual({
+      filename: 'worklog-筛选-20260104-0809.txt',
+      content: description + '2026-01-02\n备注：排期\n\n复盘\n09:00 联调 #演练\n\n2026-01-01\n备注：联调\n准备\n',
+    })
+  })
+
+  it('切到按标签后隐藏开关，全部记录的两种文件都不含备注', async () => {
+    expect(await download('全部记录', true)).toEqual({
+      filename: '工作记录-20260104-0809.md',
+      content: '# 工作记录\n\n## #演练\n\n- 2026-01-02 09:00 联调 #演练\n- 2026-01-02 18:00 归档 #演练\n',
+    })
+    expect(await download('导出全部记录的纯文本', true)).toEqual({
+      filename: 'worklog-20260104-0809.txt',
+      content: '#演练\n2026-01-02 09:00 联调 #演练\n2026-01-02 18:00 归档 #演练\n',
+    })
+  })
+
+  it('完整 JSON 备份保留备注原始换行，筛选 JSON 仍仅备份匹配记录', async () => {
+    const header = { version: 1, exportedAt: downloadTime.toISOString() }
+    expect(await download('导出全部记录的 JSON 备份')).toEqual({
+      filename: 'worklog-20260104-0809.json',
+      content: JSON.stringify({ ...header, entries, snippets: [], filterPresets: [], dayNotes }, null, 2),
+    })
+    expect(await download('导出当前筛选结果的 JSON 备份，共 1 条')).toEqual({
+      filename: 'worklog-筛选-20260104-0809.json',
+      content: JSON.stringify({ ...header, entries: [kept] }, null, 2),
+    })
+  })
 })
 
 it('有筛选时提供纯文本导出的筛选结果和全部记录选项', () => {
@@ -435,7 +554,7 @@ it('Markdown 和纯文本下载仅按天分组带备注，按标签的全部及�
       expect(download(filtered, { ...options, preserveLineBreaks: false })).toEqual(original)
       expect(download(filtered, { ...options, preserveLineBreaks: true })).toEqual({
         filename: original.filename,
-        content: filtered ? original.content.replace('发布 出差', '发布\n出差') : original.content,
+        content: original.content.replace('发布 出差', '发布\n出差'),
       })
       const tag = download(filtered, { ...options, grouping: 'tag' })
       expect(download(filtered, { ...options, grouping: 'tag', preserveLineBreaks: true })).toEqual(tag)

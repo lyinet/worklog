@@ -14,8 +14,11 @@ export function noteExportControls(view: ReactNode) {
         options.push(node.props)
       } else if (isValidElement<ElementProps>(node)) {
         const { children, onClick } = node.props
-        const label = node.props['aria-label'] ?? children
-        if (node.type === 'button' && onClick && typeof label === 'string') buttons.set(label, onClick)
+        if (node.type === 'button' && onClick) {
+          // 菜单下载按钮的主文案后还可能跟着分组提示。
+          const label = node.props['aria-label'] ?? Children.toArray(children)[0]
+          if (typeof label === 'string') buttons.set(label, onClick)
+        }
         visit(children)
       }
     })

@@ -156,7 +156,7 @@ export function markdownDownload(
   const formatFiltered: typeof toFilteredMarkdown = grouping === 'tag' ? toFilteredMarkdownByTag : toFilteredMarkdown
   return {
     filename: markdownFilename(filteredOnly, date),
-    content: filteredOnly ? formatFiltered(filtered, filters, dayNotes, options) : format(entries, dayNotes),
+    content: filteredOnly ? formatFiltered(filtered, filters, dayNotes, options) : format(entries, dayNotes, options),
   }
 }
 
@@ -168,7 +168,7 @@ export function plainTextDownload(
   const formatFiltered: typeof toFilteredPlainText = grouping === 'tag' ? toFilteredPlainTextByTag : toFilteredPlainText
   return {
     filename: plainTextFilename(filteredOnly, date),
-    content: filteredOnly ? formatFiltered(filtered, filters, dayNotes, options) : format(entries, dayNotes),
+    content: filteredOnly ? formatFiltered(filtered, filters, dayNotes, options) : format(entries, dayNotes, options),
   }
 }
 
@@ -459,8 +459,8 @@ export function MenuSheet({
             </div>
           </div>
 
-          {hasFilter && grouping === 'day' && (
-            <NoteLineBreaks scope="当前筛选结果的备注" checked={preserveLineBreaks} onChange={setPreserveLineBreaks} />
+          {grouping === 'day' && (
+            <NoteLineBreaks scope="导出备注" checked={preserveLineBreaks} onChange={setPreserveLineBreaks} />
           )}
 
           {hasFilter ? (

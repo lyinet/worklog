@@ -27,6 +27,71 @@ function entry(partial: Partial<Entry> & Pick<Entry, 'id' | 'text'>): Entry {
 const api = entry({ id: '1', text: '调通 #api 的鉴权', tags: ['api'] })
 const bug = entry({ id: '2', text: '修了登录的 bug', tags: ['bug'] })
 
+describe('全部记录按天导出备注', () => {
+  const before = entry({ id: 'before', text: '交班', createdAt: new Date(2026, 4, 5, 23, 59).getTime() })
+  const after = entry({ id: 'after', text: '接班', createdAt: new Date(2026, 4, 6, 0, 0).getTime() })
+  const later = entry({ id: 'later', text: '归档', createdAt: new Date(2026, 4, 6, 8, 10).getTime() })
+  const entries = [before, later, after]
+  const notes = [
+    { day: '2026-05-05', text: '夜班  交接', updatedAt: 1 },
+    { day: '2026-05-06', text: '  早班\n巡检  \r\n\r\n\t核对\r签收\u2028复盘\u2029收尾  ', updatedAt: 2 },
+  ]
+  const noteOnlyDay = [{ day: '2026-05-05', text: '接班\r\n确认  \r\n\u2029', updatedAt: 1 }]
+  const preserve = { preserveLineBreaks: true }
+
+  it('省略选项或显式关闭时，合并连续换行，两个文件逐字沿用原格式', () => {
+    const markdown = [
+      '# 工作记录', '', '## 2026-05-06', '',
+      '备注：  早班 巡检   \t核对 签收 复盘 收尾  ', '',
+      '- 00:00 接班', '- 08:10 归档', '',
+      '## 2026-05-05', '', '备注：夜班  交接', '', '- 23:59 交班', '',
+    ].join('\n')
+    const plain = [
+      '2026-05-06', '备注：  早班 巡检   \t核对 签收 复盘 收尾  ',
+      '08:10 归档', '00:00 接班', '',
+      '2026-05-05', '备注：夜班  交接', '23:59 交班', '',
+    ].join('\n')
+    expect(toMarkdown(entries, notes)).toBe(markdown)
+    expect(toMarkdown(entries, notes, { preserveLineBreaks: false })).toBe(markdown)
+    expect(toPlainText(entries, notes)).toBe(plain)
+    expect(toPlainText(entries, notes, { preserveLineBreaks: false })).toBe(plain)
+  })
+
+  it('跨本地午夜时各自匹配备注，保留混合换行、空行和行首尾空白，只有 Markdown 在记录前留空行', () => {
+    const paragraph = '备注：  早班\n巡检  \n\n\t核对\n签收\n复盘\n收尾  '
+    expect(toMarkdown(entries, notes, preserve)).toBe([
+      '# 工作记录', '', '## 2026-05-06', '', paragraph, '',
+      '- 00:00 接班', '- 08:10 归档', '',
+      '## 2026-05-05', '', '备注：夜班  交接', '', '- 23:59 交班', '',
+    ].join('\n'))
+    expect(toPlainText(entries, notes, preserve)).toBe([
+      '2026-05-06', paragraph, '08:10 归档', '00:00 接班', '',
+      '2026-05-05', '备注：夜班  交接', '23:59 交班', '',
+    ].join('\n'))
+  })
+
+  it('无备注的日期不补段落，只有备注的日期不加入全部记录', () => {
+    for (const options of [undefined, { preserveLineBreaks: false }, preserve]) {
+      expect(toMarkdown([after], noteOnlyDay, options)).toBe('# 工作记录\n\n## 2026-05-06\n\n- 00:00 接班\n')
+      expect(toPlainText([after], noteOnlyDay, options)).toBe('2026-05-06\n00:00 接班\n')
+      expect(toMarkdown([], notes, options)).toBe('# 工作记录\n')
+      expect(toPlainText([], notes, options)).toBe('')
+    }
+  })
+
+  it('筛选结果最后一天只有备注时，Markdown 保留末行空格并只留一个换行，纯文本保留原有换行', () => {
+    const filters = { query: '接班', tag: null }
+    const heading = '筛选：关键词 "接班" · 共 1 条\n\n'
+    expect(toFilteredMarkdown([after], filters, noteOnlyDay, preserve)).toBe(
+      '# 工作记录（筛选结果）\n' + heading +
+      '## 2026-05-06\n\n- 00:00 接班\n\n## 2026-05-05\n\n备注：接班\n确认  \n',
+    )
+    expect(toFilteredPlainText([after], filters, noteOnlyDay, preserve)).toBe(
+      heading + '2026-05-06\n00:00 接班\n\n2026-05-05\n备注：接班\n确认  \n\n\n',
+    )
+  })
+})
+
 describe('每日备注的复制与文件导出', () => {
   const previous = entry({ id: '3', text: '准备', createdAt: new Date(2026, 4, 5, 18).getTime() })
   const notes = [

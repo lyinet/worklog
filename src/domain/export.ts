@@ -122,8 +122,12 @@ function formatMarkdown(
   return content.trimEnd() + '\n'
 }
 
-export function toMarkdown(entries: readonly Entry[], dayNotes?: readonly DayNote[]): string {
-  return formatMarkdown(entries, 'day', undefined, dayNotes)
+export function toMarkdown(
+  entries: readonly Entry[],
+  dayNotes?: readonly DayNote[],
+  { preserveLineBreaks }: NoteFormatOptions = {},
+): string {
+  return formatMarkdown(entries, 'day', undefined, dayNotes, { preserveLineBreaks })
 }
 
 export function toFilteredMarkdown(
@@ -143,8 +147,12 @@ export function toFilteredMarkdownByTag(entries: readonly Entry[], filters: Sear
   return formatMarkdown(entries, 'tag', filters)
 }
 
-export function toPlainText(entries: readonly Entry[], dayNotes?: readonly DayNote[]): string {
-  return formatSearchResultsPlainText(entries, undefined, 'newest', dayNotes)
+export function toPlainText(
+  entries: readonly Entry[],
+  dayNotes?: readonly DayNote[],
+  { preserveLineBreaks }: NoteFormatOptions = {},
+): string {
+  return formatSearchResultsPlainText(entries, undefined, 'newest', dayNotes, undefined, { preserveLineBreaks })
 }
 
 export function toFilteredPlainText(
