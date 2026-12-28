@@ -2,7 +2,10 @@ import { createElement, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { normalizeFilterPreset, presetToFilters, type FilterPreset } from '../domain/filterPresets'
-import { applyFilters, EMPTY_FILTERS, hasActiveFilters, mergeSearchFilters, type SearchFilters } from '../domain/search'
+import {
+  applyFilters, EMPTY_FILTERS, hasActiveFilters, matchingDayNotes, mergeSearchFilters, type SearchFilters,
+} from '../domain/search'
+import type { DayNote } from '../domain/types'
 import * as clipboard from './clipboard'
 import {
   dateRangeChange,
@@ -18,6 +21,7 @@ function renderSearchBar(
   tags = [{ tag: '发布', count: 1 }, { tag: '测试', count: 1 }],
   presets: readonly FilterPreset[] = [],
   onManagePresets?: () => void,
+  dayNotes: readonly DayNote[] = [],
 ) {
   const time = new Date(2026, 2, 2, 10).getTime()
   const entries = [
@@ -28,6 +32,7 @@ function renderSearchBar(
     inputRef: null,
     filters,
     entries: applyFilters(entries, filters),
+    matchedNotes: matchingDayNotes(dayNotes, filters),
     reviewOrder: 'newest',
     tags,
     totalCount: entries.length,
@@ -284,6 +289,26 @@ describe('SearchBar', () => {
     expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>#发布<span/)
   })
 
+  it('记录与命中备注分别计数，有备注时两项计数同排且可换行，零条记录也能复制', () => {
+    const notes = [
+      { day: '2026-03-02', text: '出差联调', updatedAt: 1 },
+      { day: '2026-03-01', text: '出差联调', updatedAt: 1 },
+      { day: '2026-02-28', text: '出差联调取消', updatedAt: 1 },
+    ]
+    const render = (query: string) =>
+      renderSearchBar({ query, tag: null, excludeQuery: '取消' }, [], [], undefined, notes)
+    const onlyNotes = render('出差')
+    expect(onlyNotes).toMatch(/<div role="status"[^>]*flex-wrap[^>]*><span>找到 0 条.*?备注命中 2 天<\/span><\/div>/)
+    expect(copyButton(onlyNotes)).not.toContain('disabled=""')
+    expect(plainCopyButton(onlyNotes)).not.toContain('disabled=""')
+    const both = render('联调')
+    expect(both).toContain('找到 1 条')
+    expect(both).toContain('备注命中 2 天')
+    expect(render('上线')).not.toContain('备注命中')
+    expect(render('')).not.toContain('备注命中')
+    expect(copyButton(render('取消'))).toContain('disabled=""')
+  })
+
   it('没有命中时显示 0 条且原生禁用复制结果', () => {
     const html = renderSearchBar({ query: '未命中', tag: null })
     expect(html).toContain('找到 0 条')
@@ -395,6 +420,35 @@ describe('handlePresetNameKeyDown', () => {
 })
 
 describe('搜索复制的回看顺序', () => {
+  it('仅备注命中时两个按钮都复制当前备注，编辑后不复用上次复制反馈', () => {
+    const filters = { query: '出差', tag: null }
+    const entries = [] as const
+    const copy = vi.fn()
+    const feedback = vi.spyOn(clipboard, 'useCopyFeedback').mockReturnValue({ copy, feedback: null })
+    function Probe() {
+      const [text, setText] = useState('出差\n准备')
+      const matches = matchingDayNotes([{ day: '2026-03-02', text, updatedAt: 1 }], filters)
+      const actions = useSearchCopy(entries, filters, 'oldest', matches)
+      actions.copyMarkdown()
+      actions.copyPlainText()
+      if (text.includes('准备')) setText('出差中')
+      return null
+    }
+    try {
+      renderToStaticMarkup(createElement(Probe))
+      const title = '筛选：关键词 "出差" · 共 0 条\n\n'
+      expect(copy.mock.calls.map(([text]) => text)).toEqual([
+        title + '## 2026-03-02\n\n备注：出差 准备\n',
+        title + '2026-03-02\n备注：出差 准备\n',
+        title + '## 2026-03-02\n\n备注：出差中\n',
+        title + '2026-03-02\n备注：出差中\n',
+      ])
+      expect(new Set(copy.mock.calls.map(([, key]) => key)).size).toBe(4)
+    } finally {
+      feedback.mockRestore()
+    }
+  })
+
   it('只切换顺序时两种复制都跟随屏幕，切回时也不复用旧反馈', () => {
     const filters = { query: '联调', tag: null }
     const entries = ['联调开始', '联调完成'].map((text, index) => {

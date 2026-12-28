@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { singleLineNote } from '../domain/dayNotes'
+import { splitHighlight } from '../domain/highlight'
 import type { DayGroup, DayNote, Entry } from '../domain/types'
 import { dayHeadingId } from './entryJump'
 
 interface DayHeadingProps {
   group: DayGroup<Entry>
   note?: DayNote
+  highlightQuery?: string
   onSave?: (day: string, text: string) => string | null
   children?: ReactNode
 }
 
-export function DayHeading({ group, note, onSave, children }: DayHeadingProps) {
+export function DayHeading({ group, note, highlightQuery = '', onSave, children }: DayHeadingProps) {
   const [draft, setDraft] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const editor = useRef<HTMLDivElement>(null)
@@ -83,7 +85,15 @@ export function DayHeading({ group, note, onSave, children }: DayHeadingProps) {
           </div>
         </div>
       ) : note && (
-        <p className="min-w-0 pb-2 text-[13px] leading-5 break-all text-[#a1a1a8]">{singleLineNote(note)}</p>
+        <p className="min-w-0 pb-2 text-[13px] leading-5 break-all text-[#a1a1a8]">
+          {splitHighlight(singleLineNote(note), highlightQuery).map((part, index) =>
+            part.match ? (
+              <mark key={index} className="rounded-[2px] bg-[#f4bd63] px-0.5 text-[#211706] [font:inherit] [line-height:inherit]">
+                {part.text}
+              </mark>
+            ) : part.text,
+          )}
+        </p>
       )}
     </>
   )

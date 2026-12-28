@@ -135,6 +135,7 @@ export function Timeline({
           <DayHeading
             group={group}
             note={notes.get(group.key)}
+            highlightQuery={highlightQuery}
             onSave={selectionMode ? undefined : onSaveDayNote}
           >
             <button

@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { groupByDay } from '../domain/grouping'
+import { applyFilters, EMPTY_FILTERS, matchingDayNotes, type SearchFilters } from '../domain/search'
 import type { DayNote, Entry, ReviewOrder } from '../domain/types'
 import * as clipboard from './clipboard'
 import { Timeline, useDayCopy } from './Timeline'
@@ -18,10 +19,14 @@ function renderTimeline(
   reviewOrder: ReviewOrder = 'newest',
   dayNotes: DayNote[] = [],
   selectionMode = false,
+  filters: SearchFilters = EMPTY_FILTERS,
 ) {
+  const visible = applyFilters(entries, { ...filters, now })
+  const matches = matchingDayNotes(dayNotes, { ...filters, now })
   return renderToStaticMarkup(createElement(Timeline, {
-    groups: groupByDay(entries, now, reviewOrder),
+    groups: groupByDay(visible, now, reviewOrder, matches.keys()),
     dayNotes,
+    highlightQuery: filters.query,
     onSaveDayNote: vi.fn(),
     selectionMode,
     reviewOrder,
@@ -49,6 +54,40 @@ function copyButtons(heading: string) {
 describe('时间线每日备注', () => {
   const entries = [entry(28, 17, '复盘'), entry(20, 9, '准备'), entry(28, 8, '联调')]
   const note = { day: '2026-12-28', text: '出差\n版本发布', updatedAt: now }
+
+  it('只有备注的日期显示 0 条、正确日期和编辑入口，高亮单行文本且不改变原文', () => {
+    const stored = Object.freeze({ ...note, text: '准备 API\r\n出差，Api 出差中' })
+    const filters = { query: ' api 出差 ', tag: null }
+    const html = renderTimeline(entries, 'newest', [stored], false, filters)
+    expect(html).toMatch(/id="day-2026-12-28".*?>今天<.*?>12月28日 周一<.*?>0 条<\/span>/)
+    expect(html).toContain('aria-label="编辑 2026-12-28 的备注"')
+    expect(html).toMatch(/<\/h2><p[^>]*>准备 <mark[^>]*>API 出差<\/mark>，<mark[^>]*>Api 出差<\/mark>中<\/p>/)
+    expect(html).not.toMatch(/id="entry-|还没有记录|没有匹配的记录|跳到某天/)
+    expect(stored.text).toBe('准备 API\r\n出差，Api 出差中')
+
+    const selected = renderTimeline([], 'newest', [stored], true, filters)
+    expect(selected).toContain('>0 条</span>')
+    expect(selected).toContain('>API 出差</mark>')
+    expect(selected).not.toContain('的备注"')
+  })
+
+  it('排除词只命中备注或启用记录属性筛选时，记录日仍展示并高亮备注', () => {
+    const record = { ...entry(28, 8, '出差报销'), pinned: true }
+    for (const extra of [{ excludeQuery: '发布' }, { pinnedOnly: true }, { untaggedOnly: true }]) {
+      const filters = { query: '出差', tag: null, ...extra }
+      const html = renderTimeline([record], 'newest', [note, { ...note, day: '2026-12-27' }], false, filters)
+      expect(html).toContain('id="entry-出差报销"')
+      expect(html).toMatch(/<\/h2><p[^>]*><mark[^>]*>出差<\/mark> 版本发布<\/p>/)
+      expect(html).not.toContain('day-2026-12-27')
+    }
+  })
+
+  it('备注的高亮不去掉关键词开头的井号', () => {
+    const html = renderTimeline([entry(28, 8, '#出差')], 'newest', [
+      { ...note, text: '出差 #团队出差 #出差' },
+    ], false, { query: '#出差', tag: null })
+    expect(html).toMatch(/<\/h2><p[^>]*>出差 #团队出差 <mark[^>]*>#出差<\/mark><\/p>/)
+  })
 
   it('按可见日期显示备注或编辑入口，正文在标题下，不计入记录条数', () => {
     const html = renderTimeline(entries, 'newest', [note, { ...note, day: '2026-12-19', text: '隐藏日' }])

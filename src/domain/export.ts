@@ -3,8 +3,9 @@ import { dayNoteFields, indexDayNotes, singleLineNote } from './dayNotes'
 import { formatClock, dayKey } from '../domain/time'
 import { stripTags } from '../domain/tags'
 import { filterPresetFields, type FilterPreset } from './filterPresets'
+import { bucketEntriesByDay } from './grouping'
 import { snippetFields, type Snippet } from './snippets'
-import type { SearchFilters } from './search'
+import { matchingDayNotes, type SearchFilters } from './search'
 import {
   describeSearchFilters,
   formatSearchResultsPlainText,
@@ -52,23 +53,28 @@ function markdownText(entry: Entry, tags = entry.tags): string {
   return (stripTags(entry.text) || entry.text) + suffix
 }
 
-function markdownBody(entries: readonly Entry[], dayNotes: readonly DayNote[] = []): string[] {
-  const notes = indexDayNotes(dayNotes)
-  const byDay = new Map<string, Entry[]>()
-  for (const entry of entries) {
-    const key = dayKey(entry.createdAt)
-    const bucket = byDay.get(key)
-    if (bucket) bucket.push(entry)
-    else byDay.set(key, [entry])
-  }
+export interface FilteredExportOptions {
+  matchedNotes?: ReadonlyMap<string, DayNote>
+}
 
+function markdownBody(
+  entries: readonly Entry[],
+  dayNotes: readonly DayNote[] = [],
+  matchedNotes?: ReadonlyMap<string, DayNote>,
+): string[] {
+  // 命中日补齐日期，已有记录的日期仍导出当天的完整备注。
+  const notes = indexDayNotes(dayNotes)
+  const byDay = bucketEntriesByDay(entries, matchedNotes?.keys())
   const days = [...byDay.entries()].sort(([a], [b]) => (a < b ? 1 : -1))
   const lines: string[] = []
 
   for (const [key, list] of days) {
     lines.push(`## ${key}`, '')
-    const note = notes.get(key)
-    if (note) lines.push('备注：' + singleLineNote(note), '')
+    const note = notes.get(key) ?? matchedNotes?.get(key)
+    if (note) {
+      lines.push('备注：' + singleLineNote(note))
+      if (list.length) lines.push('')
+    }
     for (const entry of [...list].sort((a, b) => a.createdAt - b.createdAt)) {
       lines.push(`- ${formatClock(entry.createdAt)} ${markdownText(entry)}`)
     }
@@ -101,11 +107,12 @@ function formatMarkdown(
   grouping: 'day' | 'tag',
   filters?: SearchFilters,
   dayNotes?: readonly DayNote[],
+  matchedNotes?: ReadonlyMap<string, DayNote>,
 ): string {
   const heading = filters
     ? ['# 工作记录（筛选结果）', describeSearchFilters(filters, entries.length) ?? `筛选：共 ${entries.length} 条`]
     : ['# 工作记录']
-  const body = grouping === 'tag' ? tagBody(entries, 'markdown') : markdownBody(entries, dayNotes)
+  const body = grouping === 'tag' ? tagBody(entries, 'markdown') : markdownBody(entries, dayNotes, matchedNotes)
   return [...heading, '', ...body].join('\n').trimEnd() + '\n'
 }
 
@@ -113,8 +120,13 @@ export function toMarkdown(entries: readonly Entry[], dayNotes?: readonly DayNot
   return formatMarkdown(entries, 'day', undefined, dayNotes)
 }
 
-export function toFilteredMarkdown(entries: readonly Entry[], filters: SearchFilters, dayNotes?: readonly DayNote[]): string {
-  return formatMarkdown(entries, 'day', filters, dayNotes)
+export function toFilteredMarkdown(
+  entries: readonly Entry[],
+  filters: SearchFilters,
+  dayNotes: readonly DayNote[] = [],
+  { matchedNotes = matchingDayNotes(dayNotes, filters) }: FilteredExportOptions = {},
+): string {
+  return formatMarkdown(entries, 'day', filters, dayNotes, matchedNotes)
 }
 
 export function toMarkdownByTag(entries: readonly Entry[]): string {
@@ -129,8 +141,13 @@ export function toPlainText(entries: readonly Entry[], dayNotes?: readonly DayNo
   return formatSearchResultsPlainText(entries, undefined, 'newest', dayNotes)
 }
 
-export function toFilteredPlainText(entries: readonly Entry[], filters: SearchFilters, dayNotes?: readonly DayNote[]): string {
-  return formatSearchResultsPlainText(entries, filters, 'newest', dayNotes)
+export function toFilteredPlainText(
+  entries: readonly Entry[],
+  filters: SearchFilters,
+  dayNotes: readonly DayNote[] = [],
+  { matchedNotes = matchingDayNotes(dayNotes, filters) }: FilteredExportOptions = {},
+): string {
+  return formatSearchResultsPlainText(entries, filters, 'newest', dayNotes, matchedNotes)
 }
 
 export function toPlainTextByTag(entries: readonly Entry[]): string {

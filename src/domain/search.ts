@@ -1,7 +1,8 @@
+import { indexDayNotes, singleLineNote } from './dayNotes'
 import { isEntryPinned } from './entries'
 import type { TagRenamePreview } from './tagManage'
-import { dayKey, isInDayRange, isValidDayRange, startOfDay, startOfMonth, startOfWeek } from './time'
-import type { DayRange, Entry } from './types'
+import { dayKey, isInDayRange, isValidDayRange, parseLocalDay, startOfDay, startOfMonth, startOfWeek } from './time'
+import type { DayNote, DayRange, Entry } from './types'
 
 export type SearchDateRange =
   | 'all'
@@ -163,15 +164,28 @@ export function getSearchDateRangeStart(range: SearchDateRange, now?: number): n
 }
 
 // 未设上限的范围仍包含未来时间戳。
-function createdInRange(entry: Entry, { start, endExclusive }: SearchDateBounds): boolean {
+function createdInRange(at: number, { start, endExclusive }: SearchDateBounds): boolean {
   return (
-    (start === null || entry.createdAt >= start) &&
-    (endExclusive === undefined || entry.createdAt < endExclusive)
+    (start === null || at >= start) &&
+    (endExclusive === undefined || at < endExclusive)
   )
 }
 
 export function matchesDateRange(entry: Entry, range: SearchDateRange, now?: number): boolean {
-  return createdInRange(entry, searchDateBounds(range, now))
+  return createdInRange(entry.createdAt, searchDateBounds(range, now))
+}
+
+/** 记录用创建时间，备注用所属本地日的零点。自选日期独占日期条件。 */
+function searchDateMatcher(filters: SearchFilters & { now?: number }) {
+  const { dateRange = 'all', dayKey: exactDay, customRange, now } = filters
+  if (customRange !== undefined) {
+    if (!isValidDayRange(customRange)) return null
+    return (at: number) => isInDayRange(at, customRange)
+  }
+  if (exactDay !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(exactDay)) return null
+  const bounds = searchDateBounds(dateRange, now)
+  // 旧筛选可能同时保存了预设和精确日，继续取交集。
+  return (at: number) => createdInRange(at, bounds) && (exactDay === undefined || dayKey(at) === exactDay)
 }
 
 export function hasActiveFilters(filters: SearchFilters): boolean {
@@ -200,6 +214,26 @@ export function matchesQuery(entry: Entry, query: string): boolean {
   return entry.tags.some((tag) => tag.includes(q.replace(/^#/, '')))
 }
 
+/** 只在单行备注正文里查找，不走记录的标签匹配分支。 */
+export function matchingDayNotes(
+  notes: readonly DayNote[],
+  filters: SearchFilters & { now?: number },
+): ReadonlyMap<string, DayNote> {
+  const matches = new Map<string, DayNote>()
+  const query = filters.query.trim().toLowerCase()
+  if (!query || filters.pinnedOnly || filters.untaggedOnly || selectedSearchTags(filters).length) return matches
+  const matchesDate = searchDateMatcher(filters)
+  if (!matchesDate) return matches
+  const exclude = filters.excludeQuery?.trim().toLowerCase()
+  for (const [day, note] of indexDayNotes(notes)) {
+    const text = singleLineNote(note).toLowerCase()
+    if (!text.includes(query) || (exclude && text.includes(exclude))) continue
+    const at = parseLocalDay(day)
+    if (at !== null && matchesDate(at)) matches.set(day, note)
+  }
+  return matches
+}
+
 /** Every entry that carries the given tag (already normalized). */
 export function filterByTag(entries: readonly Entry[], tag: string | null): Entry[] {
   if (!tag) return [...entries]
@@ -210,20 +244,11 @@ export function applyFilters(
   entries: readonly Entry[],
   filters: SearchFilters & { now?: number },
 ): Entry[] {
-  const { query, dateRange = 'all', dayKey: exactDay, customRange, pinnedOnly, untaggedOnly, now } = filters
-  if (customRange !== undefined) {
-    if (!isValidDayRange(customRange)) return []
-  } else if (exactDay !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(exactDay)) {
-    return []
-  }
-  const bounds = searchDateBounds(dateRange, now)
+  const { query, pinnedOnly, untaggedOnly } = filters
+  const matchesDate = searchDateMatcher(filters)
+  if (!matchesDate) return []
   const tags = selectedSearchTags(filters)
   const excludeQuery = filters.excludeQuery?.trim()
-  function matchesDate(entry: Entry): boolean {
-    if (customRange) return isInDayRange(entry.createdAt, customRange)
-    // 旧筛选可能同时保存了预设和精确日，继续取交集。
-    return createdInRange(entry, bounds) && (exactDay === undefined || dayKey(entry.createdAt) === exactDay)
-  }
 
   function matchesTags(entry: Entry): boolean {
     if (untaggedOnly) return entry.tags.length === 0
@@ -235,7 +260,7 @@ export function applyFilters(
   return entries.filter(
     (e) =>
       (!pinnedOnly || isEntryPinned(e)) &&
-      matchesDate(e) &&
+      matchesDate(e.createdAt) &&
       matchesTags(e) &&
       matchesQuery(e, query) &&
       (!excludeQuery || !matchesQuery(e, excludeQuery)),

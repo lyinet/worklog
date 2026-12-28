@@ -2,7 +2,7 @@ import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'reac
 import type { DayNote, Entry } from '../domain/types'
 import type { FilterPreset } from '../domain/filterPresets'
 import type { Snippet } from '../domain/snippets'
-import { EMPTY_FILTERS, hasActiveFilters, type SearchFilters } from '../domain/search'
+import { EMPTY_FILTERS, hasActiveFilters, matchingDayNotes, type SearchFilters } from '../domain/search'
 import {
   toFilteredMarkdown,
   toFilteredMarkdownByTag,
@@ -13,6 +13,7 @@ import {
   toMarkdownByTag,
   toPlainText,
   toPlainTextByTag,
+  type FilteredExportOptions,
 } from '../domain/export'
 import type { BackupImportSummary } from '../state/importBackup'
 import { CLEAR_UNDO_WINDOW_MS, type UseEntries } from '../state/useEntries'
@@ -28,7 +29,7 @@ export interface MenuSheetHandle {
   closeTopmost: () => void
 }
 
-interface MenuSheetProps {
+interface MenuSheetProps extends FilteredExportOptions {
   ref?: Ref<MenuSheetHandle>
   open: boolean
   entries: readonly Entry[]
@@ -122,7 +123,7 @@ export function summaryDownload(format: SummaryDownloadFormat, content: string, 
 const groupingLabels = { day: '按天', tag: '按标签' }
 type ExportGrouping = keyof typeof groupingLabels
 
-interface TextDownloadOptions {
+interface TextDownloadOptions extends FilteredExportOptions {
   entries: readonly Entry[]
   filtered: readonly Entry[]
   filters: SearchFilters
@@ -133,25 +134,25 @@ interface TextDownloadOptions {
 
 export function markdownDownload(
   filteredOnly: boolean,
-  { entries, filtered, filters, dayNotes, grouping = 'day', date = new Date() }: TextDownloadOptions,
+  { entries, filtered, filters, dayNotes, grouping = 'day', date = new Date(), ...options }: TextDownloadOptions,
 ): { filename: string; content: string } {
   const format: typeof toMarkdown = grouping === 'tag' ? toMarkdownByTag : toMarkdown
   const formatFiltered: typeof toFilteredMarkdown = grouping === 'tag' ? toFilteredMarkdownByTag : toFilteredMarkdown
   return {
     filename: markdownFilename(filteredOnly, date),
-    content: filteredOnly ? formatFiltered(filtered, filters, dayNotes) : format(entries, dayNotes),
+    content: filteredOnly ? formatFiltered(filtered, filters, dayNotes, options) : format(entries, dayNotes),
   }
 }
 
 export function plainTextDownload(
   filteredOnly: boolean,
-  { entries, filtered, filters, dayNotes, grouping = 'day', date = new Date() }: TextDownloadOptions,
+  { entries, filtered, filters, dayNotes, grouping = 'day', date = new Date(), ...options }: TextDownloadOptions,
 ): { filename: string; content: string } {
   const format: typeof toPlainText = grouping === 'tag' ? toPlainTextByTag : toPlainText
   const formatFiltered: typeof toFilteredPlainText = grouping === 'tag' ? toFilteredPlainTextByTag : toFilteredPlainText
   return {
     filename: plainTextFilename(filteredOnly, date),
-    content: filteredOnly ? formatFiltered(filtered, filters, dayNotes) : format(entries, dayNotes),
+    content: filteredOnly ? formatFiltered(filtered, filters, dayNotes, options) : format(entries, dayNotes),
   }
 }
 
@@ -192,6 +193,7 @@ export function MenuSheet({
   snippets,
   filterPresets = [],
   dayNotes = [],
+  matchedNotes,
   onClose,
   onClearAll,
   onOpenStats,
@@ -277,7 +279,11 @@ export function MenuSheet({
     )
   }
 
-  const textOptions = { entries, filtered, filters, grouping, dayNotes }
+  const noteHits = matchedNotes ?? matchingDayNotes(dayNotes, filters)
+  const textOptions = { entries, filtered, filters, grouping, dayNotes, matchedNotes: noteHits }
+  const noteCount = grouping === 'day' ? noteHits.size : 0
+  const canExportText = filtered.length > 0 || noteCount > 0
+  const textCount = `${filtered.length} 条` + (noteCount ? `，备注命中 ${noteCount} 天` : '')
   const canClear = entries.length > 0 || dayNotes.length > 0
   const groupingHint = <span className="text-[12px] text-[#5d5d64]">{groupingLabels[grouping]}分组</span>
   const exportButtonClass = 'flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8] disabled:cursor-not-allowed disabled:opacity-40'
@@ -399,14 +405,14 @@ export function MenuSheet({
             <>
               <button
                 type="button"
-                disabled={!filtered.length}
-                aria-label={filtered.length
-                  ? `导出当前筛选结果，共 ${filtered.length} 条`
+                disabled={!canExportText}
+                aria-label={canExportText
+                  ? `导出当前筛选结果，共 ${textCount}`
                   : '当前筛选没有匹配记录，无法导出'}
                 onClick={() => downloadMarkdown(true)}
                 className={exportButtonClass}
               >
-                当前筛选结果（{filtered.length} 条）
+                当前筛选结果（{textCount}）
                 {groupingHint}
               </button>
               <button
@@ -444,14 +450,14 @@ export function MenuSheet({
               <p className="px-1 pt-1 text-[13px] text-[#a1a1a8]">导出纯文本</p>
               <button
                 type="button"
-                disabled={!filtered.length}
-                aria-label={filtered.length
-                  ? `导出当前筛选结果的纯文本，共 ${filtered.length} 条`
+                disabled={!canExportText}
+                aria-label={canExportText
+                  ? `导出当前筛选结果的纯文本，共 ${textCount}`
                   : '当前筛选没有匹配记录，无法导出纯文本'}
                 onClick={() => downloadPlainText(true)}
                 className={exportButtonClass}
               >
-                当前筛选结果（{filtered.length} 条）
+                当前筛选结果（{textCount}）
                 {groupingHint}
               </button>
               <button

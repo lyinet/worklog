@@ -21,6 +21,7 @@ import {
   applyFilters,
   EMPTY_FILTERS,
   hasActiveFilters,
+  matchingDayNotes,
   mergeSearchFilters,
   searchFiltersAfterRename,
   type SearchFilters,
@@ -147,11 +148,21 @@ export default function App() {
   const rankedTags = useMemo(() => rankTagSuggestions(entries, { limit: Infinity }), [entries])
   // 跨日或跨月后即使记录没变，再次打开也要按当前时间统计。
   const stats = useMemo(() => (statsOpen ? computeStats(entries) : null), [entries, statsOpen])
-  const filtered = useMemo(() => applyFilters(entries, filters), [entries, filters])
+  const { filtered, matchedNotes, now } = useMemo(() => {
+    const search = { ...filters, now: Date.now() }
+    return {
+      filtered: applyFilters(entries, search),
+      matchedNotes: matchingDayNotes(dayNotes, search),
+      now: search.now,
+    }
+  }, [entries, dayNotes, filters])
   const visibleIds = useMemo(() => new Set(filtered.map((entry) => entry.id)), [filtered])
   const selectedIdSet = new Set(selectedIds)
   const hiddenCount = selectedIds.filter(id => !visibleIds.has(id)).length
-  const groups = useMemo(() => groupByDay(filtered, undefined, reviewOrder), [filtered, reviewOrder])
+  const groups = useMemo(
+    () => groupByDay(filtered, now, reviewOrder, matchedNotes.keys()),
+    [filtered, now, reviewOrder, matchedNotes],
+  )
   const hasFilter = hasActiveFilters(filters)
   const highlightQuery = searching && filters.query.trim() ? filters.query : ''
 
@@ -457,6 +468,7 @@ export default function App() {
           onChange={updateFilters}
           tags={summary.tags}
           entries={filtered}
+          matchedNotes={matchedNotes}
           reviewOrder={reviewOrder}
           totalCount={summary.total}
           hasActiveFilter={hasFilter}
@@ -496,7 +508,7 @@ export default function App() {
       <main className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-6">
         {status === 'loading' ? (
           <p className="py-16 text-center text-[13px] text-[#4a4a50]">加载中…</p>
-        ) : hasFilter && filtered.length === 0 ? (
+        ) : hasFilter && groups.length === 0 ? (
           <div className="py-16 text-center">
             <p className="text-[14px] text-[#8b8b90]">
               {filters.pinnedOnly && !hasActiveFilters({ ...filters, pinnedOnly: false })
@@ -610,6 +622,7 @@ export default function App() {
         snippets={snippets.snippets}
         filterPresets={filterPresets.presets}
         dayNotes={dayNotes}
+        matchedNotes={matchedNotes}
         onClose={() => setMenuOpen(false)}
         onClearAll={handleClearAll}
         onPreviewBackup={previewBackup}

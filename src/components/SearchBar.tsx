@@ -8,7 +8,7 @@ import {
 import { selectedSearchTags, toggleSearchTag, type SearchDateRange, type SearchFilters } from '../domain/search'
 import { formatSearchResultsMarkdown, formatSearchResultsPlainText } from '../domain/summary'
 import { isValidDayRange } from '../domain/time'
-import type { Entry, ReviewOrder } from '../domain/types'
+import type { DayNote, Entry, ReviewOrder } from '../domain/types'
 import { useCopyFeedback, type CopyFeedback } from './clipboard'
 
 const DATE_RANGES = [
@@ -70,12 +70,17 @@ export function plainSearchCopyLabel(feedback: CopyFeedback | null, key: symbol)
   return feedback.ok ? '已复制纯文本' : '复制失败'
 }
 
-export function useSearchCopy(entries: readonly Entry[], filters: SearchFilters, reviewOrder: ReviewOrder) {
+export function useSearchCopy(
+  entries: readonly Entry[],
+  filters: SearchFilters,
+  reviewOrder: ReviewOrder,
+  matchedNotes?: ReadonlyMap<string, DayNote>,
+) {
   const { copy, feedback } = useCopyFeedback(1800)
   // 切回相同条件或顺序时也不复用之前的反馈，包括迟到的剪贴板写入结果。
   const [copyKey, plainCopyKey] = useMemo(
     () => [Symbol('markdown'), Symbol('plain')] as const,
-    [entries, filters, reviewOrder],
+    [entries, filters, reviewOrder, matchedNotes],
   )
   const copyLabel = searchCopyLabel(feedback, copyKey)
   const plainCopyLabel = plainSearchCopyLabel(feedback, plainCopyKey)
@@ -86,8 +91,9 @@ export function useSearchCopy(entries: readonly Entry[], filters: SearchFilters,
       : ''
   return {
     copyLabel, plainCopyLabel, copyAnnouncement,
-    copyMarkdown: () => void copy(formatSearchResultsMarkdown(entries, filters, reviewOrder), copyKey),
-    copyPlainText: () => void copy(formatSearchResultsPlainText(entries, filters, reviewOrder), plainCopyKey),
+    copyMarkdown: () => void copy(formatSearchResultsMarkdown(entries, filters, reviewOrder, matchedNotes), copyKey),
+    copyPlainText: () =>
+      void copy(formatSearchResultsPlainText(entries, filters, reviewOrder, undefined, matchedNotes), plainCopyKey),
   }
 }
 
@@ -97,6 +103,7 @@ interface SearchBarProps {
   onChange: (changes: Partial<SearchFilters>) => void
   tags: { tag: string; count: number }[]
   entries: readonly Entry[]
+  matchedNotes?: ReadonlyMap<string, DayNote>
   reviewOrder: ReviewOrder
   totalCount: number
   hasActiveFilter: boolean
@@ -128,6 +135,7 @@ export function SearchBar({
   onChange,
   tags,
   entries,
+  matchedNotes,
   reviewOrder,
   totalCount,
   hasActiveFilter,
@@ -151,8 +159,11 @@ export function SearchBar({
     if (!tagCounts.has(tag)) tagCounts.set(tag, 0)
   }
   const { copyLabel, plainCopyLabel, copyAnnouncement, copyMarkdown, copyPlainText } =
-    useSearchCopy(entries, filters, reviewOrder)
+    useSearchCopy(entries, filters, reviewOrder, matchedNotes)
   const matchCount = entries.length
+  const noteCount = matchedNotes?.size ?? 0
+  const canCopy = matchCount > 0 || noteCount > 0
+  const recordCount = <>找到 {matchCount} 条<span className="sr-only">，共 {totalCount} 条</span></>
   const [savingPreset, setSavingPreset] = useState(false)
   const [presetName, setPresetName] = useState('')
   const [presetFeedback, setPresetFeedback] = useState<string | null>(null)
@@ -202,9 +213,11 @@ export function SearchBar({
         />
         {hasActiveFilter && (
           <>
-            <span role="status" className="shrink-0 whitespace-nowrap text-[12px] tabular-nums text-[#a1a1a8]">
-              找到 {matchCount} 条<span className="sr-only">，共 {totalCount} 条</span>
-            </span>
+            {noteCount === 0 && (
+              <span role="status" className="shrink-0 whitespace-nowrap text-[12px] tabular-nums text-[#a1a1a8]">
+                {recordCount}
+              </span>
+            )}
             <button
               type="button"
               aria-label="清空全部筛选"
@@ -218,7 +231,7 @@ export function SearchBar({
         <button
           type="button"
           aria-label="复制结果为 Markdown"
-          disabled={matchCount === 0}
+          disabled={!canCopy}
           onClick={copyMarkdown}
           className={`h-9 w-16 shrink-0 rounded-lg whitespace-nowrap text-[13px] active:bg-[#14201a] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8] disabled:opacity-40 ${
             copyLabel === '复制失败' ? 'text-[#e8b4b4]' : 'text-[#7ee2a8]'
@@ -229,7 +242,7 @@ export function SearchBar({
         <button
           type="button"
           aria-label="复制结果为纯文本"
-          disabled={matchCount === 0}
+          disabled={!canCopy}
           onClick={copyPlainText}
           className={`h-9 min-w-[5.75rem] shrink-0 rounded-lg px-1.5 whitespace-nowrap text-[13px] active:bg-[#14201a] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8] disabled:opacity-40 ${
             plainCopyLabel === '复制失败' ? 'text-[#e8b4b4]' : 'text-[#7ee2a8]'
@@ -241,6 +254,12 @@ export function SearchBar({
           {copyAnnouncement === '复制结果' || copyAnnouncement === '复制纯文本' ? '' : copyAnnouncement}
         </span>
       </div>
+      {noteCount > 0 && (
+        <div role="status" className="mt-1 flex min-w-0 flex-wrap gap-x-3 text-[12px] tabular-nums text-[#a1a1a8]">
+          <span>{recordCount}</span>
+          <span>备注命中 {noteCount} 天</span>
+        </div>
+      )}
       <div className="mt-2 max-w-sm">
         <div
           role="group"

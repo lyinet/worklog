@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { toFilteredMarkdown, toFilteredPlainText, toJSON, toMarkdown, toPlainText } from './export'
 import { groupByDay } from './grouping'
-import { applyFilters, type SearchFilters } from './search'
+import { applyFilters, matchingDayNotes, type SearchFilters } from './search'
 import type { DayGroup, Entry } from './types'
 import {
   collectSummaryTags,
@@ -898,6 +898,113 @@ describe('排除关键词的筛选说明', () => {
       expect(output).not.toContain('周会的会议纪要')
       expect(output).not.toContain('发布')
     }
+  })
+})
+
+describe('搜索每日备注的复制和按天导出', () => {
+  const filters = { query: '出差', excludeQuery: '取消', tag: null }
+  const notes = [
+    { day: '2026-01-04', text: '无关备注', updatedAt: 1 },
+    { day: '2026-01-03', text: '出差取消', updatedAt: 1 },
+    { day: '2026-01-02', text: '出差取消', updatedAt: 1 },
+    { day: '2026-01-01', text: '出差\n首日', updatedAt: 1 },
+    { day: '2025-12-31', text: '出差准备', updatedAt: 1 },
+    { day: '2025-12-30', text: '其他备注', updatedAt: 1 },
+  ]
+  const matches = matchingDayNotes(notes, filters)
+  const entries = applyFilters([
+    entry('出差复盘', '2026-01-02T13:00'),
+    entry('出差取消', '2026-01-01T10:00'),
+    entry('申请出差', '2025-12-31T09:00'),
+    entry('出差计划', '2025-12-30T17:00'),
+  ], filters)
+  const header = '筛选：关键词 "出差" · 排除：取消 · 共 3 条\n\n'
+  const markdown = [
+    '## 2025-12-30\n\n- 17:00 出差计划',
+    '## 2025-12-31\n\n备注：出差准备\n\n- 09:00 申请出差',
+    '## 2026-01-01\n\n备注：出差 首日',
+    '## 2026-01-02\n\n- 13:00 出差复盘',
+  ]
+  const plain = [
+    '2025-12-30\n17:00 出差计划',
+    '2025-12-31\n备注：出差准备\n09:00 申请出差',
+    '2026-01-01\n备注：出差 首日',
+    '2026-01-02\n13:00 出差复盘',
+  ]
+
+  it.each(['oldest', 'newest'] as const)('搜索复制按 %s 回看顺序插入仅备注日期，只写命中备注，条数只计记录', order => {
+    const expected = (days: string[]) =>
+      header + (order === 'oldest' ? days : [...days].reverse()).join('\n\n') + '\n'
+    expect(formatSearchResultsMarkdown(entries, filters, order, matches)).toBe(expected(markdown))
+    expect(formatSearchResultsPlainText(entries, filters, order, undefined, matches)).toBe(expected(plain))
+  })
+
+  it('筛选文件按日期倒序加入仅备注命中日，记录日保留未命中和被排除词命中的备注', () => {
+    expect(toFilteredMarkdown(entries, filters, notes)).toBe(
+      '# 工作记录（筛选结果）\n' + header +
+      '## 2026-01-02\n\n备注：出差取消\n\n- 13:00 出差复盘\n\n' +
+      '## 2026-01-01\n\n备注：出差 首日\n\n' +
+      '## 2025-12-31\n\n备注：出差准备\n\n- 09:00 申请出差\n\n' +
+      '## 2025-12-30\n\n备注：其他备注\n\n- 17:00 出差计划\n',
+    )
+    expect(toFilteredPlainText(entries, filters, notes)).toBe(
+      header +
+      '2026-01-02\n备注：出差取消\n13:00 出差复盘\n\n' +
+      '2026-01-01\n备注：出差 首日\n\n' +
+      '2025-12-31\n备注：出差准备\n09:00 申请出差\n\n' +
+      '2025-12-30\n备注：其他备注\n17:00 出差计划\n',
+    )
+  })
+
+  it('仅有备注时保留筛选说明和零条计数，不产生虚构的记录或空日提示', () => {
+    const title = '筛选：关键词 "出差" · 排除：取消 · 共 0 条\n\n'
+    const md = title + '## 2026-01-01\n\n备注：出差 首日\n\n## 2025-12-31\n\n备注：出差准备\n'
+    const text = title + '2026-01-01\n备注：出差 首日\n\n2025-12-31\n备注：出差准备\n'
+    expect(formatSearchResultsMarkdown([], filters, 'newest', matches)).toBe(md)
+    expect(formatSearchResultsPlainText([], filters, 'newest', undefined, matches)).toBe(text)
+    expect(toFilteredMarkdown([], filters, notes)).toBe('# 工作记录（筛选结果）\n' + md)
+    expect(toFilteredPlainText([], filters, notes)).toBe(text)
+  })
+
+  it('只填排除词时，复制不带备注，文件仅附上可见记录日的备注', () => {
+    const search = { query: ' \t ', tag: null, excludeQuery: '取消' }
+    const visible = applyFilters([
+      entry('出差复盘', '2026-01-02T13:00'),
+      entry('出差取消', '2026-01-01T10:00'),
+    ], search)
+    const hits = matchingDayNotes(notes, search)
+    const title = '筛选：排除：取消 · 共 1 条\n\n'
+    expect(formatSearchResultsMarkdown(visible, search, 'oldest', hits))
+      .toBe(title + '## 2026-01-02\n\n- 13:00 出差复盘\n')
+    expect(formatSearchResultsPlainText(visible, search, 'oldest', undefined, hits))
+      .toBe(title + '2026-01-02\n13:00 出差复盘\n')
+    expect(toFilteredMarkdown(visible, search, notes)).toBe(
+      '# 工作记录（筛选结果）\n' + title + '## 2026-01-02\n\n备注：出差取消\n\n- 13:00 出差复盘\n',
+    )
+    expect(toFilteredPlainText(visible, search, notes))
+      .toBe(title + '2026-01-02\n备注：出差取消\n13:00 出差复盘\n')
+  })
+
+  it('没有备注命中时复制不带备注，文件保留原有的记录日备注和日期倒序', () => {
+    const noHits = notes.filter(note => !matches.has(note.day))
+    const empty = matchingDayNotes(noHits, filters)
+    expect(formatSearchResultsMarkdown(entries, filters, 'oldest', empty)).toBe(
+      header + '## 2025-12-30\n\n- 17:00 出差计划\n\n## 2025-12-31\n\n- 09:00 申请出差\n\n## 2026-01-02\n\n- 13:00 出差复盘\n',
+    )
+    expect(formatSearchResultsPlainText(entries, filters, 'oldest', undefined, empty)).toBe(
+      header + '2025-12-30\n17:00 出差计划\n\n2025-12-31\n09:00 申请出差\n\n2026-01-02\n13:00 出差复盘\n',
+    )
+    expect(toFilteredMarkdown(entries, filters, noHits)).toBe(
+      '# 工作记录（筛选结果）\n' + header +
+      '## 2026-01-02\n\n备注：出差取消\n\n- 13:00 出差复盘\n\n## 2025-12-31\n\n- 09:00 申请出差\n\n' +
+      '## 2025-12-30\n\n备注：其他备注\n\n- 17:00 出差计划\n',
+    )
+    expect(toFilteredPlainText(entries, filters, noHits)).toBe(
+      header + '2026-01-02\n备注：出差取消\n13:00 出差复盘\n\n2025-12-31\n09:00 申请出差\n\n' +
+      '2025-12-30\n备注：其他备注\n17:00 出差计划\n',
+    )
+    expect(formatSelectedEntriesMarkdown(entries)).not.toContain('备注：')
+    expect(formatSelectedEntriesPlainText(entries)).not.toContain('备注：')
   })
 })
 

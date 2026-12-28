@@ -276,15 +276,16 @@ export function describeSearchFilters(filters: SearchFilters, count: number): st
 
 type SearchResultsFormat = 'markdown' | 'plain'
 
-/** 由调用方提供可见结果，筛选条件仅用于说明。 */
+/** 由调用方提供可见记录和命中备注，筛选条件仅用于说明。 */
 function formatSearchResults(
   entries: readonly Entry[],
   filters: SearchFilters | undefined,
   format: SearchResultsFormat,
   order: ReviewOrder = 'newest',
+  matchedNotes?: ReadonlyMap<string, DayNote>,
   dayNotes?: readonly DayNote[],
 ): string {
-  if (!entries.length) return ''
+  if (!entries.length && !matchedNotes?.size) return ''
 
   const markdown = format === 'markdown'
   const lines: string[] = []
@@ -293,12 +294,16 @@ function formatSearchResults(
     if (description) lines.push(description, '')
   }
 
-  const notes = dayNotes && indexDayNotes(dayNotes)
-  for (const group of groupByDay(entries, undefined, order)) {
+  // 复制只传命中备注。文件导出还传入全部备注，保留每个记录日的备注。
+  const exportNotes = dayNotes && indexDayNotes(dayNotes)
+  for (const group of groupByDay(entries, undefined, order, matchedNotes?.keys())) {
     lines.push(markdown ? '## ' + group.key : group.key)
     if (markdown) lines.push('')
-    const note = notes?.get(group.key)
-    if (note) lines.push('备注：' + singleLineNote(note))
+    const note = exportNotes?.get(group.key) ?? matchedNotes?.get(group.key)
+    if (note) {
+      lines.push('备注：' + singleLineNote(note))
+      if (markdown && group.entries.length) lines.push('')
+    }
     for (const entry of group.entries) {
       const timed = markdown
         ? timedBody(entry)
@@ -314,8 +319,9 @@ export function formatSearchResultsMarkdown(
   entries: readonly Entry[],
   filters?: SearchFilters,
   order?: ReviewOrder,
+  matchedNotes?: ReadonlyMap<string, DayNote>,
 ): string {
-  return formatSearchResults(entries, filters, 'markdown', order)
+  return formatSearchResults(entries, filters, 'markdown', order, matchedNotes)
 }
 
 export function formatSearchResultsPlainText(
@@ -323,8 +329,9 @@ export function formatSearchResultsPlainText(
   filters?: SearchFilters,
   order?: ReviewOrder,
   dayNotes?: readonly DayNote[],
+  matchedNotes?: ReadonlyMap<string, DayNote>,
 ): string {
-  return formatSearchResults(entries, filters, 'plain', order, dayNotes)
+  return formatSearchResults(entries, filters, 'plain', order, matchedNotes, dayNotes)
 }
 
 export function formatSelectedEntriesMarkdown(entries: readonly Entry[]): string {

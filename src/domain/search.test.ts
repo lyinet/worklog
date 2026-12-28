@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { updateDayNote } from './dayNotes'
+import { groupByDay } from './grouping'
 import {
   applyFilters,
   EMPTY_FILTERS,
@@ -6,6 +8,7 @@ import {
   hasActiveFilters,
   matchesDateRange,
   matchesQuery,
+  matchingDayNotes,
   mergeSearchFilters,
   searchFiltersAfterRename,
   selectedSearchTags,
@@ -15,7 +18,7 @@ import {
   type SearchFilters,
 } from './search'
 import { summaryRange } from './summary'
-import type { Entry } from './types'
+import type { DayNote, Entry } from './types'
 
 function entry(id: string, createdAt: number, text = '', tags: string[] = []): Entry {
   return { id, text, tags, createdAt, updatedAt: createdAt }
@@ -51,6 +54,147 @@ describe('matchesQuery', () => {
     ['#bug', false],
   ] as const)('matches %j → %s', (query, expected) => {
     expect(matchesQuery(record, query)).toBe(expected)
+  })
+})
+
+describe('搜索每日备注', () => {
+  const now = new Date(2026, 0, 1, 12).getTime()
+  const filters = { query: '出差', tag: null, now }
+  const note = (day: string, text = '出差', updatedAt = 1): DayNote => ({ day, text, updatedAt })
+  const today = note('2026-01-01')
+  const yesterday = note('2025-12-31')
+  const before = note('2025-12-30')
+
+  it('当日记录都未命中，或记录删光后，仍显示备注和空记录列表', () => {
+    const notes = matchingDayNotes([today], filters)
+    for (const entries of [[entry('a', now, '开会')], []]) {
+      const visible = applyFilters(entries, filters)
+      expect(visible).toEqual([])
+      expect(groupByDay(visible, now, 'newest', notes.keys())).toEqual([
+        { key: today.day, label: '1月1日 周四', relative: '今天', entries: [] },
+      ])
+    }
+  })
+
+  it('同日命中合并一次，跨年插入仅备注的昨天，两个方向都保留记录和相对日期', () => {
+    const late = entry('晚', now, '出差报销')
+    const early = entry('早', now - 3600000, '出差准备')
+    const old = entry('前天', new Date(2025, 11, 30, 23).getTime(), '出差计划')
+    const visible = applyFilters([early, old, late], filters)
+    const matches = matchingDayNotes([yesterday, today], filters)
+    expect(matches.size).toBe(2)
+    expect(groupByDay(visible, now, 'newest', matches.keys())).toEqual([
+      { key: today.day, label: '1月1日 周四', relative: '今天', entries: [late, early] },
+      { key: yesterday.day, label: '12月31日 周三', relative: '昨天', entries: [] },
+      { key: before.day, label: '12月30日 周二', relative: '前天', entries: [old] },
+    ])
+    const oldest = groupByDay(visible, now, 'oldest', matches.keys())
+    expect(oldest.map(group => group.key)).toEqual([before.day, yesterday.day, today.day])
+    expect(oldest.flatMap(group => group.entries)).toEqual([old, early, late])
+  })
+
+  it.each([
+    ['  aPi 出差  ', true], ['差报', true], ['api  出差', false], ['API出差', false],
+    ['#出差', false], ['#项目', true], ['-出差', false], ['-返程', true], ['出差 返程', false],
+  ] as const)('按单行正文匹配 %j，不解析标签或减号', (query, expected) => {
+    const original = Object.freeze(note(today.day, 'API\r\n\n出差报销 #项目 -返程'))
+    expect(matchingDayNotes([original], { ...filters, query }).has(today.day)).toBe(expected)
+    expect(original.text).toBe('API\r\n\n出差报销 #项目 -返程')
+  })
+
+  it('排除词独立作用于记录和备注，保留另一方合格的日期', () => {
+    const search = { ...filters, excludeQuery: '  DrAfT 版 ' }
+    const kept = entry('保留', now, '出差')
+    const hidden = entry('排除', new Date(2025, 11, 31, 15).getTime(), '出差 draft 版')
+    const visible = applyFilters([hidden, kept], search)
+    const notes = [note(today.day, '出差 DRAFT\n版'), yesterday, note(before.day, '出差 draft 版')]
+    const matches = matchingDayNotes(notes, search)
+    expect([...matches.values()]).toEqual([yesterday])
+    expect(visible).toEqual([kept])
+    const groups = groupByDay(visible, now, 'newest', matches.keys())
+    expect(groups.map(group => [group.key, group.entries])).toEqual([[today.day, [kept]], [yesterday.day, []]])
+    for (const excludeQuery of ['', '  ', '#出差', '-出差', 'draft  版']) {
+      expect(matchingDayNotes(notes, { ...filters, excludeQuery }).size).toBe(3)
+    }
+  })
+
+  it('没有关键词或启用任意记录属性时，不增加日期也不计备注命中', () => {
+    const attributes: Partial<SearchFilters>[] = [
+      { tag: '出差' }, { tags: ['a', 'b'], tagMatchMode: 'any' }, { tags: ['a', 'b'], tagMatchMode: 'all' },
+      { pinnedOnly: true }, { untaggedOnly: true },
+    ]
+    for (const attr of attributes) {
+      expect(matchingDayNotes([today], { ...filters, ...attr }).size).toBe(0)
+    }
+    for (const attr of [{}, { excludeQuery: '会议' }, { dayKey: today.day }, ...attributes]) {
+      for (const query of ['', ' \t ']) {
+        expect(matchingDayNotes([today], { ...filters, ...attr, query }).size).toBe(0)
+      }
+    }
+  })
+
+  it('只匹配同日最新备注，空白、清空或改为不匹配后移除仅靠备注出现的日期', () => {
+    const notes = [today, note(today.day, '已改', 2), note(before.day, ' \n '), note(yesterday.day, '')]
+    expect(matchingDayNotes(notes, filters).size).toBe(0)
+    for (const value of [' \n ', '改为线上']) {
+      const result = updateDayNote([today], today.day, value, now)
+      if ('error' in result) throw new Error(result.error)
+      const matches = matchingDayNotes(result.notes, filters)
+      expect(groupByDay([], now, 'newest', matches.keys())).toEqual([])
+    }
+  })
+
+  it.each([
+    ['today', '2026-01-01', null],
+    ['yesterday', '2025-12-31', '2026-01-01'],
+    ['recent7', '2025-12-26', null],
+    ['lastWeek', '2025-12-22', '2025-12-29'],
+    ['thisWeek', '2025-12-29', null],
+    ['thisMonth', '2026-01-01', null],
+    ['lastMonth', '2025-12-01', '2026-01-01'],
+    ['thisYear', '2026-01-01', '2027-01-01'],
+    ['lastYear', '2025-01-01', '2026-01-01'],
+  ] as const)('%s 与记录共用本地上下界，含起点、不含上界', (dateRange, start, end) => {
+    const days = [
+      '2024-12-31', '2025-01-01', '2025-11-30', '2025-12-01', '2025-12-21', '2025-12-22',
+      '2025-12-25', '2025-12-26', '2025-12-28', '2025-12-29', '2025-12-30', '2025-12-31',
+      '2026-01-01', '2026-12-31', '2027-01-01',
+    ]
+    const search = { ...filters, dateRange }
+    const expected = days.filter(day => day >= start && (!end || day < end))
+    const entries = days.map(day => entry(day, Date.parse(day + 'T23:59:59'), '出差'))
+    expect(applyFilters(entries, search).map(item => item.id)).toEqual(expected)
+    expect([...matchingDayNotes(days.map(day => note(day)), search).keys()]).toEqual(expected)
+  })
+
+  it('精确日与预设取交集，自选区间独占日期条件且含首尾，无效日期无结果', () => {
+    const days = (changes: Partial<SearchFilters>) =>
+      [...matchingDayNotes([before, yesterday, today], { ...filters, ...changes }).keys()]
+    expect(days({ dayKey: yesterday.day, dateRange: 'lastMonth' })).toEqual([yesterday.day])
+    expect(days({ dayKey: yesterday.day, dateRange: 'today' })).toEqual([])
+    const range = { start: yesterday.day, end: today.day }
+    expect(days({ customRange: range, dateRange: 'lastWeek', dayKey: before.day })).toEqual([yesterday.day, today.day])
+    for (const invalid of ['', '2026-1-1', '2025-02-29', '2026-01-01T00:00']) {
+      expect(days({ dayKey: invalid })).toEqual([])
+      expect(days({ customRange: { ...range, start: invalid } })).toEqual([])
+    }
+    expect(days({ customRange: { start: today.day, end: before.day } })).toEqual([])
+  })
+
+  it('纽约夏令时切换后 UTC 已跨日，记录和备注仍同属本地昨天', () => {
+    withNewYorkTimezone(() => {
+      const at = Date.UTC(2026, 2, 9, 3, 30)
+      const search = { ...filters, now: new Date(2026, 2, 9, 12).getTime(), dateRange: 'yesterday' as const }
+      const visible = applyFilters([entry('夜间', at, '出差')], search)
+      const matches = matchingDayNotes([note('2026-03-08'), note('2026-03-09')], search)
+      expect([...matches.keys()]).toEqual(['2026-03-08'])
+      expect(visible).toHaveLength(1)
+      for (const list of [visible, []]) {
+        expect(groupByDay(list, search.now, 'newest', matches.keys())).toEqual([
+          { key: '2026-03-08', label: '3月8日 周日', relative: '昨天', entries: list },
+        ])
+      }
+    })
   })
 })
 

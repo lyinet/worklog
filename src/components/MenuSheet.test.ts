@@ -12,7 +12,7 @@ import {
   toPlainText,
   toPlainTextByTag,
 } from '../domain/export'
-import { EMPTY_FILTERS } from '../domain/search'
+import { EMPTY_FILTERS, matchingDayNotes } from '../domain/search'
 import { createSummary, summaryToPlainText } from '../domain/summary'
 import type { DayNote, Entry } from '../domain/types'
 import {
@@ -61,13 +61,13 @@ function renderMenu(
   }))
 }
 
-function renderTagMenu(open = true) {
+function renderTagMenu(open = true, dayNotes: readonly DayNote[] = []) {
   const probe: TagMenuProbe = { setGrouping: vi.fn() }
   tagMenu = probe
   try {
     const html = renderMenu({ ...EMPTY_FILTERS, query: '未命中' }, [], [
       { id: '1', text: '项目', tags: [], createdAt: 1, updatedAt: 1 },
-    ], open)
+    ], open, dayNotes)
     return { html, ...probe }
   } finally {
     tagMenu = undefined
@@ -170,6 +170,18 @@ it('筛选结果为零时禁用当前筛选结果导出', () => {
   const allButton = html.match(/<button[^>]*>全部记录<span[\s\S]*?<\/button>/)?.[0]
   expect(allButton).toBeDefined()
   expect(allButton).not.toContain('disabled=""')
+})
+
+it('只有备注命中时按天允许两种文本导出，按标签和筛选 JSON 仍禁用', () => {
+  const notes = [{ day: '2026-01-01', text: '记录未命中', updatedAt: 1 }]
+  const html = renderMenu({ ...EMPTY_FILTERS, query: '未命中' }, [], [], true, notes)
+  const current = html.match(/<button[^>]*>当前筛选结果（0 条，备注命中 1 天）/g) ?? []
+  expect(current).toHaveLength(2)
+  for (const button of current) expect(button).not.toContain('disabled=""')
+  expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="当前筛选没有匹配记录，无法导出 JSON 备份"/)
+  const tag = renderTagMenu(true, notes).html
+  expect(tag).not.toContain('备注命中')
+  expect(tag.match(/<button[^>]*disabled=""[^>]*>当前筛选结果（0 条）/g)).toHaveLength(3)
 })
 
 it('按标签时零匹配仍禁用两种当前结果导出，保留提示和两个全部记录按钮', () => {
@@ -340,6 +352,38 @@ it('Markdown 和纯文本下载仅按天分组带备注，按标签的全部及�
       expect(tag.content).not.toMatch(/备注：|发布|出差/)
     }
   }
+})
+
+it('按天筛选下载固定从新到旧插入备注日，按标签、完整导出、筛选备份都不新增日期', () => {
+  const createdAt = new Date(2026, 0, 2, 9).getTime()
+  const entries = [{ id: 'a', text: '出差 #项目', tags: ['项目'], createdAt, updatedAt: createdAt }]
+  const filters = { query: '出差', tag: null }
+  const dayNotes = [
+    { day: '2026-01-01', text: '出差\n准备', updatedAt: 1 },
+    { day: '2026-01-02', text: '发布', updatedAt: 1 },
+    { day: '2026-01-03', text: '出差返程', updatedAt: 1 },
+  ]
+  // 即使调用方附带从早到晚的回看偏好，文件仍按日期倒序。
+  const options = {
+    entries, filtered: entries, filters, dayNotes,
+    matchedNotes: matchingDayNotes(dayNotes, filters), reviewOrder: 'oldest' as const,
+  }
+  for (const download of [markdownDownload, plainTextDownload]) {
+    const subset = download(true, options).content
+    expect(subset.match(/2026-01-\d\d/g)).toEqual(['2026-01-03', '2026-01-02', '2026-01-01'])
+    expect(subset).toContain('共 1 条')
+    expect(subset).toMatch(/2026-01-03\n+备注：出差返程/)
+    expect(subset).toMatch(/2026-01-02\n+备注：发布\n+(?:- )?09:00 出差 #项目/)
+    expect(subset).toMatch(/2026-01-01\n+备注：出差 准备/)
+    const tag = download(true, { ...options, grouping: 'tag' }).content
+    expect(tag).toContain('#项目')
+    expect(tag).not.toMatch(/2026-01-0[13]|备注：|发布|返程/)
+    const full = download(false, options).content
+    expect(full).toContain('备注：发布')
+    expect(full).not.toMatch(/2026-01-0[13]|返程|准备/)
+  }
+  const backup = jsonBackupDownload(true, { ...options, snippets: [], filterPresets: [] })
+  expect(JSON.parse(backup.content)).toEqual({ version: 1, exportedAt: expect.any(String), entries })
 })
 
 it('JSON 下载纯函数按选择返回对应内容和文件名', () => {
