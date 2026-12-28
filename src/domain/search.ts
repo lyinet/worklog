@@ -1,5 +1,5 @@
 import { isEntryPinned } from './entries'
-import { startOfDay, startOfMonth, startOfWeek } from './time'
+import { dayKey, startOfDay, startOfMonth, startOfWeek } from './time'
 import type { Entry } from './types'
 
 export type SearchDateRange = 'all' | 'today' | 'thisWeek' | 'thisMonth'
@@ -8,6 +8,8 @@ export interface SearchFilters {
   query: string
   tag: string | null
   dateRange?: SearchDateRange
+  /** 本地日历日 YYYY-MM-DD。只有 undefined 表示未筛选，非法值无匹配。 */
+  dayKey?: string
   pinnedOnly?: boolean
 }
 
@@ -37,9 +39,12 @@ export function hasActiveFilters({
   query,
   tag,
   dateRange = 'all',
+  dayKey: exactDay,
   pinnedOnly = false,
 }: SearchFilters): boolean {
-  return pinnedOnly || query.trim().length > 0 || Boolean(tag) || dateRange !== 'all'
+  return (
+    pinnedOnly || query.trim().length > 0 || Boolean(tag) || dateRange !== 'all' || exactDay !== undefined
+  )
 }
 
 /**
@@ -62,13 +67,17 @@ export function filterByTag(entries: readonly Entry[], tag: string | null): Entr
 
 export function applyFilters(
   entries: readonly Entry[],
-  { query, tag, dateRange = 'all', pinnedOnly = false, now }: SearchFilters & { now?: number },
+  filters: SearchFilters & { now?: number },
 ): Entry[] {
+  const { query, tag, dateRange = 'all', dayKey: exactDay, pinnedOnly = false, now } = filters
+  // 直接比对本地日键，不解析输入，避免不存在的日期被自动顺延到下月。
+  if (exactDay !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(exactDay)) return []
   const start = getSearchDateRangeStart(dateRange, now)
   return entries.filter(
     (e) =>
       (!pinnedOnly || isEntryPinned(e)) &&
       createdSince(e, start) &&
+      (exactDay === undefined || dayKey(e.createdAt) === exactDay) &&
       (!tag || e.tags.includes(tag)) &&
       matchesQuery(e, query),
   )

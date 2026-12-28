@@ -1,4 +1,7 @@
+import type { Ref } from 'react'
+
 interface TopBarProps {
+  menuButtonRef: Ref<HTMLButtonElement>
   todayCount: number
   weekCount: number
   total: number
@@ -8,6 +11,7 @@ interface TopBarProps {
 }
 
 export function TopBar({
+  menuButtonRef,
   todayCount,
   weekCount,
   total,
@@ -35,6 +39,7 @@ export function TopBar({
         搜索
       </button>
       <button
+        ref={menuButtonRef}
         onClick={onOpenMenu}
         aria-label="更多"
         className="rounded-xl border border-[#232326] px-2.5 py-1.5 text-[13px] text-[#8b8b90]"

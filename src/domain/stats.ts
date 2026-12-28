@@ -29,11 +29,22 @@ export interface WeekCompare {
   deltaPct: number | null
 }
 
+export interface MonthCompare {
+  thisMonth: number
+  lastMonth: number
+  thisMonthDays: number
+  lastMonthDays: number
+  delta: number
+  /** 相对上月的条数变化百分比，上月无记录时为 null。 */
+  deltaPct: number | null
+}
+
 /** Everything the stats sheet needs, computed from one `now` snapshot. */
 export interface Stats {
   total: number
   streak: number
   week: WeekCompare
+  month: MonthCompare
   days: DayCount[]
   tags: TagCount[]
 }
@@ -147,6 +158,40 @@ export function weekCompare(
   return { thisWeek, lastWeek, deltaPct }
 }
 
+/** 比较相邻两个本地自然月，每月按创建日期去重统计有记录天数。 */
+export function monthCompare(entries: readonly Entry[], now = Date.now()): MonthCompare {
+  const base = new Date(now)
+  const year = base.getFullYear()
+  const month = base.getMonth()
+  const lastStart = new Date(year, month - 1, 1).getTime()
+  const thisStart = new Date(year, month, 1).getTime()
+  const nextStart = new Date(year, month + 1, 1).getTime()
+  const thisDays = new Set<string>()
+  const lastDays = new Set<string>()
+  let thisMonth = 0
+  let lastMonth = 0
+
+  for (const { createdAt } of entries) {
+    if (createdAt >= thisStart && createdAt < nextStart) {
+      thisMonth += 1
+      thisDays.add(dayKey(createdAt))
+    } else if (createdAt >= lastStart && createdAt < thisStart) {
+      lastMonth += 1
+      lastDays.add(dayKey(createdAt))
+    }
+  }
+
+  const delta = thisMonth - lastMonth
+  return {
+    thisMonth,
+    lastMonth,
+    thisMonthDays: thisDays.size,
+    lastMonthDays: lastDays.size,
+    delta,
+    deltaPct: lastMonth === 0 ? null : Math.round((delta * 100) / lastMonth),
+  }
+}
+
 /** 最近 `days` 天每日条数，从旧到新；没有记录的日子补 0，热力图可直接铺。 */
 export function dailyCounts(
   entries: readonly Entry[],
@@ -173,6 +218,7 @@ export function computeStats(
     total: entries.length,
     streak: streakDays(entries, now),
     week: weekCompare(entries, now, weekStartsOn),
+    month: monthCompare(entries, now),
     days: dailyCounts(entries, now),
     tags: tagDistribution(entries),
   }

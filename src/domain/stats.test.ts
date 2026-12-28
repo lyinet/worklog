@@ -3,16 +3,20 @@ import type { Entry } from './types'
 import {
   computeStats,
   dailyCounts,
+  monthCompare,
   streakDays,
   summarize,
   tagDistribution,
   weekCompare,
 } from './stats'
 
+function entryAt(id: string, createdAt: number, tags: string[] = []): Entry {
+  return { id, text: id, tags, createdAt, updatedAt: createdAt }
+}
+
 /** 用本地日历时间构造，测试不依赖运行环境的时区。 */
 function entry(id: string, y: number, m: number, d: number, tags: string[] = []): Entry {
-  const createdAt = new Date(y, m - 1, d, 10, 0).getTime()
-  return { id, text: id, tags, createdAt, updatedAt: createdAt }
+  return entryAt(id, new Date(y, m - 1, d, 10, 0).getTime(), tags)
 }
 
 // 2026-05-06 周三 12:00（本地）
@@ -134,6 +138,92 @@ describe('weekCompare', () => {
   })
 })
 
+describe('monthCompare', () => {
+  it('元旦零点按本地时间切月，两个自然月都包含起点并排除终点', () => {
+    const december = new Date(2025, 11, 1).getTime()
+    const january = new Date(2026, 0, 1).getTime()
+    const february = new Date(2026, 1, 1).getTime()
+    const times = [december - 1, december, january - 1, january, january + 1, february - 1, february]
+    const list = times.map((time) => entryAt(String(time), time))
+    expect(monthCompare(list, january)).toEqual({
+      thisMonth: 3, lastMonth: 2, thisMonthDays: 2, lastMonthDays: 2, delta: 1, deltaPct: 50,
+    })
+  })
+
+  it('闰日零点与前一毫秒分属两天，计入同一个月', () => {
+    const leap = new Date(2024, 1, 29).getTime()
+    const list = [
+      entryAt('a', leap - 1),
+      entryAt('b', leap),
+      entry('c', 2024, 2, 29),
+    ]
+    expect(monthCompare(list, leap)).toMatchObject({ thisMonth: 3, thisMonthDays: 2 })
+    expect(monthCompare(list, new Date(2024, 2, 1).getTime())).toEqual({
+      thisMonth: 0, lastMonth: 3, thisMonthDays: 0, lastMonthDays: 2, delta: -3, deltaPct: -100,
+    })
+  })
+
+  it('按条数算增长并四舍五入，两个月分别按本地日去重', () => {
+    const list = [
+      entry('a', 2026, 5, 1),
+      entry('b', 2026, 5, 6),
+      entry('c', 2026, 5, 6),
+      entry('d', 2026, 5, 6),
+      entry('e', 2026, 4, 1),
+      entry('f', 2026, 4, 2),
+      entry('g', 2026, 4, 30),
+    ]
+    expect(monthCompare(list, NOW)).toEqual({
+      thisMonth: 4, lastMonth: 3, thisMonthDays: 2, lastMonthDays: 3, delta: 1, deltaPct: 33,
+    })
+  })
+
+  it('条数下降时返回负差值和负百分比', () => {
+    const list = [
+      entry('a', 2026, 5, 2),
+      entry('b', 2026, 4, 1),
+      entry('c', 2026, 4, 1),
+      entry('d', 2026, 4, 30),
+    ]
+    expect(monthCompare(list, NOW)).toEqual({
+      thisMonth: 1, lastMonth: 3, thisMonthDays: 1, lastMonthDays: 2, delta: -2, deltaPct: -67,
+    })
+  })
+
+  it('上月为 0 时保留条数差值，百分比为 null', () => {
+    expect(monthCompare([entry('a', 2026, 5, 1)], NOW)).toEqual({
+      thisMonth: 1, lastMonth: 0, thisMonthDays: 1, lastMonthDays: 0, delta: 1, deltaPct: null,
+    })
+  })
+
+  it('1 月对比上年 12 月，排除上年 11 月和当年 2 月的记录', () => {
+    const now = new Date(2026, 0, 31, 12).getTime()
+    const list = [
+      entry('before', 2025, 11, 30),
+      entry('a', 2025, 12, 1),
+      entry('b', 2025, 12, 31),
+      entry('c', 2026, 1, 1),
+      entry('after', 2026, 2, 1),
+    ]
+    expect(monthCompare(list, now)).toEqual({
+      thisMonth: 1, lastMonth: 2, thisMonthDays: 1, lastMonthDays: 2, delta: -1, deltaPct: -50,
+    })
+  })
+
+  it('闰年 2 月 29 日只计入 2 月，3 月 1 日零点起计入 3 月', () => {
+    const march = new Date(2024, 2, 1).getTime()
+    const list = [
+      entry('a', 2024, 2, 28),
+      entryAt('b', march - 1),
+      entryAt('c', march),
+    ]
+    expect(monthCompare(list, march - 1).thisMonth).toBe(2)
+    expect(monthCompare(list, march)).toEqual({
+      thisMonth: 1, lastMonth: 2, thisMonthDays: 1, lastMonthDays: 2, delta: -1, deltaPct: -50,
+    })
+  })
+})
+
 describe('dailyCounts', () => {
   it('默认返回 30 天，从旧到新，最后一天是今天', () => {
     const days = dailyCounts([], NOW)
@@ -205,6 +295,14 @@ describe('tagDistribution', () => {
 })
 
 describe('computeStats', () => {
+  it('有历史记录时，即使近两个月均无记录，统计面板也有数据', () => {
+    const stats = computeStats([entry('old', 2025, 5, 6)], NOW)
+    expect(stats.total).toBe(1)
+    expect(stats.month).toEqual({
+      thisMonth: 0, lastMonth: 0, thisMonthDays: 0, lastMonthDays: 0, delta: 0, deltaPct: null,
+    })
+  })
+
   it('一次算完所有块，且共用一个 now', () => {
     const list = [
       entry('a', 2026, 5, 6, ['api']),
@@ -215,6 +313,7 @@ describe('computeStats', () => {
     expect(s.total).toBe(3)
     expect(s.streak).toBe(3)
     expect(s.week.thisWeek).toBe(3)
+    expect(s.month).toEqual(monthCompare(list, NOW))
     expect(s.days).toHaveLength(30)
     expect(s.tags[0]).toEqual({ tag: 'api', count: 2 })
   })
@@ -224,6 +323,9 @@ describe('computeStats', () => {
     expect(s.total).toBe(0)
     expect(s.streak).toBe(0)
     expect(s.week).toEqual({ thisWeek: 0, lastWeek: 0, deltaPct: null })
+    expect(s.month).toEqual({
+      thisMonth: 0, lastMonth: 0, thisMonthDays: 0, lastMonthDays: 0, delta: 0, deltaPct: null,
+    })
     expect(s.days).toHaveLength(30)
     expect(s.days.every((d) => d.count === 0)).toBe(true)
     expect(s.tags).toEqual([])

@@ -1,4 +1,5 @@
-import type { SearchDateRange } from '../domain/search'
+import type { Ref } from 'react'
+import type { SearchFilters } from '../domain/search'
 
 const DATE_RANGES = [
   ['all', '全部'],
@@ -15,16 +16,15 @@ function chipClass(active: boolean): string {
   }`
 }
 
+function revealTag(button: HTMLButtonElement | null) {
+  button?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
 interface SearchBarProps {
-  query: string
-  onQueryChange: (value: string) => void
+  inputRef: Ref<HTMLInputElement>
+  filters: SearchFilters
+  onChange: (changes: Partial<SearchFilters>) => void
   tags: { tag: string; count: number }[]
-  activeTag: string | null
-  onTagChange: (tag: string | null) => void
-  dateRange: SearchDateRange
-  onDateRangeChange: (range: SearchDateRange) => void
-  pinnedOnly: boolean
-  onPinnedOnlyChange: (value: boolean) => void
   matchCount: number
   totalCount: number
   hasActiveFilter: boolean
@@ -32,28 +32,25 @@ interface SearchBarProps {
 }
 
 export function SearchBar({
-  query,
-  onQueryChange,
+  inputRef,
+  filters,
+  onChange,
   tags,
-  activeTag,
-  onTagChange,
-  dateRange,
-  onDateRangeChange,
-  pinnedOnly,
-  onPinnedOnlyChange,
   matchCount,
   totalCount,
   hasActiveFilter,
   onClearFilters,
 }: SearchBarProps) {
+  const { query, tag: activeTag, dateRange = 'all', dayKey, pinnedOnly = false } = filters
   return (
     <div className="px-4 pb-2">
       <div className="flex items-center gap-2 rounded-xl border border-[#232326] bg-[#131315] pr-1 pl-3 focus-within:border-[#3a3a40]">
         <input
+          ref={inputRef}
           type="text"
           enterKeyHint="search"
           value={query}
-          onChange={(e) => onQueryChange(e.target.value)}
+          onChange={(e) => onChange({ query: e.target.value })}
           aria-label="搜索记录或标签"
           placeholder="搜索记录或标签"
           autoComplete="off"
@@ -77,53 +74,72 @@ export function SearchBar({
       </div>
       <div className="mt-2 flex max-w-sm gap-1.5">
         <div role="group" aria-label="按时间筛选" className="grid flex-1 grid-cols-4 gap-1.5">
-          {DATE_RANGES.map(([range, label]) => (
-            <button
-              key={range}
-              type="button"
-              aria-pressed={dateRange === range}
-              onClick={() => onDateRangeChange(range)}
-              className={chipClass(dateRange === range)}
-            >
-              {label}
-            </button>
-          ))}
+          {DATE_RANGES.map(([range, label]) => {
+            const active = dayKey === undefined && dateRange === range
+            return (
+              <button
+                key={range}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onChange({ dateRange: range, dayKey: undefined })}
+                className={chipClass(active)}
+              >
+                {label}
+              </button>
+            )
+          })}
         </div>
         <button
           type="button"
           aria-pressed={pinnedOnly}
-          onClick={() => onPinnedOnlyChange(!pinnedOnly)}
+          onClick={() => onChange({ pinnedOnly: !pinnedOnly })}
           className={chipClass(pinnedOnly)}
         >
           仅看置顶
         </button>
       </div>
-      {tags.length > 0 && (
-        <div
-          role="group"
-          aria-label="按标签筛选"
-          className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto pb-0.5"
-        >
-          <button
-            type="button"
-            aria-pressed={activeTag === null}
-            onClick={() => onTagChange(null)}
-            className={chipClass(activeTag === null)}
-          >
-            全部标签
-          </button>
-          {tags.map(({ tag, count }) => (
+      {(dayKey !== undefined || tags.length > 0) && (
+        <div className="mt-2 flex items-center gap-1.5 pb-0.5">
+          {dayKey !== undefined && (
             <button
-              key={tag}
               type="button"
-              aria-pressed={activeTag === tag}
-              onClick={() => onTagChange(activeTag === tag ? null : tag)}
-              className={chipClass(activeTag === tag)}
+              aria-label={`清除日期筛选 ${dayKey}`}
+              onClick={() => onChange({ dayKey: undefined })}
+              className={chipClass(true)}
             >
-              #{tag}
-              <span className="ml-1 tabular-nums text-[#4a4a50]">{count}</span>
+              {dayKey} <span aria-hidden="true">×</span>
             </button>
-          ))}
+          )}
+          {tags.length > 0 && (
+            <div
+              role="group"
+              aria-label="按标签筛选"
+              className="no-scrollbar flex min-w-0 gap-1.5 overflow-x-auto"
+            >
+              <button
+                ref={activeTag === null ? revealTag : undefined}
+                type="button"
+                aria-pressed={activeTag === null}
+                onClick={() => onChange({ tag: null })}
+                className={chipClass(activeTag === null)}
+              >
+                全部标签
+              </button>
+              {tags.map(({ tag, count }) => (
+                <button
+                  key={tag}
+                  ref={activeTag === tag ? revealTag : undefined}
+                  type="button"
+                  aria-pressed={activeTag === tag}
+                  onClick={() => onChange({ tag: activeTag === tag ? null : tag })}
+                  className={chipClass(activeTag === tag)}
+                >
+                  #{tag}
+                  <span className="ml-1 tabular-nums text-[#4a4a50]">{count}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

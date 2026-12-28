@@ -97,6 +97,55 @@ describe('applyFilters', () => {
   ]
   const filters = { query: '登录', tag: 'api' }
 
+  it('精确日按本地创建时间筛选，包含午夜和当天最后一毫秒', () => {
+    const nextDay = new Date(2026, 4, 7).getTime()
+    const end = entry('end', nextDay - 1)
+    const list = [entry('next', nextDay), end, second, { ...older, updatedAt: now }]
+    const empty = { query: '', tag: null }
+    expect(applyFilters(list, { ...empty, dayKey: '2026-05-06' })).toEqual([end, second])
+    expect(applyFilters(list, empty)).toEqual(list)
+  })
+
+  it('精确日和标签、关键词、置顶、时间范围取交集', () => {
+    const list = entries.map((e) => ({ ...e, pinned: e !== first }))
+    const exact = { ...filters, dayKey: '2026-05-06', pinnedOnly: true, now }
+    expect(applyFilters(list, { ...exact, dateRange: 'thisWeek' }).map((e) => e.id)).toEqual(['b'])
+    const yesterday = { ...exact, dayKey: '2026-05-05' }
+    expect(applyFilters(list, yesterday).map((e) => e.id)).toEqual(['c'])
+    expect(applyFilters(list, { ...yesterday, dateRange: 'today' })).toEqual([])
+  })
+
+  it('闰日可与本月范围叠加，跨入三月后交集为空', () => {
+    const leap = new Date(2024, 1, 29).getTime()
+    const march = new Date(2024, 2, 1).getTime()
+    const list = [
+      entry('before', leap - 1),
+      entry('start', leap),
+      entry('end', march - 1),
+      entry('after', march),
+    ]
+    const exact = { query: '', tag: null, dayKey: '2024-02-29', dateRange: 'thisMonth' } as const
+    expect(applyFilters(list, { ...exact, now: leap }).map((e) => e.id)).toEqual(['start', 'end'])
+    expect(applyFilters(list, { ...exact, now: march })).toEqual([])
+  })
+
+  it('单独清除精确日后仍按关键词、标签、置顶和范围筛选', () => {
+    const list = entries.map((e) => ({ ...e, pinned: e !== first }))
+    const exact = { ...filters, dayKey: '2026-05-05', pinnedOnly: true, dateRange: 'today', now } as const
+    expect(applyFilters(list, exact)).toEqual([])
+    const cleared = { ...exact, dayKey: undefined }
+    expect(hasActiveFilters(cleared)).toBe(true)
+    expect(applyFilters(list, cleared).map((e) => e.id)).toEqual(['b'])
+  })
+
+  it.each(['', '2026-5-06', '2026/05/06', '2026-02-30', '2025-02-29'])('非法精确日 %j 无匹配', (dayKey) => {
+    const invalid = { query: '', tag: null, dayKey }
+    const march2 = entry('mar2', new Date(2026, 2, 2).getTime())
+    const march1 = entry('mar1', new Date(2025, 2, 1).getTime())
+    expect(applyFilters([first, march2, march1], invalid)).toEqual([])
+    expect(hasActiveFilters(invalid)).toBe(true)
+  })
+
   it('filters only pinned entries in input order and defaults to showing all', () => {
     const a = { ...older, pinned: true }
     const b = { ...first, pinned: true }
@@ -158,6 +207,12 @@ describe('applyFilters', () => {
 })
 
 describe('hasActiveFilters', () => {
+  it('只有精确日时也算筛选，清除后不再生效', () => {
+    const exact = { query: '', tag: null, dayKey: '2026-05-06' }
+    expect(hasActiveFilters(exact)).toBe(true)
+    expect(hasActiveFilters({ ...exact, dayKey: undefined })).toBe(false)
+  })
+
   it.each([
     [{ query: '', tag: null }, false],
     [{ query: ' ', tag: null, pinnedOnly: false }, false],

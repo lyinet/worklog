@@ -1,56 +1,76 @@
+import { useEffect, useRef } from 'react'
 import type { DayCount, Stats, TagCount } from '../domain/stats'
 
 interface StatsSheetProps {
-  open: boolean
   stats: Stats
+  onSearch: (target: { tag: string } | { dayKey: string }) => void
   onClose: () => void
 }
 
-/** 本周比上周：上周 0 条时 deltaPct 为 null，这里给不出百分比的文案。 */
 function deltaLabel(deltaPct: number | null): string {
   if (deltaPct === null) return '—'
   return `${deltaPct > 0 ? '+' : ''}${deltaPct}%`
 }
 
-function deltaTone(deltaPct: number | null): string {
-  if (deltaPct === null) return 'text-[#5d5d64]'
-  if (deltaPct > 0) return 'text-[#7ee2a8]'
-  if (deltaPct < 0) return 'text-[#e08b8b]'
+function deltaTone(delta: number | null): string {
+  if (delta === null) return 'text-[#5d5d64]'
+  if (delta > 0) return 'text-[#7ee2a8]'
+  if (delta < 0) return 'text-[#e08b8b]'
   return 'text-[#8b8b90]'
 }
 
-/** 有记录时按条数给 #7ee2a8 的透明度梯度，0 条用纯底色。 */
-const HEAT_ALPHAS = [0.28, 0.48, 0.68, 0.85, 1] as const
+function monthChangeLabel({ delta, deltaPct }: Stats['month']): string {
+  if (deltaPct === null) return delta === 0 ? '两月均无记录' : `上月无记录，本月新增 ${delta} 条`
+  if (delta === 0) return '与上月持平（0%）'
+  return `比上月${delta > 0 ? '多' : '少'} ${Math.abs(delta)} 条（${deltaLabel(deltaPct)}）`
+}
+
+/** 最浅一档也要保证深色日期数字可读，0 条用纯底色。 */
+const HEAT_ALPHAS = [0.56, 0.7, 0.85, 1] as const
 const EMPTY_COLOR = '#1b1b1f'
 
 function heatColor(count: number, max: number): string {
   if (count === 0) return EMPTY_COLOR
-  if (max <= 1) return `rgba(126, 226, 168, 1)`
-  const level = Math.ceil((count / max) * (HEAT_ALPHAS.length - 1))
-  const alpha = HEAT_ALPHAS[Math.max(0, Math.min(HEAT_ALPHAS.length - 1, level))] ?? 1
+  const level = Math.ceil((count / max) * HEAT_ALPHAS.length)
+  const alpha = HEAT_ALPHAS[level - 1] ?? 1
   return `rgba(126, 226, 168, ${alpha})`
 }
 
-function Heatmap({ days }: { days: readonly DayCount[] }) {
+function Heatmap({ days, onSelect }: { days: readonly DayCount[]; onSelect: (key: string) => void }) {
   const max = days.reduce((m, d) => Math.max(m, d.count), 0)
   return (
     <div>
       <div className="mb-2 flex items-baseline justify-between">
         <h3 className="text-[13px] font-medium text-[#c9c9ce]">最近 30 天</h3>
-        <span className="text-[11px] tabular-nums text-[#4a4a50]">共 {days.reduce((s, d) => s + d.count, 0)} 条</span>
+        <span className="text-[11px] tabular-nums text-[#8b8b90]">
+          共 {days.reduce((s, d) => s + d.count, 0)} 条
+        </span>
       </div>
-      <div className="grid grid-cols-10 gap-1.5">
-        {days.map((d) => (
-          <div
-            key={d.key}
-            title={`${d.key} · ${d.count} 条`}
-            aria-label={`${d.key} ${d.count} 条`}
-            style={{ backgroundColor: heatColor(d.count, max) }}
-            className="aspect-square rounded-[3px]"
-          />
-        ))}
+      <div className="-mx-0.5 grid grid-cols-6 min-[472px]:grid-cols-10">
+        {days.map(({ key, count }, index) => {
+          const day = Number(key.slice(-2))
+          const label = index === 0 || day === 1 ? `${Number(key.slice(5, 7))}/${day}` : day
+          return (
+            <button
+              key={key}
+              type="button"
+              disabled={count === 0}
+              title={`${key} · ${count} 条`}
+              aria-label={count > 0 ? `查看 ${key} 的 ${count} 条记录` : `${key} 无记录`}
+              onClick={count > 0 ? () => onSelect(key) : undefined}
+              className="h-11 rounded-lg p-0.5 text-[#0b0b0c] enabled:active:opacity-70 disabled:text-[#8b8b90]"
+            >
+              <span
+                style={{ backgroundColor: heatColor(count, max) }}
+                className="flex h-full items-center justify-center rounded-md text-[12px] font-medium tabular-nums"
+              >
+                {label}
+              </span>
+            </button>
+          )
+        })}
       </div>
-      <div className="mt-2 flex items-center justify-end gap-1.5 text-[11px] text-[#4a4a50]">
+      <div className="mt-2 flex items-center justify-end gap-1.5 text-[11px] text-[#8b8b90]">
         <span>少</span>
         {[0, 1, 2, 3, 4].map((i) => (
           <span
@@ -65,46 +85,77 @@ function Heatmap({ days }: { days: readonly DayCount[] }) {
   )
 }
 
-function TagBars({ tags }: { tags: readonly TagCount[] }) {
+function TagBars({ tags, onSelect }: { tags: readonly TagCount[]; onSelect: (tag: string) => void }) {
   const max = tags.reduce((m, t) => Math.max(m, t.count), 0)
   return (
     <div>
-      <h3 className="mb-2 text-[13px] font-medium text-[#c9c9ce]">标签分布</h3>
-      <div className="space-y-2">
+      <h3 className="text-[13px] font-medium text-[#c9c9ce]">标签分布</h3>
+      <div>
         {tags.map(({ tag, count }) => (
-          <div key={tag} className="flex items-center gap-2">
+          <button
+            key={tag}
+            type="button"
+            aria-label={`查看 #${tag} 的 ${count} 条记录`}
+            onClick={() => onSelect(tag)}
+            className="flex min-h-11 w-full items-center gap-2 rounded-lg text-left active:bg-[#1b1b1f]"
+          >
             <span className="w-16 shrink-0 truncate text-[12px] text-[#8b8b90]">#{tag}</span>
-            <div className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[#1b1b1f]">
-              <div
-                className="h-full rounded-full bg-[#7ee2a8]"
+            <span className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[#1b1b1f]">
+              <span
+                className="block h-full rounded-full bg-[#7ee2a8]"
                 style={{ width: `${Math.round((count / max) * 100)}%` }}
               />
-            </div>
-            <span className="w-6 shrink-0 text-right text-[12px] tabular-nums text-[#5d5d64]">
+            </span>
+            <span className="min-w-6 shrink-0 text-right text-[12px] tabular-nums text-[#8b8b90]">
               {count}
             </span>
-          </div>
+          </button>
         ))}
       </div>
     </div>
   )
 }
 
-export function StatsSheet({ open, stats, onClose }: StatsSheetProps) {
-  if (!open) return null
-
+export function StatsSheet({ stats, onSearch, onClose }: StatsSheetProps) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const title = useRef<HTMLHeadingElement>(null)
   const empty = stats.total === 0
+  const { month } = stats
+
+  useEffect(() => {
+    const panel = dialog.current
+    if (!panel) return
+    if (!panel.open) panel.showModal()
+    title.current?.focus()
+    return () => {
+      if (panel.open) panel.close()
+    }
+  }, [])
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end" role="dialog" aria-modal="true">
+    <dialog
+      ref={dialog}
+      className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none items-end bg-transparent text-[#e6e6e8] open:flex backdrop:bg-black/60 backdrop:backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="stats-title"
+      onCancel={(event) => {
+        event.preventDefault()
+        onClose()
+      }}
+    >
       <button
+        type="button"
+        tabIndex={-1}
         aria-label="关闭"
         onClick={onClose}
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        className="absolute inset-0"
       />
-      <div className="safe-bottom relative max-h-[85vh] w-full overflow-y-auto rounded-t-3xl border-t border-[#232326] bg-[#131315] p-4">
+      <div className="safe-bottom relative max-h-[85vh] w-full overflow-y-auto overscroll-contain rounded-t-3xl border-t border-[#232326] bg-[#131315] p-4">
         <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-[#2f2f34]" />
-        <h2 className="mb-3 px-1 text-[15px] font-semibold text-[#f2f2f4]">统计</h2>
+        <h2 ref={title} tabIndex={-1} id="stats-title" className="mb-3 px-1 text-[15px] font-semibold text-[#f2f2f4]">
+          统计
+        </h2>
 
         {empty ? (
           <div className="flex flex-col items-center py-14 text-center">
@@ -113,7 +164,7 @@ export function StatsSheet({ open, stats, onClose }: StatsSheetProps) {
           </div>
         ) : (
           <>
-            <div className="mb-5 grid grid-cols-3 gap-2">
+            <div className="mb-2 grid grid-cols-3 gap-2">
               <div className="rounded-xl border border-[#232326] bg-[#1b1b1f] px-2 py-3 text-center">
                 <div className="text-[22px] font-semibold tabular-nums text-[#7ee2a8]">
                   {stats.streak}
@@ -135,9 +186,34 @@ export function StatsSheet({ open, stats, onClose }: StatsSheetProps) {
             </div>
 
             <div className="space-y-5">
-              <Heatmap days={stats.days} />
+              <section
+                aria-labelledby="month-title"
+                className="rounded-xl border border-[#232326] bg-[#1b1b1f] p-3 tabular-nums"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                  <h3 id="month-title" className="text-[13px] font-medium text-[#c9c9ce]">月度对比</h3>
+                  <p className={`text-[12px] ${deltaTone(month.delta)}`}>{monthChangeLabel(month)}</p>
+                </div>
+                <dl className="mt-2 grid grid-cols-2 divide-x divide-[#2f2f34] text-center text-[12px] text-[#a1a1a8]">
+                  <div>
+                    <dt>本月</dt>
+                    <dd>
+                      <strong className="text-[18px] font-semibold text-[#e6e6e8]">{month.thisMonth}</strong> 条
+                      <span className="block">记录 {month.thisMonthDays} 天</span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>上月</dt>
+                    <dd>
+                      <strong className="text-[18px] font-semibold text-[#e6e6e8]">{month.lastMonth}</strong> 条
+                      <span className="block">记录 {month.lastMonthDays} 天</span>
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+              <Heatmap days={stats.days} onSelect={(dayKey) => onSearch({ dayKey })} />
               {stats.tags.length > 0 ? (
-                <TagBars tags={stats.tags} />
+                <TagBars tags={stats.tags} onSelect={(tag) => onSearch({ tag })} />
               ) : (
                 <div>
                   <h3 className="mb-2 text-[13px] font-medium text-[#c9c9ce]">标签分布</h3>
@@ -149,12 +225,13 @@ export function StatsSheet({ open, stats, onClose }: StatsSheetProps) {
         )}
 
         <button
+          type="button"
           onClick={onClose}
           className="mt-5 w-full rounded-xl bg-[#1b1b1f] py-3 text-[15px] text-[#8b8b90]"
         >
           关闭
         </button>
       </div>
-    </div>
+    </dialog>
   )
 }

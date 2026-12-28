@@ -7,13 +7,15 @@ import { Timeline } from './components/Timeline'
 import { TopBar } from './components/TopBar'
 import { UndoBar } from './components/UndoBar'
 import { groupByDay } from './domain/grouping'
-import { applyFilters, hasActiveFilters, type SearchDateRange } from './domain/search'
+import { applyFilters, hasActiveFilters, type SearchFilters } from './domain/search'
 import { computeStats, summarize } from './domain/stats'
 import { activeTagAfterRename } from './domain/tagManage'
 import { useEntries } from './state/useEntries'
 import { useNotificationReplies } from './state/useNotificationReplies'
 import { createStore } from './storage/idb'
 import { MemoryStore } from './storage/types'
+
+const EMPTY_FILTERS: SearchFilters = { query: '', tag: null, dateRange: 'all', pinnedOnly: false }
 
 /** 原生壳里手动拉起软键盘；浏览器里什么都不做。 */
 async function showNativeKeyboard(): Promise<void> {
@@ -55,6 +57,8 @@ export default function App() {
   const notificationReplyMessage = useNotificationReplies(add, status, !(store instanceof MemoryStore))
 
   const captureInputRef = useRef<HTMLInputElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
 
   // 桌面小部件带 ?focus=capture 启动：等首帧渲染完再聚焦输入框。
   // WebView 里 focus() 只给焦点、不会拉起软键盘，原生壳要额外调 Keyboard.show()。
@@ -72,10 +76,7 @@ export default function App() {
   }, [])
 
   const [searching, setSearching] = useState(false)
-  const [query, setQuery] = useState('')
-  const [activeTag, setActiveTag] = useState<string | null>(null)
-  const [dateRange, setDateRange] = useState<SearchDateRange>('all')
-  const [pinnedOnly, setPinnedOnly] = useState(false)
+  const [filters, setFilters] = useState(EMPTY_FILTERS)
   const [menuOpen, setMenuOpen] = useState(false)
   // 仅开发期：?stats=1 直接展开统计面板，方便截图自查
   const [statsOpen, setStatsOpen] = useState(
@@ -83,25 +84,24 @@ export default function App() {
   )
 
   const summary = useMemo(() => summarize(entries), [entries])
-  const stats = useMemo(() => computeStats(entries), [entries])
-  const filters = useMemo(
-    () => ({ query, tag: activeTag, dateRange, pinnedOnly }),
-    [query, activeTag, dateRange, pinnedOnly],
-  )
+  // 跨日或跨月后即使记录没变，再次打开也要按当前时间统计。
+  const stats = useMemo(() => (statsOpen ? computeStats(entries) : null), [entries, statsOpen])
   const filtered = useMemo(() => applyFilters(entries, filters), [entries, filters])
   const groups = useMemo(() => groupByDay(filtered), [filtered])
   const hasFilter = hasActiveFilters(filters)
 
+  function updateFilters(changes: Partial<SearchFilters>) {
+    setFilters((current) => ({ ...current, ...changes }))
+  }
+
   function clearFilters() {
-    setQuery('')
-    setActiveTag(null)
-    setDateRange('all')
-    setPinnedOnly(false)
+    setFilters(EMPTY_FILTERS)
   }
 
   return (
     <div className="flex h-full flex-col bg-[#0b0b0c]">
       <TopBar
+        menuButtonRef={menuButtonRef}
         todayCount={summary.today}
         weekCount={summary.thisWeek}
         total={summary.total}
@@ -115,15 +115,10 @@ export default function App() {
 
       {searching && (
         <SearchBar
-          query={query}
-          onQueryChange={setQuery}
+          inputRef={searchInputRef}
+          filters={filters}
+          onChange={updateFilters}
           tags={summary.tags}
-          activeTag={activeTag}
-          onTagChange={setActiveTag}
-          dateRange={dateRange}
-          onDateRangeChange={setDateRange}
-          pinnedOnly={pinnedOnly}
-          onPinnedOnlyChange={setPinnedOnly}
           matchCount={filtered.length}
           totalCount={summary.total}
           hasActiveFilter={hasFilter}
@@ -149,7 +144,7 @@ export default function App() {
         ) : hasFilter && filtered.length === 0 ? (
           <div className="py-16 text-center">
             <p className="text-[14px] text-[#8b8b90]">
-              {pinnedOnly && !hasActiveFilters({ ...filters, pinnedOnly: false })
+              {filters.pinnedOnly && !hasActiveFilters({ ...filters, pinnedOnly: false })
                 ? '还没有置顶记录'
                 : '没有匹配的记录'}
             </p>
@@ -169,7 +164,7 @@ export default function App() {
             onDelete={remove}
             onTagClick={(tag) => {
               setSearching(true)
-              setActiveTag(tag)
+              updateFilters({ tag })
             }}
             onTryRecord={() => captureInputRef.current?.focus()}
           />
@@ -188,17 +183,28 @@ export default function App() {
         onImportBackup={importBackup}
         onRenameTag={async (source, target) => {
           const result = await renameTag(source, target)
-          setActiveTag((tag) => activeTagAfterRename(tag, result))
+          setFilters((current) => ({ ...current, tag: activeTagAfterRename(current.tag, result) }))
           return result
         }}
         onOpenStats={() => setStatsOpen(true)}
       />
 
-      <StatsSheet
-        open={statsOpen}
-        stats={stats}
-        onClose={() => setStatsOpen(false)}
-      />
+      {stats && (
+        <StatsSheet
+          stats={stats}
+          onSearch={(target) => {
+            setFilters({ ...EMPTY_FILTERS, ...target })
+            setStatsOpen(false)
+            setSearching(true)
+            requestAnimationFrame(() => searchInputRef.current?.focus())
+          }}
+          onClose={() => {
+            setStatsOpen(false)
+            // 菜单里的统计入口已卸载，返回仍在页面上的「更多」。
+            requestAnimationFrame(() => menuButtonRef.current?.focus())
+          }}
+        />
+      )}
     </div>
   )
 }

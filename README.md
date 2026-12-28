@@ -8,11 +8,11 @@
 只解决一件事：让你在想记的那一秒，记录不被界面耽误。
 
 ![CI](https://github.com/lyinet/worklog/actions/workflows/ci.yml/badge.svg)
-![version](https://img.shields.io/badge/version-1.4.0-7ee2a8)
-![tests](https://img.shields.io/badge/tests-293%20passed-7ee2a8)
+![version](https://img.shields.io/badge/version-1.5.0-7ee2a8)
+![tests](https://img.shields.io/badge/tests-433%20passed-7ee2a8)
 ![platform](https://img.shields.io/badge/Android-7.0%2B%20%C2%B7%20PWA-3ddc84)
 ![license](https://img.shields.io/badge/license-MIT-4b8bbe)
-![deps](https://img.shields.io/badge/runtime%20deps-4-informational)
+![deps](https://img.shields.io/badge/dependencies-7-informational)
 
 </div>
 
@@ -57,15 +57,18 @@
 **回看**
 
 - 时间线按天分组（今天 / 昨天 / 前天 / 具体日期）
+- 在记录的「⋯」菜单里置顶或取消置顶。时间线仍按时间排列，搜索时可选「仅看置顶」，也能叠加关键词、标签和日期筛选
 - 在时间线上一键复制当日记录为 Markdown，筛选后只复制命中的记录
 - 搜索正文与标签，点一下标签就能筛选
 - 按时间范围快捷筛选（全部 / 今天 / 本周 / 本月），实时显示命中条数，可一键清空全部筛选
 - 顶部实时统计：今天 / 本周 / 总计
-- 统计面板：连续记录天数、本周 vs 上周、最近 30 天热力图、标签分布
+- 统计面板显示连续记录天数、周对比和月度对比。本月与上月按本地自然月统计条数和有记录的天数，并显示条数增减。上月有记录时还会显示变化百分比
+- 点标签分布里的标签，或点最近 30 天热力图中有记录的日期，直接查看匹配记录。跳转会清掉原有筛选。点日期旁的「×」只移除日期，改选时间范围也会取消精确日筛选
 
 **收拾数据**
 
 - 点条目展开：编辑 / 复制 / 删除，删除有二次确认 + 5 秒撤销
+- 在「更多 → 标签管理」里重命名标签，或将它合并到已有标签。确认前可预览影响范围
 - 导出 Markdown（按天分组，直接贴周报）与 JSON 备份（文件名精确到分钟）
 - 周报可选本周 / 上周 / 最近 7 天 / 本月或自选日期，按标签归组，附按天时间线。支持按标签筛选、折叠预览、一键复制 Markdown 或下载文件（[docs/SUMMARY.md](docs/SUMMARY.md)）
 - 从 JSON 备份恢复：**合并**而非覆盖，同 id 保留 `updatedAt` 较新的那条
@@ -91,13 +94,13 @@
 ```bash
 pnpm install
 pnpm dev      # http://localhost:5199
-pnpm test     # 293 个单元测试
+pnpm test     # 433 个测试
 pnpm build    # tsc -b + vite build
 ```
 
 看带数据的效果：`http://localhost:5199/?demo=1`（仅在空库时灌样例，不污染已有记录）。
 
-**技术栈**：Vite · React 19 · TypeScript（strict + `noUncheckedIndexedAccess`）· Tailwind CSS v4 · IndexedDB（`idb`）· Vitest · Capacitor 8。运行时依赖只有 4 个。
+**技术栈**：Vite · React 19 · TypeScript（strict + `noUncheckedIndexedAccess`）· Tailwind CSS v4 · IndexedDB（`idb`）· Vitest · Capacitor 8。`package.json` 的 `dependencies` 共 7 项。
 
 ## 架构
 
@@ -105,19 +108,25 @@ pnpm build    # tsc -b + vite build
 src/
   domain/        纯逻辑：不 import React、不碰 DOM、不摸 window，能在 Node 里跑测试
     types.ts       Entry / DayGroup
+    entries.ts     新建、编辑、置顶与取消置顶
     tags.ts        #标签 解析、剥离、分词、增删
     tagSuggest.ts  #标签 自动补全与常用标签排序
+    tagManage.ts   标签重命名与合并、变更预览、当前筛选同步
     time.ts        本地日期、时间格式化、周起点
     grouping.ts    按天分组
-    search.ts      子串搜索 + 标签与时间范围筛选
-    stats.ts       今日/本周/标签计数
+    search.ts      关键词、标签、置顶、时间范围与本地精确日组合筛选
+    stats.ts       连续天数、周对比、月度对比、每日条数与标签分布
     summary.ts     周报按标签归组、按天时间线、日报 Markdown
     export.ts      Markdown / JSON 导出
     import.ts      备份校验 + 按 id 合并
     removal.ts     删除的「5 秒可撤销」状态机
   storage/        EntryStore 接口 + IndexedDB 实现（换 SQLite 只改这层）
-  state/          乐观更新 + 失败回滚；导入落库编排
+  state/          记录与标签的乐观更新、失败回滚、导入落库
   components/     UI，深色移动优先
+    TagManagerSheet.tsx  预览并确认标签重命名或合并
+    StatsSheet.tsx       展示统计，点标签或有记录的日期跳转搜索
+    SearchBar.tsx        组合筛选、清除精确日与查看命中条数
+  App.tsx         连接统计面板与搜索栏，切换筛选并管理焦点
   plugins/        Capacitor 原生桥（语音、通知栏）
 ```
 
@@ -133,7 +142,7 @@ src/
 
 ## 质量与已验证的部分
 
-- **293 个单元测试**覆盖 tags / time / grouping / search / stats / export / import / removal / 标签补全 / 搜索时间范围筛选 / 语音文本 / 通知状态归一与开关文案 / 周报摘要与日报 Markdown / 通知回复落库。
+- **433 个测试**覆盖记录置顶、标签解析与补全、重命名与合并、时间分组、精确日与组合筛选、跨年和闰年月度对比、热力图空日禁用及统计面板文案。还覆盖导入导出、删除撤销、周报与日报 Markdown、语音文本、通知设置和回复落库。
 - **设备实测**（Android 16 模拟器，emulator-5554）：输入聚焦、标签筛选、统计、删除撤销、小部件点击进输入态、语音权限与错误链路、通知栏点击进输入态与开机恢复。截图在 [docs/screenshots](docs/screenshots)。
 - **release 包单独实测**：minify 打开后 Capacitor 插件仍正常注册，通知链路可用。
 
@@ -169,6 +178,9 @@ src/
 - [x] 输入栏 #标签 自动补全与常用标签快捷点选
 - [x] 周报一键复制 / 折叠预览 / 按标签筛选与时间线按天快捷复制
 - [x] 搜索按时间范围快捷筛选（今天 / 本周 / 本月）与命中计数
+- [x] v1.5.0 记录置顶、取消置顶与「仅看置顶」筛选
+- [x] v1.5.0 标签管理（重命名与合并）
+- [x] v1.5.0 统计面板按标签或日期钻取搜索、月度对比
 - [x] release 签名发布流程自动化
 - [x] CI：测试 + 构建 + 出 debug APK 产物
 - [ ] 真机上的语音识别实测与错误文案打磨
