@@ -5,10 +5,14 @@ import type { Snippet } from '../domain/snippets'
 import { EMPTY_FILTERS, hasActiveFilters, type SearchFilters } from '../domain/search'
 import {
   toFilteredMarkdown,
+  toFilteredMarkdownByTag,
   toFilteredPlainText,
+  toFilteredPlainTextByTag,
   toJSON,
   toMarkdown,
+  toMarkdownByTag,
   toPlainText,
+  toPlainTextByTag,
 } from '../domain/export'
 import type { BackupImportSummary } from '../state/importBackup'
 import { CLEAR_UNDO_WINDOW_MS, type UseEntries } from '../state/useEntries'
@@ -114,22 +118,38 @@ export function summaryDownload(format: SummaryDownloadFormat, content: string, 
   }
 }
 
-interface PlainTextDownloadOptions {
+const groupingLabels = { day: '按天', tag: '按标签' }
+type ExportGrouping = keyof typeof groupingLabels
+
+interface TextDownloadOptions {
   entries: readonly Entry[]
   filtered: readonly Entry[]
   filters: SearchFilters
+  grouping?: ExportGrouping
   date?: Date
+}
+
+export function markdownDownload(
+  filteredOnly: boolean,
+  { entries, filtered, filters, grouping = 'day', date = new Date() }: TextDownloadOptions,
+): { filename: string; content: string } {
+  const format = grouping === 'tag' ? toMarkdownByTag : toMarkdown
+  const formatFiltered = grouping === 'tag' ? toFilteredMarkdownByTag : toFilteredMarkdown
+  return {
+    filename: markdownFilename(filteredOnly, date),
+    content: filteredOnly ? formatFiltered(filtered, filters) : format(entries),
+  }
 }
 
 export function plainTextDownload(
   filteredOnly: boolean,
-  { entries, filtered, filters, date = new Date() }: PlainTextDownloadOptions,
+  { entries, filtered, filters, grouping = 'day', date = new Date() }: TextDownloadOptions,
 ): { filename: string; content: string } {
+  const format = grouping === 'tag' ? toPlainTextByTag : toPlainText
+  const formatFiltered = grouping === 'tag' ? toFilteredPlainTextByTag : toFilteredPlainText
   return {
     filename: plainTextFilename(filteredOnly, date),
-    content: filteredOnly
-      ? toFilteredPlainText(filtered, filters)
-      : toPlainText(entries),
+    content: filteredOnly ? formatFiltered(filtered, filters) : format(entries),
   }
 }
 
@@ -192,10 +212,12 @@ export function MenuSheet({
     'confirm-clear': useRef<HTMLButtonElement>(null),
   }
   const [sheet, setSheet] = useState<keyof typeof triggers | null>(null)
+  const [grouping, setGrouping] = useState<ExportGrouping>('day')
 
-  // 从遮罩、关闭按钮或其他入口离开菜单时，也不保留清空确认。
+  // 清空确认和导出分组只在本次打开菜单时有效。
   useEffect(() => {
     if (!open) setSheet(null)
+    setGrouping('day')
   }, [open])
 
   function closeSheet() {
@@ -248,14 +270,18 @@ export function MenuSheet({
     )
   }
 
+  const textOptions = { entries, filtered, filters, grouping }
+  const groupingHint = <span className="text-[12px] text-[#5d5d64]">{groupingLabels[grouping]}分组</span>
+  const exportButtonClass = 'flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8] disabled:cursor-not-allowed disabled:opacity-40'
+
   function downloadMarkdown(filteredOnly: boolean) {
-    const content = filteredOnly ? toFilteredMarkdown(filtered, filters) : toMarkdown(entries)
-    downloadFile(markdownFilename(filteredOnly), content, 'text/markdown')
+    const { filename, content } = markdownDownload(filteredOnly, textOptions)
+    downloadFile(filename, content, 'text/markdown')
     onClose()
   }
 
   function downloadPlainText(filteredOnly: boolean) {
-    const { filename, content } = plainTextDownload(filteredOnly, { entries, filtered, filters })
+    const { filename, content } = plainTextDownload(filteredOnly, textOptions)
     downloadFile(filename, content, 'text/plain')
     onClose()
   }
@@ -343,6 +369,23 @@ export function MenuSheet({
             <span className="text-[12px] text-[#5d5d64]">每日站会 · 常用标签</span>
           </button>
 
+          <div role="group" aria-label="导出分组" className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1">
+            <span className="text-[13px] text-[#a1a1a8]">导出分组</span>
+            <div className="flex flex-wrap gap-2">
+              {(['day', 'tag'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={grouping === mode}
+                  onClick={() => setGrouping(mode)}
+                  className="h-9 whitespace-nowrap rounded-full border border-[#2a2a2e] px-3 text-[13px] text-[#c9c9ce] aria-pressed:border-[#2f4a3c] aria-pressed:bg-[#14201a] aria-pressed:text-[#7ee2a8]"
+                >
+                  {groupingLabels[mode]}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {hasFilter ? (
             <>
               <button
@@ -352,18 +395,18 @@ export function MenuSheet({
                   ? `导出当前筛选结果，共 ${filtered.length} 条`
                   : '当前筛选没有匹配记录，无法导出'}
                 onClick={() => downloadMarkdown(true)}
-                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8] disabled:cursor-not-allowed disabled:opacity-40"
+                className={exportButtonClass}
               >
                 当前筛选结果（{filtered.length} 条）
-                <span className="text-[12px] text-[#5d5d64]">按天分组</span>
+                {groupingHint}
               </button>
               <button
                 type="button"
                 onClick={() => downloadMarkdown(false)}
-                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+                className={exportButtonClass}
               >
                 全部记录
-                <span className="text-[12px] text-[#5d5d64]">按天分组</span>
+                {groupingHint}
               </button>
             </>
           ) : (
@@ -371,18 +414,18 @@ export function MenuSheet({
               <button
                 type="button"
                 onClick={() => downloadMarkdown(false)}
-                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+                className={exportButtonClass}
               >
                 导出 Markdown
-                <span className="text-[12px] text-[#5d5d64]">按天分组</span>
+                {groupingHint}
               </button>
               <button
                 type="button"
                 onClick={() => downloadPlainText(false)}
-                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+                className={exportButtonClass}
               >
                 导出纯文本
-                <span className="text-[12px] text-[#5d5d64]">按天分组</span>
+                {groupingHint}
               </button>
             </>
           )}
@@ -397,19 +440,19 @@ export function MenuSheet({
                   ? `导出当前筛选结果的纯文本，共 ${filtered.length} 条`
                   : '当前筛选没有匹配记录，无法导出纯文本'}
                 onClick={() => downloadPlainText(true)}
-                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8] disabled:cursor-not-allowed disabled:opacity-40"
+                className={exportButtonClass}
               >
                 当前筛选结果（{filtered.length} 条）
-                <span className="text-[12px] text-[#5d5d64]">按天分组</span>
+                {groupingHint}
               </button>
               <button
                 type="button"
                 aria-label="导出全部记录的纯文本"
                 onClick={() => downloadPlainText(false)}
-                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+                className={exportButtonClass}
               >
                 全部记录
-                <span className="text-[12px] text-[#5d5d64]">按天分组</span>
+                {groupingHint}
               </button>
             </>
           )}

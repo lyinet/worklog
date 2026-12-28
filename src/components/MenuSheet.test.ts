@@ -1,7 +1,17 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
-import { toFilteredPlainText, toJSON, toPlainText } from '../domain/export'
+import {
+  toFilteredMarkdown,
+  toFilteredMarkdownByTag,
+  toFilteredPlainText,
+  toFilteredPlainTextByTag,
+  toJSON,
+  toMarkdown,
+  toMarkdownByTag,
+  toPlainText,
+  toPlainTextByTag,
+} from '../domain/export'
 import { EMPTY_FILTERS } from '../domain/search'
 import { createSummary, summaryToPlainText } from '../domain/summary'
 import type { Entry } from '../domain/types'
@@ -9,6 +19,7 @@ import {
   clearConfirmationText,
   jsonBackupDownload,
   jsonBackupFilename,
+  markdownDownload,
   markdownFilename,
   MenuSheet,
   plainTextDownload,
@@ -16,14 +27,48 @@ import {
   summaryDownload,
 } from './MenuSheet'
 
-function renderMenu(filters = EMPTY_FILTERS, filtered: readonly Entry[] = [], entries: readonly Entry[] = []) {
+// 静态渲染不会触发点击和 effect。只在测试已选「按标签」时预填分组，捕获菜单自身的重置逻辑。
+interface TagMenuProbe {
+  setGrouping: (value: string) => void
+  effect?: { run: () => void; deps: readonly unknown[] | undefined }
+}
+
+let tagMenu: TagMenuProbe | undefined
+vi.mock('react', async (importOriginal) => {
+  const react = await importOriginal<typeof import('react')>()
+  return {
+    ...react,
+    useState: (initial: unknown) => initial === 'day' && tagMenu
+      ? ['tag', tagMenu.setGrouping]
+      : react.useState(initial),
+    useEffect: (run: () => void, deps?: readonly unknown[]) => {
+      if (tagMenu && !tagMenu.effect) tagMenu.effect = { run, deps }
+      react.useEffect(run, deps)
+    },
+  }
+})
+
+function renderMenu(filters = EMPTY_FILTERS, filtered: readonly Entry[] = [], entries: readonly Entry[] = [], open = true) {
   return renderToStaticMarkup(createElement(MenuSheet, {
-    open: true, entries, filtered, filters, snippets: [], importFeedback: null, onUndoImport: vi.fn(),
+    open, entries, filtered, filters, snippets: [], importFeedback: null, onUndoImport: vi.fn(),
     onViewKept: vi.fn(), onDismissImportResult: vi.fn(),
     onClose: vi.fn(), onClearAll: vi.fn(), onOpenStats: vi.fn(), onPreviewBackup: vi.fn(),
     onImportBackup: vi.fn(), onRenameTag: vi.fn(), onAddSnippet: vi.fn(),
     onUpdateSnippet: vi.fn(), onDeleteSnippet: vi.fn(), onMoveSnippet: vi.fn(),
   }))
+}
+
+function renderTagMenu(open = true) {
+  const probe: TagMenuProbe = { setGrouping: vi.fn() }
+  tagMenu = probe
+  try {
+    const html = renderMenu({ ...EMPTY_FILTERS, query: '未命中' }, [], [
+      { id: '1', text: '项目', tags: [], createdAt: 1, updatedAt: 1 },
+    ], open)
+    return { html, ...probe }
+  } finally {
+    tagMenu = undefined
+  }
 }
 
 it('菜单底部列出桌面快捷键', () => {
@@ -52,6 +97,18 @@ it('清空确认文案包含记录数和撤销期限', () => {
   const text = clearConfirmationText(7)
   expect(text).toBe('清空全部 7 条记录？清空后 12 秒内可撤销。')
   expect(text).not.toContain('不可恢复')
+})
+
+it('导出分组默认按天，只有 Markdown 和纯文本按钮显示分组提示', () => {
+  const filtered = renderMenu({ ...EMPTY_FILTERS, excludeQuery: '草稿' })
+  for (const [html, count] of [[renderMenu(), 2], [filtered, 4]] as const) {
+    expect(html).toContain('role="group" aria-label="导出分组"')
+    expect(html).toContain('>导出分组</span>')
+    expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>按天<\/button>/)
+    expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*>按标签<\/button>/)
+    expect(html.match(/>按天分组<\/span>/g)).toHaveLength(count)
+    expect(html).not.toContain('按标签分组')
+  }
 })
 
 it('无筛选时显示全部记录的 Markdown 和纯文本导出按钮', () => {
@@ -96,6 +153,30 @@ it('筛选结果为零时禁用当前筛选结果导出', () => {
   const allButton = html.match(/<button[^>]*>全部记录<span[\s\S]*?<\/button>/)?.[0]
   expect(allButton).toBeDefined()
   expect(allButton).not.toContain('disabled=""')
+})
+
+it('按标签时零匹配仍禁用两种当前结果导出，保留提示和两个全部记录按钮', () => {
+  const { html } = renderTagMenu()
+  expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>按标签<\/button>/)
+  expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*>按天<\/button>/)
+  const buttons = html.match(/<button[^>]*>[^<]*<span[^>]*>按标签分组<\/span><\/button>/g) ?? []
+  expect(buttons).toHaveLength(4)
+  const current = buttons.filter((button) => button.includes('当前筛选结果（0 条）'))
+  expect(current).toHaveLength(2)
+  expect(current[0]).toContain('aria-label="当前筛选没有匹配记录，无法导出"')
+  expect(current[1]).toContain('aria-label="当前筛选没有匹配记录，无法导出纯文本"')
+  for (const button of current) expect(button).toContain('disabled=""')
+  const all = buttons.filter((button) => button.includes('>全部记录<'))
+  expect(all).toHaveLength(2)
+  for (const button of all) expect(button).not.toContain('disabled=""')
+})
+
+it.each([true, false])('菜单 open=%s 时重置为按天，重置只依赖菜单开关', (open) => {
+  const { effect, setGrouping } = renderTagMenu(open)
+  expect(effect?.deps).toEqual([open])
+  expect(setGrouping).not.toHaveBeenCalled()
+  effect?.run()
+  expect(setGrouping).toHaveBeenCalledWith('day')
 })
 
 it('有筛选时提供纯文本导出的筛选结果和全部记录选项', () => {
@@ -194,24 +275,39 @@ it('月初下载空周报保留纯文本内容并按本地分钟命名', () => {
   expect(file.content).toContain('这段时间没有记录。')
 })
 
-it('纯文本下载按选择返回对应内容和文件名', () => {
+it('Markdown 和纯文本下载默认按天，切换分组只改变内容，筛选与全部使用各自的记录和文件名', () => {
   const date = new Date(2026, 0, 2, 3, 4)
+  const createdAt = new Date(2026, 0, 1, 23, 59).getTime()
   const entries: Entry[] = [
-    { id: 'all-1', text: '全部一', tags: [], createdAt: 1, updatedAt: 1 },
-    { id: 'filtered-1', text: '筛选一', tags: [], createdAt: 2, updatedAt: 2 },
+    { id: 'draft', text: '草稿 #项目', tags: ['项目'], createdAt, updatedAt: createdAt },
+    { id: 'done', text: '已完成 #项目', tags: ['项目'], createdAt, updatedAt: createdAt },
   ]
   const filtered = entries.slice(1)
-  const filters = { ...EMPTY_FILTERS, query: '筛选' }
-
-  const all = plainTextDownload(false, { entries, filtered, filters, date })
-  expect(all.filename).toBe('worklog-20260102-0304.txt')
-  expect(all.content).toBe(toPlainText(entries))
-  expect(all.content).not.toContain('筛选：')
-
-  const selected = plainTextDownload(true, { entries, filtered, filters, date })
-  expect(selected.filename).toBe('worklog-筛选-20260102-0304.txt')
-  expect(selected.content).toBe(toFilteredPlainText(filtered, filters))
-  expect(selected.content).toContain('筛选：关键词 "筛选" · 共 1 条')
+  const filters = {
+    ...EMPTY_FILTERS, excludeQuery: '草稿',
+    customRange: { start: '2026-01-01', end: '2026-01-02' },
+  }
+  const options = { entries, filtered, filters, date }
+  const byTag = { ...options, grouping: 'tag' as const }
+  for (const [download, all, selected, allByTag, selectedByTag] of [
+    [markdownDownload, toMarkdown, toFilteredMarkdown, toMarkdownByTag, toFilteredMarkdownByTag],
+    [plainTextDownload, toPlainText, toFilteredPlainText, toPlainTextByTag, toFilteredPlainTextByTag],
+  ] as const) {
+    const full = download(false, options)
+    const subset = download(true, options)
+    expect(full.content).toBe(all(entries))
+    expect(full.content).not.toContain('筛选：')
+    expect(subset.content).toBe(selected(filtered, filters))
+    expect(subset.content).toContain('筛选：排除：草稿 · 2026-01-01 ~ 2026-01-02 · 共 1 条')
+    expect(download(false, { ...options, grouping: 'day' })).toEqual(full)
+    expect(download(true, { ...options, grouping: 'day' })).toEqual(subset)
+    expect(download(false, byTag)).toEqual({ filename: full.filename, content: allByTag(entries) })
+    expect(download(true, byTag)).toEqual({ filename: subset.filename, content: selectedByTag(filtered, filters) })
+  }
+  expect(markdownDownload(false, options).filename).toBe('工作记录-20260102-0304.md')
+  expect(markdownDownload(true, options).filename).toBe('工作记录-筛选-20260102-0304.md')
+  expect(plainTextDownload(false, options).filename).toBe('worklog-20260102-0304.txt')
+  expect(plainTextDownload(true, options).filename).toBe('worklog-筛选-20260102-0304.txt')
 })
 
 it('JSON 下载纯函数按选择返回对应内容和文件名', () => {
@@ -229,10 +325,20 @@ it('JSON 下载纯函数按选择返回对应内容和文件名', () => {
     const all = jsonBackupDownload(false, { entries, filtered, snippets, filterPresets, date })
     expect(all.filename).toBe('worklog-20260102-0304.json')
     expect(all.content).toBe(toJSON(entries, snippets, filterPresets))
+    expect(all.content).toBe(JSON.stringify({
+      version: 1, exportedAt: date.toISOString(), entries, snippets,
+      filterPresets: [{
+        id: 'p', name: '接口',
+        filter: { query: 'api', tag: null, tags: [], tagMatchMode: 'any', dateRange: 'all' },
+      }],
+    }, null, 2))
 
     const selected = jsonBackupDownload(true, { entries, filtered, snippets, filterPresets, date })
     expect(selected.filename).toBe('worklog-筛选-20260102-0304.json')
     expect(selected.content).toBe(toJSON(filtered))
+    expect(selected.content).toBe(JSON.stringify({
+      version: 1, exportedAt: date.toISOString(), entries: filtered,
+    }, null, 2))
     expect(JSON.parse(selected.content)).not.toHaveProperty('snippets')
     expect(JSON.parse(selected.content)).not.toHaveProperty('filterPresets')
   } finally {

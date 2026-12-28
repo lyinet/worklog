@@ -4,7 +4,52 @@ import { stripTags } from '../domain/tags'
 import { filterPresetFields, type FilterPreset } from './filterPresets'
 import { snippetFields, type Snippet } from './snippets'
 import type { SearchFilters } from './search'
-import { describeSearchFilters, formatSearchResultsPlainText } from './summary'
+import {
+  describeSearchFilters,
+  formatSearchResultsPlainText,
+  selectedSummaryTags,
+  summaryBody,
+  type SummaryTagGroup,
+} from './summary'
+
+function compareStrings(a: string, b: string): number {
+  return a === b ? 0 : a < b ? -1 : 1
+}
+
+// 备份恢复保留原始标签。分节和 Markdown 行尾都沿用周报的规范化、去重规则。
+function exportTags(entry: Entry): string[] {
+  return selectedSummaryTags({ tags: entry.tags })
+}
+
+/** 先排好记录顺序，再按标签分发，保证同一条记录在各小节中的排序规则一致。 */
+export function groupByTag(entries: readonly Entry[]): SummaryTagGroup[] {
+  const ordered = [...entries].sort((a, b) => a.createdAt - b.createdAt || compareStrings(a.id, b.id))
+  const byTag = new Map<string, Entry[]>()
+  const untagged: Entry[] = []
+  for (const entry of ordered) {
+    const tags = exportTags(entry)
+    if (!tags.length) {
+      untagged.push(entry)
+      continue
+    }
+    for (const tag of tags) {
+      const bucket = byTag.get(tag)
+      if (bucket) bucket.push(entry)
+      else byTag.set(tag, [entry])
+    }
+  }
+
+  const groups: SummaryTagGroup[] = [...byTag]
+    .sort(([a, first], [b, second]) => second.length - first.length || compareStrings(a, b))
+    .map(([tag, list]) => ({ tag, entries: list }))
+  if (untagged.length) groups.push({ tag: null, entries: untagged })
+  return groups
+}
+
+function markdownText(entry: Entry, tags = entry.tags): string {
+  const suffix = tags.length ? ` ${tags.map((tag) => `#${tag}`).join(' ')}` : ''
+  return (stripTags(entry.text) || entry.text) + suffix
+}
 
 function markdownBody(entries: readonly Entry[]): string[] {
   const byDay = new Map<string, Entry[]>()
@@ -21,9 +66,7 @@ function markdownBody(entries: readonly Entry[]): string[] {
   for (const [key, list] of days) {
     lines.push(`## ${key}`, '')
     for (const entry of [...list].sort((a, b) => a.createdAt - b.createdAt)) {
-      const tags = entry.tags.length ? ` ${entry.tags.map((t) => `#${t}`).join(' ')}` : ''
-      const body = stripTags(entry.text) || entry.text
-      lines.push(`- ${formatClock(entry.createdAt)} ${body}${tags}`)
+      lines.push(`- ${formatClock(entry.createdAt)} ${markdownText(entry)}`)
     }
     lines.push('')
   }
@@ -31,19 +74,46 @@ function markdownBody(entries: readonly Entry[]): string[] {
   return lines
 }
 
-/** Markdown by day, ready to paste into a report or a chat. */
+function tagBody(entries: readonly Entry[], format: 'markdown' | 'plain'): string[] {
+  const sections: string[] = []
+  const markdown = format === 'markdown'
+  for (const group of groupByTag(entries)) {
+    const title = group.tag === null ? '无标签' : '#' + group.tag
+    const lines = markdown ? ['## ' + title, ''] : [title]
+    for (const entry of group.entries) {
+      const time = `${dayKey(entry.createdAt)} ${formatClock(entry.createdAt)}`
+      lines.push(markdown
+        ? `- ${time} ${markdownText(entry, exportTags(entry))}`
+        : `${time} ${summaryBody(entry.text)}`)
+    }
+    // 小节末条正文可能自带换行，分节和文件结尾统一由导出格式控制。
+    sections.push(lines.join('\n').replace(/[\r\n]+$/, ''), '')
+  }
+  return sections
+}
+
+function formatMarkdown(entries: readonly Entry[], grouping: 'day' | 'tag', filters?: SearchFilters): string {
+  const heading = filters
+    ? ['# 工作记录（筛选结果）', describeSearchFilters(filters, entries.length) ?? `筛选：共 ${entries.length} 条`]
+    : ['# 工作记录']
+  const body = grouping === 'tag' ? tagBody(entries, 'markdown') : markdownBody(entries)
+  return [...heading, '', ...body].join('\n').trimEnd() + '\n'
+}
+
 export function toMarkdown(entries: readonly Entry[]): string {
-  return ['# 工作记录', '', ...markdownBody(entries)].join('\n').trimEnd() + '\n'
+  return formatMarkdown(entries, 'day')
 }
 
 export function toFilteredMarkdown(entries: readonly Entry[], filters: SearchFilters): string {
-  const description = describeSearchFilters(filters, entries.length) ?? `筛选：共 ${entries.length} 条`
-  return [
-    '# 工作记录（筛选结果）',
-    description,
-    '',
-    ...markdownBody(entries),
-  ].join('\n').trimEnd() + '\n'
+  return formatMarkdown(entries, 'day', filters)
+}
+
+export function toMarkdownByTag(entries: readonly Entry[]): string {
+  return formatMarkdown(entries, 'tag')
+}
+
+export function toFilteredMarkdownByTag(entries: readonly Entry[], filters: SearchFilters): string {
+  return formatMarkdown(entries, 'tag', filters)
 }
 
 export function toPlainText(entries: readonly Entry[]): string {
@@ -52,6 +122,17 @@ export function toPlainText(entries: readonly Entry[]): string {
 
 export function toFilteredPlainText(entries: readonly Entry[], filters: SearchFilters): string {
   return formatSearchResultsPlainText(entries, filters)
+}
+
+export function toPlainTextByTag(entries: readonly Entry[]): string {
+  return tagBody(entries, 'plain').join('\n')
+}
+
+export function toFilteredPlainTextByTag(entries: readonly Entry[], filters: SearchFilters): string {
+  if (!entries.length) return ''
+  const description = describeSearchFilters(filters, entries.length)
+  const body = toPlainTextByTag(entries)
+  return description ? description + '\n\n' + body : body
 }
 
 export function toJSON(

@@ -3,10 +3,15 @@ import type { Entry } from './types'
 import { applyFilters, filterByTag, matchesQuery, type SearchFilters } from './search'
 import { summarize } from './stats'
 import {
+  groupByTag,
   toFilteredMarkdown,
+  toFilteredMarkdownByTag,
   toFilteredPlainText,
+  toFilteredPlainTextByTag,
   toMarkdown,
+  toMarkdownByTag,
   toPlainText,
+  toPlainTextByTag,
 } from './export'
 import { describeSearchFilters, formatSearchResultsMarkdown, formatSearchResultsPlainText } from './summary'
 
@@ -203,16 +208,25 @@ describe('toFilteredMarkdown', () => {
     expect(md).toContain('筛选：无标签 · 共 1 条')
   })
 
-  it('多天正文与全部 Markdown 导出逐字一致', () => {
+  it('全部和筛选 Markdown 保持日期倒序、天内正序以及原有空行', () => {
     const entries = [
       entry({ id: 'late', text: '晚记录', createdAt: new Date(2026, 4, 6, 17).getTime() }),
       entry({ id: 'early', text: '早记录', createdAt: new Date(2026, 4, 6, 9).getTime() }),
       entry({ id: 'previous-late', text: '前一天晚', createdAt: new Date(2026, 4, 5, 18).getTime() }),
       entry({ id: 'previous-early', text: '前一天早', createdAt: new Date(2026, 4, 5, 8).getTime() }),
     ]
-    const all = toMarkdown(entries)
-    const filtered = toFilteredMarkdown(entries, { query: '记录', tag: null })
-    expect(filtered.slice(filtered.indexOf('## '))).toBe(all.slice(all.indexOf('## ')))
+    const body = [
+      '## 2026-05-06', '',
+      '- 09:00 早记录',
+      '- 17:00 晚记录', '',
+      '## 2026-05-05', '',
+      '- 08:00 前一天早',
+      '- 18:00 前一天晚', '',
+    ].join('\n')
+    expect(toMarkdown(entries)).toBe('# 工作记录\n\n' + body)
+    expect(toFilteredMarkdown(entries, { query: '记录', tag: null })).toBe(
+      '# 工作记录（筛选结果）\n筛选：关键词 "记录" · 共 4 条\n\n' + body,
+    )
   })
 
   it('空筛选结果仍输出标题和零条说明', () => {
@@ -275,5 +289,172 @@ describe('toPlainText and toFilteredPlainText', () => {
       '2026-05-06',
       '10:00 \r\n \t（无正文）', '',
     ].join('\n'))
+  })
+})
+
+describe('按标签导出', () => {
+  const shared = entry({
+    id: 'shared', text: '项目 #移动 联调 #api', tags: ['移动', 'api', '移动'],
+    createdAt: new Date(2026, 2, 7, 23, 55).getTime(),
+  })
+  const later = entry({
+    id: 'later', text: '项目回归 #移动', tags: ['移动'],
+    createdAt: new Date(2026, 2, 8, 0, 5).getTime(),
+  })
+  const note = entry({
+    id: 'note', text: '交接\r\n  第二行',
+    createdAt: new Date(2026, 2, 8, 3, 10).getTime(),
+  })
+
+  it('筛选说明为空时 Markdown 回退到条数，纯文本不加说明或空行', () => {
+    const filters = { query: '  ', excludeQuery: '\t', tag: null }
+    expect(describeSearchFilters(filters, 1)).toBeNull()
+    const heading = '# 工作记录（筛选结果）\n筛选：共 1 条\n\n'
+    expect(toFilteredMarkdown([api], filters)).toBe(
+      heading + '## 2026-05-06\n\n- 10:00 调通 的鉴权 #api\n',
+    )
+    expect(toFilteredMarkdownByTag([api], filters)).toBe(
+      heading + '## #api\n\n- 2026-05-06 10:00 调通 的鉴权 #api\n',
+    )
+    expect(toFilteredPlainText([api], filters)).toBe(toPlainText([api]))
+    expect(toFilteredPlainTextByTag([api], filters)).toBe(toPlainTextByTag([api]))
+    for (const format of [toFilteredMarkdown, toFilteredMarkdownByTag]) {
+      expect(format([], filters)).toBe('# 工作记录（筛选结果）\n筛选：共 0 条\n')
+    }
+  })
+
+  it('备份中的大小写和重复标签只计一次，分节不改原记录或按天导出', () => {
+    const restored = entry({
+      id: 'restored', text: '更新 #API #Web', tags: ['API', ' api ', 'Web', 'web'],
+    })
+    const empty = entry({ id: 'empty', text: '待办', tags: ['  '] })
+    expect(groupByTag([restored, api, empty])).toEqual([
+      { tag: 'api', entries: [api, restored] },
+      { tag: 'web', entries: [restored] },
+      { tag: null, entries: [empty] },
+    ])
+    expect(toMarkdownByTag([restored])).toBe([
+      '# 工作记录', '',
+      '## #api', '', '- 2026-05-06 10:00 更新 #api #web', '',
+      '## #web', '', '- 2026-05-06 10:00 更新 #api #web', '',
+    ].join('\n'))
+    expect(toPlainTextByTag([restored])).toContain('#api\n2026-05-06 10:00 更新 #API #Web\n')
+    expect(restored.tags).toEqual(['API', ' api ', 'Web', 'web'])
+    expect(toMarkdown([restored])).toBe('# 工作记录\n\n## 2026-05-06\n\n- 10:00 更新 #API # api  #Web #web\n')
+  })
+
+  it('同数标签按普通字符串顺序排列，数字不转数值，中文不按拼音', () => {
+    const mixed = entry({
+      id: 'mixed', text: '整理', tags: ['阿', 'api', '中', '2', '10', 'z'],
+    })
+    expect(groupByTag([mixed, note]).map((group) => group.tag)).toEqual([
+      '10', '2', 'api', 'z', '中', '阿', null,
+    ])
+  })
+
+  it('按条数降序、同数按标签字符串升序，同一时刻按 id 升序，无标签最多也排最后', () => {
+    const a = entry({ id: 'a', text: '一 #项目', tags: ['项目'] })
+    const b = entry({ id: 'b', text: '二 #项目 #ä #z', tags: ['项目', 'ä', 'z', 'z'] })
+    const c = entry({ id: 'c', text: '三' })
+    const d = entry({ id: 'd', text: '四' })
+    const entries = [d, b, c, a, note]
+    expect(groupByTag(entries)).toEqual([
+      { tag: '项目', entries: [a, b] },
+      { tag: 'z', entries: [b] },
+      { tag: 'ä', entries: [b] },
+      { tag: null, entries: [note, c, d] },
+    ])
+    expect(entries).toEqual([d, b, c, a, note])
+    expect(b.tags).toEqual(['项目', 'ä', 'z', 'z'])
+  })
+
+  it('Markdown 每个标签各列一次，跨本地午夜从早到晚，正文和标签沿用按天写法', () => {
+    expect(toMarkdownByTag([later, note, shared])).toBe([
+      '# 工作记录', '',
+      '## #移动', '',
+      '- 2026-03-07 23:55 项目 联调 #移动 #api',
+      '- 2026-03-08 00:05 项目回归 #移动', '',
+      '## #api', '',
+      '- 2026-03-07 23:55 项目 联调 #移动 #api', '',
+      '## 无标签', '',
+      '- 2026-03-08 03:10 交接\r\n 第二行', '',
+    ].join('\n'))
+  })
+
+  it('纯文本保留原文、行内标签和缩进，日期跟随每条记录，不添加 Markdown 符号', () => {
+    const plain = toPlainTextByTag([later, note, shared])
+    expect(plain).toBe([
+      '#移动',
+      '2026-03-07 23:55 项目 #移动 联调 #api',
+      '2026-03-08 00:05 项目回归 #移动', '',
+      '#api',
+      '2026-03-07 23:55 项目 #移动 联调 #api', '',
+      '无标签',
+      '2026-03-08 03:10 交接\r\n  第二行', '',
+    ].join('\n'))
+    expect(plain).not.toMatch(/^(?:#{1,6}|-) /m)
+  })
+
+  it('纯文本沿用空正文提示，Markdown 仅有标签时沿用原文回退', () => {
+    const blank = entry({ id: 'blank', text: '\r\n \t' })
+    expect(toPlainTextByTag([blank])).toBe('无标签\n2026-05-06 10:00 \r\n \t（无正文）\n')
+    const tagOnly = entry({ id: 'tag', text: '#API', tags: ['api'] })
+    expect(toMarkdownByTag([tagOnly])).toBe('# 工作记录\n\n## #api\n\n- 2026-05-06 10:00 #API #api\n')
+  })
+
+  it('正文中间的空行、换行和缩进沿用各自的按天格式，末尾换行一致', () => {
+    const multiline = entry({ id: 'multi', text: '第一段\r\n\r\n  第二段\n\t续行' })
+    const day = toPlainText([multiline])
+    const tag = toPlainTextByTag([multiline])
+    expect(day).toBe('2026-05-06\n10:00 第一段\r\n\r\n  第二段\n\t续行\n')
+    expect(tag).toBe('无标签\n2026-05-06 ' + day.slice('2026-05-06\n'.length))
+    const body = '第一段\r\n\r\n 第二段\n\t续行\n'
+    expect(toMarkdown([multiline])).toBe('# 工作记录\n\n## 2026-05-06\n\n- 10:00 ' + body)
+    expect(toMarkdownByTag([multiline])).toBe('# 工作记录\n\n## 无标签\n\n- 2026-05-06 10:00 ' + body)
+  })
+
+  it('小节末条正文带换行时，节间仍只空一行，文件末尾只换行一次', () => {
+    const tagged = entry({ id: 'tagged', text: '完成 #api\r\n\r\n', tags: ['api'] })
+    const untagged = entry({ id: 'untagged', text: '第一行\n  第二行\n' })
+    expect(toPlainText([untagged])).toBe('2026-05-06\n10:00 第一行\n  第二行\n\n')
+    expect(toPlainTextByTag([tagged, untagged])).toBe([
+      '#api',
+      '2026-05-06 10:00 完成 #api', '',
+      '无标签',
+      '2026-05-06 10:00 第一行\n  第二行', '',
+    ].join('\n'))
+  })
+
+  it('筛选只导出传入的子集，沿用自选日期和排除关键词说明，多标签记录只计一条', () => {
+    const filters: SearchFilters = {
+      query: '项目', excludeQuery: '回归', tag: '移动',
+      customRange: { start: '2026-03-07', end: '2026-03-08' },
+    }
+    const outside = entry({
+      id: 'outside', text: '项目计划 #移动', tags: ['移动'], createdAt: new Date(2026, 2, 6, 23, 59).getTime(),
+    })
+    const filtered = applyFilters([outside, shared, later, note], filters)
+    const description = '筛选：关键词 "项目" · 排除：回归 · #移动 · 2026-03-07 ~ 2026-03-08 · 共 1 条'
+    expect(toFilteredMarkdown(filtered, filters).split('\n')[1]).toBe(description)
+    expect(toFilteredPlainText(filtered, filters).split('\n')[0]).toBe(description)
+    const markdown = toFilteredMarkdownByTag(filtered, filters)
+    const plain = toFilteredPlainTextByTag(filtered, filters)
+    expect(markdown).toBe(toMarkdownByTag([shared]).replace('# 工作记录', '# 工作记录（筛选结果）\n' + description))
+    expect(plain).toBe(description + '\n\n' + toPlainTextByTag([shared]))
+    expect(markdown).not.toContain('无标签')
+    expect(plain).not.toContain('无标签')
+  })
+
+  it('空输入与按天一致，Markdown 保留标题和筛选说明，纯文本为空', () => {
+    const filters = { query: '未命中', tag: null }
+    expect(groupByTag([])).toEqual([])
+    for (const format of [toMarkdown, toMarkdownByTag]) {
+      expect(format([])).toBe('# 工作记录\n')
+    }
+    for (const format of [toFilteredMarkdown, toFilteredMarkdownByTag]) {
+      expect(format([], filters)).toBe('# 工作记录（筛选结果）\n筛选：关键词 "未命中" · 共 0 条\n')
+    }
+    expect(toPlainTextByTag([])).toBe('')
+    expect(toFilteredPlainTextByTag([], filters)).toBe('')
   })
 })
