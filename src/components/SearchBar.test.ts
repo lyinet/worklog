@@ -6,14 +6,15 @@ import { SearchBar, searchCopyLabel } from './SearchBar'
 
 function renderSearchBar(filters: SearchFilters) {
   const time = new Date(2026, 2, 2, 10).getTime()
-  const entries = ['完成联调', '上线'].map((text, i) => ({
-    id: String(i), text, tags: [], createdAt: time, updatedAt: time,
-  }))
+  const entries = [
+    { id: '0', text: '完成联调', tags: [], createdAt: time, updatedAt: time },
+    { id: '1', text: '上线 #发布', tags: ['发布'], createdAt: time, updatedAt: time },
+  ]
   return renderToStaticMarkup(createElement(SearchBar, {
     inputRef: null,
     filters,
     entries: applyFilters(entries, filters),
-    tags: [],
+    tags: [{ tag: '发布', count: 1 }],
     totalCount: entries.length,
     hasActiveFilter: hasActiveFilters(filters),
     onChange: () => {},
@@ -28,6 +29,27 @@ function copyButton(html: string) {
 }
 
 describe('SearchBar', () => {
+  it('无标签按钮默认未选中', () => {
+    const html = renderSearchBar({ query: '', tag: null })
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>无标签<\/button>/)
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>全部标签<\/button>/)
+  })
+
+  it('只开启无标签时按钮选中，显示命中数和清空按钮', () => {
+    const html = renderSearchBar({ query: '', tag: null, untaggedOnly: true })
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>无标签<\/button>/)
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>全部标签<\/button>/)
+    expect(html).toContain('找到 1 条')
+    expect(html).toContain('aria-label="清空全部筛选"')
+  })
+
+  it('旧筛选同时包含具体标签和无标签时，只按下无标签', () => {
+    const html = renderSearchBar({ query: '', tag: '发布', untaggedOnly: true })
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>无标签<\/button>/)
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>全部标签<\/button>/)
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>#发布<span/)
+  })
+
   it('没有命中时显示 0 条且原生禁用复制结果', () => {
     const html = renderSearchBar({ query: '未命中', tag: null })
     expect(html).toContain('找到 0 条')

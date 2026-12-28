@@ -11,6 +11,18 @@ export interface SearchFilters {
   /** 本地日历日 YYYY-MM-DD。只有 undefined 表示未筛选，非法值无匹配。 */
   dayKey?: string
   pinnedOnly?: boolean
+  untaggedOnly?: boolean
+}
+
+export function mergeSearchFilters(
+  current: SearchFilters,
+  changes: Partial<SearchFilters>,
+): SearchFilters {
+  const next = { ...current, ...changes }
+  // 同一次更新同时指定无标签和具体标签时，无标签优先。
+  if (changes.untaggedOnly) next.tag = null
+  else if (changes.tag) next.untaggedOnly = false
+  return next
 }
 
 export function getSearchDateRangeStart(range: SearchDateRange, now = Date.now()): number | null {
@@ -41,9 +53,15 @@ export function hasActiveFilters({
   dateRange = 'all',
   dayKey: exactDay,
   pinnedOnly = false,
+  untaggedOnly = false,
 }: SearchFilters): boolean {
   return (
-    pinnedOnly || query.trim().length > 0 || Boolean(tag) || dateRange !== 'all' || exactDay !== undefined
+    pinnedOnly ||
+    untaggedOnly ||
+    query.trim().length > 0 ||
+    Boolean(tag) ||
+    dateRange !== 'all' ||
+    exactDay !== undefined
   )
 }
 
@@ -69,7 +87,7 @@ export function applyFilters(
   entries: readonly Entry[],
   filters: SearchFilters & { now?: number },
 ): Entry[] {
-  const { query, tag, dateRange = 'all', dayKey: exactDay, pinnedOnly = false, now } = filters
+  const { query, tag, dateRange = 'all', dayKey: exactDay, pinnedOnly, untaggedOnly, now } = filters
   // 直接比对本地日键，不解析输入，避免不存在的日期被自动顺延到下月。
   if (exactDay !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(exactDay)) return []
   const start = getSearchDateRangeStart(dateRange, now)
@@ -78,7 +96,7 @@ export function applyFilters(
       (!pinnedOnly || isEntryPinned(e)) &&
       createdSince(e, start) &&
       (exactDay === undefined || dayKey(e.createdAt) === exactDay) &&
-      (!tag || e.tags.includes(tag)) &&
+      (untaggedOnly ? e.tags.length === 0 : !tag || e.tags.includes(tag)) &&
       matchesQuery(e, query),
   )
 }

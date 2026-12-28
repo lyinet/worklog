@@ -175,13 +175,14 @@ export function formatSearchResultsMarkdown(
 
   const lines: string[] = []
   if (filters) {
-    const { query, tag, dateRange = 'all', dayKey: exactDay, pinnedOnly } = filters
+    const { query, tag, dateRange = 'all', dayKey: exactDay, pinnedOnly, untaggedOnly } = filters
     const conditions: string[] = []
     if (query.trim()) conditions.push('关键词 ' + JSON.stringify(query.trim()))
-    if (tag) conditions.push('#' + tag)
+    if (tag && !untaggedOnly) conditions.push('#' + tag)
     if (dateRange !== 'all') conditions.push(RANGE_LABELS[dateRange])
     if (exactDay !== undefined) conditions.push(exactDay)
     if (pinnedOnly) conditions.push('仅看置顶')
+    if (untaggedOnly) conditions.push('无标签')
     if (conditions.length) {
       lines.push(`筛选：${conditions.join(' · ')} · 共 ${entries.length} 条`, '')
     }

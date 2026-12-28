@@ -5,6 +5,7 @@ import {
   hasActiveFilters,
   matchesDateRange,
   matchesQuery,
+  mergeSearchFilters,
   type SearchDateRange,
 } from './search'
 import type { Entry } from './types'
@@ -82,6 +83,44 @@ describe('getSearchDateRangeStart / matchesDateRange', () => {
   })
 })
 
+describe('mergeSearchFilters', () => {
+  const empty = { query: '', tag: null, dateRange: 'all', pinnedOnly: false, untaggedOnly: false } as const
+  const tagged = Object.freeze({ query: '联调', tag: 'api', pinnedOnly: true })
+  const untagged = Object.freeze({ ...tagged, tag: null, untaggedOnly: true })
+
+  it('打开无标签会清除具体标签，关闭时不恢复旧标签', () => {
+    const next = mergeSearchFilters(tagged, Object.freeze({ untaggedOnly: true }))
+    expect(next).toEqual(untagged)
+    expect(mergeSearchFilters(next, { untaggedOnly: false })).toEqual({
+      ...untagged, untaggedOnly: false,
+    })
+  })
+
+  it('选中具体标签会关闭无标签，保留其余筛选', () => {
+    expect(mergeSearchFilters(untagged, { tag: 'api' })).toEqual({ ...tagged, untaggedOnly: false })
+  })
+
+  it('统计面板从空筛选钻取标签时只启用目标标签', () => {
+    expect(mergeSearchFilters(empty, { tag: 'api' })).toEqual({ ...empty, tag: 'api' })
+  })
+
+  it('清空后关闭无标签，所有筛选都不生效', () => {
+    const cleared = mergeSearchFilters({ ...untagged, dateRange: 'today' }, empty)
+    expect(cleared.untaggedOnly).toBe(false)
+    expect(hasActiveFilters(cleared)).toBe(false)
+  })
+
+  it('清除标签不会关闭无标签，其他字段正常更新', () => {
+    expect(mergeSearchFilters(untagged, { tag: null, query: '部署' })).toEqual({
+      ...untagged, query: '部署',
+    })
+  })
+
+  it('同一次更新有冲突时无标签优先', () => {
+    expect(mergeSearchFilters(tagged, { tag: 'bug', untaggedOnly: true })).toEqual(untagged)
+  })
+})
+
 describe('applyFilters', () => {
   const now = new Date(2026, 4, 6, 12).getTime()
   const midnight = new Date(2026, 4, 6).getTime()
@@ -96,6 +135,41 @@ describe('applyFilters', () => {
     older,
   ]
   const filters = { query: '登录', tag: 'api' }
+
+  it('无标签只保留 tags 为空的记录，关闭或省略时保持原结果', () => {
+    const a = entry('a1', now, '联调')
+    const b = entry('b1', midnight, '部署')
+    const list = [first, a, second, b]
+    const empty = { query: '', tag: null }
+    expect(applyFilters(list, { ...empty, untaggedOnly: true })).toEqual([a, b])
+    expect(applyFilters(list, { ...empty, untaggedOnly: false })).toEqual(list)
+    expect(applyFilters(list, empty)).toEqual(list)
+  })
+
+  it('旧筛选同时包含具体标签和无标签时，忽略具体标签', () => {
+    const untagged = entry('untagged', now, '登录联调')
+    expect(applyFilters([first, untagged], { ...filters, untaggedOnly: true })).toEqual([untagged])
+  })
+
+  it('无标签与关键词、时间范围、精确日和置顶取交集', () => {
+    const match = { ...entry('match', midnight, '登录联调'), pinned: true }
+    const list = [
+      match,
+      { ...first, pinned: true },
+      { ...entry('other', now, '部署'), pinned: true },
+      { ...entry('yesterday', midnight - 1, '登录联调'), pinned: true },
+      entry('unpinned', now, '登录联调'),
+    ]
+    const exact = {
+      query: '登录', tag: null, untaggedOnly: true, pinnedOnly: true,
+      dayKey: '2026-05-06', dateRange: 'thisWeek', now,
+    } as const
+    expect(applyFilters(list, exact)).toEqual([match])
+    expect(applyFilters(list, { ...exact, query: '登录修复' })).toEqual([])
+    const yesterday = { ...exact, dayKey: '2026-05-05' }
+    expect(applyFilters(list, yesterday).map((e) => e.id)).toEqual(['yesterday'])
+    expect(applyFilters(list, { ...yesterday, dateRange: 'today' })).toEqual([])
+  })
 
   it('精确日按本地创建时间筛选，包含午夜和当天最后一毫秒', () => {
     const nextDay = new Date(2026, 4, 7).getTime()
@@ -217,6 +291,8 @@ describe('hasActiveFilters', () => {
     [{ query: '', tag: null }, false],
     [{ query: ' ', tag: null, pinnedOnly: false }, false],
     [{ query: '', tag: '', pinnedOnly: false }, false],
+    [{ query: '', tag: null, untaggedOnly: false }, false],
+    [{ query: '', tag: null, untaggedOnly: true }, true],
     [{ query: '', tag: null, pinnedOnly: true }, true],
     [{ query: '', tag: null, dateRange: 'all', pinnedOnly: true }, true],
     [{ query: '', tag: 'api', pinnedOnly: false }, true],

@@ -427,6 +427,28 @@ describe('formatSearchResultsMarkdown', () => {
   })
 
   it.each([
+    [false, '无标签'],
+    [true, '仅看置顶 · 无标签'],
+  ] as const)('筛选说明包含无标签，和仅看置顶相邻且顺序固定（置顶筛选 %s）', (pinnedOnly, label) => {
+    const entries = [{ ...entry('联调', '2026-12-03T09:15:00'), pinned: true }]
+    const filters = { query: '', tag: null, pinnedOnly, untaggedOnly: true }
+    expect(formatSearchResultsMarkdown(entries, filters)).toBe(
+      `筛选：${label} · 共 1 条\n\n## 2026-12-03\n\n- 09:15 联调\n`,
+    )
+  })
+
+  it('依次说明关键词、日期、仅看置顶和无标签，忽略残留的具体标签', () => {
+    const entries = [{ ...entry('完成联调', '2026-12-03T09:15:00'), pinned: true }]
+    const filters = {
+      query: '联调', tag: 'api', dayKey: '2026-12-03', pinnedOnly: true, untaggedOnly: true,
+    }
+    expect(formatSearchResultsMarkdown(entries, filters)).toBe([
+      '筛选：关键词 "联调" · 2026-12-03 · 仅看置顶 · 无标签 · 共 1 条', '',
+      '## 2026-12-03', '', '- 09:15 完成联调', '',
+    ].join('\n'))
+  })
+
+  it.each([
     ['today', '今天'], ['thisWeek', '本周'], ['thisMonth', '本月'],
   ] as const)('说明 %s 时间范围，不按当前时间重新筛选', (dateRange, label) => {
     const entries = [entry('记录', '2026-12-01T09:15:00')]

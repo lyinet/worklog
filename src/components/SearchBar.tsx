@@ -49,7 +49,9 @@ export function SearchBar({
   hasActiveFilter,
   onClearFilters,
 }: SearchBarProps) {
-  const { query, tag: activeTag, dateRange = 'all', dayKey, pinnedOnly = false } = filters
+  const { query, dateRange = 'all', dayKey, pinnedOnly = false, untaggedOnly = false } = filters
+  // null 对应「全部标签」，无标签模式下这一组按钮都不选中。
+  const activeTag = untaggedOnly ? undefined : filters.tag
   const { copy, feedback } = useCopyFeedback(1800)
   // 切回相同条件也不复用之前的反馈，包括迟到的剪贴板写入结果。
   const copyKey = useMemo(() => Symbol(), [entries, filters])
@@ -99,8 +101,8 @@ export function SearchBar({
           {copyLabel === '复制结果' ? '' : copyLabel}
         </span>
       </div>
-      <div className="mt-2 flex max-w-sm gap-1.5">
-        <div role="group" aria-label="按时间筛选" className="grid flex-1 grid-cols-4 gap-1.5">
+      <div className="no-scrollbar mt-2 flex max-w-sm gap-1.5 overflow-x-auto">
+        <div role="group" aria-label="按时间筛选" className="grid min-w-max flex-1 grid-cols-4 gap-1.5">
           {DATE_RANGES.map(([range, label]) => {
             const active = dayKey === undefined && dateRange === range
             return (
@@ -123,6 +125,14 @@ export function SearchBar({
           className={chipClass(pinnedOnly)}
         >
           仅看置顶
+        </button>
+        <button
+          type="button"
+          aria-pressed={untaggedOnly}
+          onClick={() => onChange({ untaggedOnly: !untaggedOnly })}
+          className={chipClass(untaggedOnly)}
+        >
+          无标签
         </button>
       </div>
       {(dayKey !== undefined || tags.length > 0) && (

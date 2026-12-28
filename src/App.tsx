@@ -7,7 +7,7 @@ import { Timeline } from './components/Timeline'
 import { TopBar } from './components/TopBar'
 import { UndoBar } from './components/UndoBar'
 import { groupByDay } from './domain/grouping'
-import { applyFilters, hasActiveFilters, type SearchFilters } from './domain/search'
+import { applyFilters, hasActiveFilters, mergeSearchFilters, type SearchFilters } from './domain/search'
 import { computeStats, summarize } from './domain/stats'
 import { activeTagAfterRename } from './domain/tagManage'
 import { rankTagSuggestions } from './domain/tagSuggest'
@@ -17,7 +17,13 @@ import { useSnippets } from './state/useSnippets'
 import { createStore } from './storage/idb'
 import { MemoryStore } from './storage/types'
 
-const EMPTY_FILTERS: SearchFilters = { query: '', tag: null, dateRange: 'all', pinnedOnly: false }
+const EMPTY_FILTERS: SearchFilters = {
+  query: '',
+  tag: null,
+  dateRange: 'all',
+  pinnedOnly: false,
+  untaggedOnly: false,
+}
 
 /** 原生壳里手动拉起软键盘；浏览器里什么都不做。 */
 async function showNativeKeyboard(): Promise<void> {
@@ -97,7 +103,7 @@ export default function App() {
   const hasFilter = hasActiveFilters(filters)
 
   function updateFilters(changes: Partial<SearchFilters>) {
-    setFilters((current) => ({ ...current, ...changes }))
+    setFilters((current) => mergeSearchFilters(current, changes))
   }
 
   function clearFilters() {
@@ -197,7 +203,9 @@ export default function App() {
         onImportBackup={importBackup}
         onRenameTag={async (source, target) => {
           const result = await renameTag(source, target)
-          setFilters((current) => ({ ...current, tag: activeTagAfterRename(current.tag, result) }))
+          setFilters((current) =>
+            mergeSearchFilters(current, { tag: activeTagAfterRename(current.tag, result) }),
+          )
           return result
         }}
         onAddSnippet={snippets.add}
@@ -210,7 +218,7 @@ export default function App() {
         <StatsSheet
           stats={stats}
           onSearch={(target) => {
-            setFilters({ ...EMPTY_FILTERS, ...target })
+            setFilters(mergeSearchFilters(EMPTY_FILTERS, target))
             setStatsOpen(false)
             setSearching(true)
             requestAnimationFrame(() => searchInputRef.current?.focus())
