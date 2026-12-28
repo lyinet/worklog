@@ -4,7 +4,7 @@ import { stripTags } from '../domain/tags'
 import { filterPresetFields, type FilterPreset } from './filterPresets'
 import { snippetFields, type Snippet } from './snippets'
 import type { SearchFilters } from './search'
-import { describeSearchFilters } from './summary'
+import { describeSearchFilters, formatSearchResultsPlainText } from './summary'
 
 function markdownBody(entries: readonly Entry[]): string[] {
   const byDay = new Map<string, Entry[]>()
@@ -44,6 +44,14 @@ export function toFilteredMarkdown(entries: readonly Entry[], filters: SearchFil
     '',
     ...markdownBody(entries),
   ].join('\n').trimEnd() + '\n'
+}
+
+export function toPlainText(entries: readonly Entry[]): string {
+  return formatSearchResultsPlainText(entries)
+}
+
+export function toFilteredPlainText(entries: readonly Entry[], filters: SearchFilters): string {
+  return formatSearchResultsPlainText(entries, filters)
 }
 
 export function toJSON(

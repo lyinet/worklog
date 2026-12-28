@@ -3,7 +3,13 @@ import type { Entry } from '../domain/types'
 import type { FilterPreset } from '../domain/filterPresets'
 import type { Snippet } from '../domain/snippets'
 import { EMPTY_FILTERS, hasActiveFilters, type SearchFilters } from '../domain/search'
-import { toFilteredMarkdown, toJSON, toMarkdown } from '../domain/export'
+import {
+  toFilteredMarkdown,
+  toFilteredPlainText,
+  toJSON,
+  toMarkdown,
+  toPlainText,
+} from '../domain/export'
 import type { BackupImportSummary } from '../state/importBackup'
 import { CLEAR_UNDO_WINDOW_MS, type UseEntries } from '../state/useEntries'
 import type { ImportFeedback } from '../state/useImportUndo'
@@ -93,6 +99,29 @@ export function markdownFilename(filtered: boolean, date = new Date()): string {
 
 export function jsonBackupFilename(filtered: boolean, date = new Date()): string {
   return `worklog-${filtered ? '筛选-' : ''}${minuteStamp(date)}.json`
+}
+
+export function plainTextFilename(filtered: boolean, date = new Date()): string {
+  return `worklog-${filtered ? '筛选-' : ''}${minuteStamp(date)}.txt`
+}
+
+interface PlainTextDownloadOptions {
+  entries: readonly Entry[]
+  filtered: readonly Entry[]
+  filters: SearchFilters
+  date?: Date
+}
+
+export function plainTextDownload(
+  filteredOnly: boolean,
+  { entries, filtered, filters, date = new Date() }: PlainTextDownloadOptions,
+): { filename: string; content: string } {
+  return {
+    filename: plainTextFilename(filteredOnly, date),
+    content: filteredOnly
+      ? toFilteredPlainText(filtered, filters)
+      : toPlainText(entries),
+  }
 }
 
 interface JSONBackupDownloadOptions {
@@ -215,6 +244,12 @@ export function MenuSheet({
     onClose()
   }
 
+  function downloadPlainText(filteredOnly: boolean) {
+    const { filename, content } = plainTextDownload(filteredOnly, { entries, filtered, filters })
+    downloadFile(filename, content, 'text/plain')
+    onClose()
+  }
+
   function downloadJSON(filteredOnly: boolean) {
     const { filename, content } = jsonBackupDownload(filteredOnly, {
       entries,
@@ -322,14 +357,51 @@ export function MenuSheet({
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              onClick={() => downloadMarkdown(false)}
-              className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
-            >
-              导出 Markdown
-              <span className="text-[12px] text-[#5d5d64]">按天分组</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => downloadMarkdown(false)}
+                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+              >
+                导出 Markdown
+                <span className="text-[12px] text-[#5d5d64]">按天分组</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadPlainText(false)}
+                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+              >
+                导出纯文本
+                <span className="text-[12px] text-[#5d5d64]">按天分组</span>
+              </button>
+            </>
+          )}
+
+          {hasFilter && (
+            <>
+              <p className="px-1 pt-1 text-[13px] text-[#a1a1a8]">导出纯文本</p>
+              <button
+                type="button"
+                disabled={!filtered.length}
+                aria-label={filtered.length
+                  ? `导出当前筛选结果的纯文本，共 ${filtered.length} 条`
+                  : '当前筛选没有匹配记录，无法导出纯文本'}
+                onClick={() => downloadPlainText(true)}
+                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                当前筛选结果（{filtered.length} 条）
+                <span className="text-[12px] text-[#5d5d64]">按天分组</span>
+              </button>
+              <button
+                type="button"
+                aria-label="导出全部记录的纯文本"
+                onClick={() => downloadPlainText(false)}
+                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+              >
+                全部记录
+                <span className="text-[12px] text-[#5d5d64]">按天分组</span>
+              </button>
+            </>
           )}
 
           <button

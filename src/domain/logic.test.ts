@@ -2,8 +2,13 @@ import { describe, expect, it } from 'vitest'
 import type { Entry } from './types'
 import { applyFilters, filterByTag, matchesQuery, type SearchFilters } from './search'
 import { summarize } from './stats'
-import { toFilteredMarkdown, toMarkdown } from './export'
-import { formatSearchResultsMarkdown } from './summary'
+import {
+  toFilteredMarkdown,
+  toFilteredPlainText,
+  toMarkdown,
+  toPlainText,
+} from './export'
+import { formatSearchResultsMarkdown, formatSearchResultsPlainText } from './summary'
 
 function entry(partial: Partial<Entry> & Pick<Entry, 'id' | 'text'>): Entry {
   const at = partial.createdAt ?? new Date(2026, 4, 6, 10, 0).getTime()
@@ -188,6 +193,60 @@ describe('toFilteredMarkdown', () => {
       '# 工作记录（筛选结果）',
       '筛选：关键词 "未命中" · 共 0 条',
       '',
+    ].join('\n'))
+  })
+})
+
+describe('toPlainText and toFilteredPlainText', () => {
+  it('全部记录沿用纯文本搜索结果格式并按天、时间倒序排列', () => {
+    const entries = [
+      entry({ id: 'early', text: '早记录', createdAt: new Date(2026, 4, 6, 9).getTime() }),
+      entry({ id: 'previous', text: '前一天', createdAt: new Date(2026, 4, 5, 18).getTime() }),
+      entry({
+        id: 'late',
+        text: '晚记录 #标签\n  第二行',
+        tags: ['标签'],
+        createdAt: new Date(2026, 4, 6, 17).getTime(),
+      }),
+    ]
+    const original = entries.map((item) => item.id)
+    expect(toPlainText(entries)).toBe(formatSearchResultsPlainText(entries))
+    expect(toPlainText(entries)).toBe([
+      '2026-05-06',
+      '17:00 晚记录 #标签\n  第二行',
+      '09:00 早记录', '',
+      '2026-05-05',
+      '18:00 前一天', '',
+    ].join('\n'))
+    expect(toPlainText(entries)).not.toMatch(/^##? /m)
+    expect(toPlainText(entries)).not.toMatch(/^- /m)
+    expect(entries.map((item) => item.id)).toEqual(original)
+  })
+
+  it('筛选导出保留筛选说明和多行正文原文', () => {
+    const filters: SearchFilters = { query: '联调', tag: null }
+    const entries = [entry({ id: 'filtered', text: '首行\r\n  第二行', createdAt: new Date(2026, 4, 6, 10).getTime() })]
+    expect(toFilteredPlainText(entries, filters)).toBe(formatSearchResultsPlainText(entries, filters))
+    expect(toFilteredPlainText(entries, filters)).toBe([
+      '筛选：关键词 "联调" · 共 1 条', '',
+      '2026-05-06',
+      '10:00 首行\r\n  第二行', '',
+    ].join('\n'))
+  })
+
+  it('空数组返回空字符串', () => {
+    expect(toPlainText([])).toBe('')
+    expect(toFilteredPlainText([], { query: '未命中', tag: null })).toBe('')
+  })
+
+  it('纯空白正文保留原空白和提示，筛选说明保留上月', () => {
+    const filters: SearchFilters = { query: '', tag: null, dateRange: 'lastMonth' }
+    expect(toFilteredPlainText([
+      entry({ id: 'blank', text: '\r\n \t', createdAt: new Date(2026, 4, 6, 10).getTime() }),
+    ], filters)).toBe([
+      '筛选：上月 · 共 1 条', '',
+      '2026-05-06',
+      '10:00 \r\n \t（无正文）', '',
     ].join('\n'))
   })
 })
