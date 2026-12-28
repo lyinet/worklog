@@ -4,6 +4,8 @@ import {
   addTagToEntry,
   batchUpdateTagInEntries,
   collectTags,
+  filterManagedTags,
+  normalizeManagedTagQuery,
   previewTagRename,
   removeTagFromEntry,
   renameTagInEntries,
@@ -32,6 +34,45 @@ describe('collectTags', () => {
   it('不把网址锚点或备份中已失效的标签索引列为可编辑标签', () => {
     expect(collectTags([])).toEqual([])
     expect(collectTags([{ ...entry('看 https://a.com/#api'), tags: ['api', '旧'] }])).toEqual([])
+  })
+})
+
+describe('filterManagedTags', () => {
+  const tags = [
+    { tag: '后端api联调', count: 3 },
+    { tag: 'ai', count: 2 },
+    { tag: 'api文档', count: 1 },
+  ]
+
+  it('按名称子串匹配并保持原有排序，不修改输入数组', () => {
+    expect(filterManagedTags(tags, ' API ')).toEqual([
+      { tag: '后端api联调', count: 3 },
+      { tag: 'api文档', count: 1 },
+    ])
+    expect(tags).toEqual([
+      { tag: '后端api联调', count: 3 },
+      { tag: 'ai', count: 2 },
+      { tag: 'api文档', count: 1 },
+    ])
+  })
+
+  it.each(['#AI', '＃AI', ' # AI ', ' ＃　Ai '])('忽略一个开头的井号并且不区分大小写 %j', (query) => {
+    expect(filterManagedTags(tags, query)).toEqual([{ tag: 'ai', count: 2 }])
+  })
+
+  it('只去掉一个前导井号', () => {
+    expect(filterManagedTags(tags, '##AI')).toEqual([])
+  })
+
+  it('查询为空或只有井号时返回全部标签', () => {
+    for (const query of ['', '   ', '#', ' ＃ ']) {
+      expect(normalizeManagedTagQuery(query)).toBe('')
+      expect(filterManagedTags(tags, query)).toEqual(tags)
+    }
+  })
+
+  it('没有匹配时返回空数组', () => {
+    expect(filterManagedTags(tags, '不存在')).toEqual([])
   })
 })
 

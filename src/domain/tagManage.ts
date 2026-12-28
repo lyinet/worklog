@@ -59,6 +59,16 @@ export function collectTags(entries: readonly Entry[]): TagCount[] {
     .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
 }
 
+export function normalizeManagedTagQuery(query: string): string {
+  return normalizeTag(query.trim().replace(/^[#＃]/u, ''))
+}
+
+export function filterManagedTags(tags: readonly TagCount[], query: string): TagCount[] {
+  const normalizedQuery = normalizeManagedTagQuery(query)
+  if (!normalizedQuery) return [...tags]
+  return tags.filter(({ tag }) => normalizeTag(tag).includes(normalizedQuery))
+}
+
 export function validateTagName(raw: string): { tag: string } | { error: string } {
   const name = raw.replace(/^#/, '')
   if (!name) return { error: '请输入标签名' }

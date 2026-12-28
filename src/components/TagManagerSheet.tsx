@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { collectTags, previewTagRename, type TagRenamePreview } from '../domain/tagManage'
+import {
+  collectTags,
+  filterManagedTags,
+  normalizeManagedTagQuery,
+  previewTagRename,
+  type TagRenamePreview,
+} from '../domain/tagManage'
 import type { Entry } from '../domain/types'
 
 export interface TagManagerSheetProps {
@@ -23,12 +29,16 @@ function actionText(plan: TagRenamePreview) {
 export function TagManagerSheet({ entries, onClose, onRenameTag }: TagManagerSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const listFocus = useRef<HTMLButtonElement>(null)
+  const queryInput = useRef<HTMLInputElement>(null)
   const submitting = useRef(false)
   const [view, setView] = useState<View>({ step: 'list' })
+  const [tagQuery, setTagQuery] = useState('')
   const tags = useMemo(() => collectTags(entries), [entries])
-  const focusTag = view.step === 'list' && tags.some(({ tag }) => tag === view.focusTag)
+  const visibleTags = useMemo(() => filterManagedTags(tags, tagQuery), [tags, tagQuery])
+  const hasQuery = tags.length > 0 && normalizeManagedTagQuery(tagQuery) !== ''
+  const focusTag = view.step === 'list' && view.focusTag && visibleTags.some(({ tag }) => tag === view.focusTag)
     ? view.focusTag
-    : tags[0]?.tag
+    : visibleTags[0]?.tag
   const saving = view.step === 'saving'
   // 确认前始终按最新记录预览。开始保存后，乐观更新会移除源标签，沿用已确认的摘要。
   const check = view.step === 'edit' || view.step === 'confirm'
@@ -51,6 +61,11 @@ export function TagManagerSheet({ entries, onClose, onRenameTag }: TagManagerShe
     if (view.step === 'list') listFocus.current?.focus()
   }, [view.step])
 
+  function clearQuery() {
+    setTagQuery('')
+    queryInput.current?.focus()
+  }
+
   function edit(sourceTag: string, input = '') {
     setView({ step: 'edit', sourceTag, input })
   }
@@ -62,6 +77,7 @@ export function TagManagerSheet({ entries, onClose, onRenameTag }: TagManagerShe
     setView({ step: 'saving', preview: plan })
     try {
       const result = await onRenameTag(plan.sourceTag, plan.targetTag)
+      setTagQuery('')
       setView({
         step: 'list',
         focusTag: result.targetTag,
@@ -104,7 +120,9 @@ export function TagManagerSheet({ entries, onClose, onRenameTag }: TagManagerShe
         <div className="mb-3 flex items-center justify-between px-1">
           <h2 id="tag-manager-title" className="text-[15px] font-semibold text-[#f2f2f4]">标签管理</h2>
           {view.step === 'list' && (
-            <span className="text-[13px] text-[#a1a1a8]">共 {tags.length} 个标签</span>
+            <span aria-live="polite" className="text-[13px] text-[#a1a1a8]">
+              {hasQuery ? `匹配 ${visibleTags.length} / ${tags.length} 个标签` : `共 ${tags.length} 个标签`}
+            </span>
           )}
         </div>
 
@@ -122,23 +140,63 @@ export function TagManagerSheet({ entries, onClose, onRenameTag }: TagManagerShe
               </div>
             ) : (
               <>
-                <p className="mb-2 px-1 text-[13px] text-[#a1a1a8]">选择要重命名或合并的标签</p>
-                <ul className="max-h-[54dvh] divide-y divide-[#232326] overflow-y-auto rounded-xl border border-[#232326]">
-                  {tags.map(({ tag, count }) => (
-                    <li key={tag}>
-                      <button
-                        type="button"
-                        ref={tag === focusTag ? listFocus : undefined}
-                        onClick={() => edit(tag)}
-                        className="flex w-full items-center gap-3 px-3 py-3 text-left active:bg-[#1b1b1f]"
-                      >
-                        <span className="flex-1 break-all text-[15px] text-[#7ee2a8]">#{tag}</span>
-                        <span className="text-[13px] tabular-nums text-[#a1a1a8]">{count} 条记录</span>
-                        <span aria-hidden="true" className="mr-1 size-2 rotate-45 border-t border-r border-[#8b8b90]" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                <div className="relative mb-3">
+                  <input
+                    ref={queryInput}
+                    type="text"
+                    aria-label="查找标签"
+                    value={tagQuery}
+                    placeholder="查找标签"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    onChange={(event) => setTagQuery(event.target.value)}
+                    className="w-full rounded-xl border border-[#2f2f34] bg-[#1b1b1f] py-2.5 pr-16 pl-3 text-[16px] text-[#f2f2f4] outline-none placeholder:text-[#8b8b90] focus:border-[#7ee2a8]"
+                  />
+                  {tagQuery && (
+                    <button
+                      type="button"
+                      aria-label="清除查找"
+                      onClick={clearQuery}
+                      className="absolute inset-y-0 right-1 px-2 text-[13px] text-[#c9c9ce]"
+                    >
+                      清除
+                    </button>
+                  )}
+                </div>
+                {visibleTags.length > 0 && (
+                  <p className="mb-2 px-1 text-[13px] text-[#a1a1a8]">选择要重命名或合并的标签</p>
+                )}
+                {visibleTags.length === 0 ? (
+                  <div className="rounded-xl border border-[#232326] py-10 text-center">
+                    <p className="text-[15px]">没有匹配的标签</p>
+                    <button
+                      type="button"
+                      ref={listFocus}
+                      onClick={clearQuery}
+                      className="mt-3 rounded-lg bg-[#1b1b1f] px-3 py-2 text-[13px] text-[#c9c9ce]"
+                    >
+                      清除查找
+                    </button>
+                  </div>
+                ) : (
+                  <ul className="max-h-[54dvh] divide-y divide-[#232326] overflow-y-auto rounded-xl border border-[#232326]">
+                    {visibleTags.map(({ tag, count }) => (
+                      <li key={tag}>
+                        <button
+                          type="button"
+                          ref={tag === focusTag ? listFocus : undefined}
+                          onClick={() => edit(tag)}
+                          className="flex w-full items-center gap-3 px-3 py-3 text-left active:bg-[#1b1b1f]"
+                        >
+                          <span className="flex-1 break-all text-[15px] text-[#7ee2a8]">#{tag}</span>
+                          <span className="text-[13px] tabular-nums text-[#a1a1a8]">{count} 条记录</span>
+                          <span aria-hidden="true" className="mr-1 size-2 rotate-45 border-t border-r border-[#8b8b90]" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </>
             )}
             <button
