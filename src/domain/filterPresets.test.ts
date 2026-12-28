@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MAX_FILTER_PRESETS,
+  MAX_FILTER_PRESET_NAME_LENGTH,
   areSearchFiltersEqual,
   createFilterPreset,
   deleteFilterPreset,
@@ -91,14 +92,28 @@ describe('filter presets', () => {
     const values = [preset('a', { query: 'a' }), preset('b', { query: 'b' }), preset('c', { query: 'c' })]
     const renamed = renameFilterPreset(values, 'b', '  常用  ')
     expect(renamed.presets[1]?.name).toBe('常用')
+    expect(renamed.presets.map(({ id }) => id)).toEqual(['a', 'b', 'c'])
+    expect(renameFilterPreset(values, 'b', '  b  ')).toMatchObject({ ok: true })
+    expect(renameFilterPreset(values, 'b', '新名称').presets.map(({ id }) => id)).toEqual(['a', 'b', 'c'])
+    expect(renameFilterPreset(values, 'b', '新名称').presets[1]?.name).toBe('新名称')
+    expect(renameFilterPreset(values, 'b', '新名称'.repeat(MAX_FILTER_PRESET_NAME_LENGTH)).presets[1]?.name)
+      .toHaveLength(MAX_FILTER_PRESET_NAME_LENGTH)
     expect(renameFilterPreset(renamed.presets, 'b', '常用').presets).toEqual(renamed.presets)
+    expect(renameFilterPreset(values, 'b', '   ').error).toBe('empty-name')
     expect(renameFilterPreset(renamed.presets, 'b', 'a').error).toBe('duplicate-name')
     expect(renameFilterPreset(values, 'missing', '新').error).toBe('not-found')
     expect(deleteFilterPreset(values, 'missing').presets).toEqual(values)
     expect(deleteFilterPreset(values, 'b').presets.map(({ id }) => id)).toEqual(['a', 'c'])
     expect(moveFilterPreset(values, 'c', 'up').map(({ id }) => id)).toEqual(['a', 'c', 'b'])
+    expect(moveFilterPreset(values, 'a', 'down').map(({ id }) => id)).toEqual(['b', 'a', 'c'])
+    expect(moveFilterPreset(values, 'b', 'up').map(({ id }) => id)).toEqual(['b', 'a', 'c'])
+    expect(moveFilterPreset(values, 'b', 'down').map(({ id }) => id)).toEqual(['a', 'c', 'b'])
     expect(moveFilterPreset(values, 'a', 'up')).toBe(values)
+    expect(moveFilterPreset(values, 'c', 'down')).toBe(values)
     expect(moveFilterPreset(values, 'missing', 'down')).toBe(values)
+    const single = [preset('single', { query: 'single' })]
+    expect(moveFilterPreset(single, 'single', 'up')).toBe(single)
+    expect(moveFilterPreset(single, 'single', 'down')).toBe(single)
   })
 
   it('标签重命名或合并后同步筛选并去重，未变化时保持引用', () => {

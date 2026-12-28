@@ -62,9 +62,10 @@ interface SearchBarProps {
   onApplyPreset?: (filter: SearchFilters) => void
   onSavePreset?: (name: string, filter: SearchFilters) => FilterPresetMutationResult
   onDeletePreset?: (id: string) => FilterPresetMutationResult
+  onManagePresets?: () => void
 }
 
-function presetErrorMessage(error: FilterPresetMutationResult['error']): string {
+export function presetErrorMessage(error: FilterPresetMutationResult['error']): string {
   switch (error) {
     case 'empty-name': return '请输入名称'
     case 'empty-filter': return '请先设置筛选'
@@ -90,6 +91,7 @@ export function SearchBar({
   onApplyPreset,
   onSavePreset,
   onDeletePreset,
+  onManagePresets,
 }: SearchBarProps) {
   const { query, dateRange = 'all', dayKey, pinnedOnly = false, untaggedOnly = false } = filters
   const selectedTags = selectedSearchTags(filters)
@@ -219,6 +221,16 @@ export function SearchBar({
       {hasPresetRow && (
         <div className="no-scrollbar mt-2 flex min-w-0 items-center gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="常用筛选">
           <span className="shrink-0 whitespace-nowrap text-[12px] text-[#7a7a80]">常用筛选</span>
+          {presets.length > 0 && onManagePresets && (
+            <button
+              type="button"
+              aria-label="管理常用筛选"
+              onClick={onManagePresets}
+              className={chipClass(false)}
+            >
+              管理
+            </button>
+          )}
           {presets.map((preset) => {
             const active = isPresetActive(preset, filters)
             return (

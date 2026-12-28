@@ -9,6 +9,7 @@ function renderSearchBar(
   filters: SearchFilters,
   tags = [{ tag: '发布', count: 1 }, { tag: '测试', count: 1 }],
   presets: readonly FilterPreset[] = [],
+  onManagePresets?: () => void,
 ) {
   const time = new Date(2026, 2, 2, 10).getTime()
   const entries = [
@@ -28,6 +29,7 @@ function renderSearchBar(
     onApplyPreset: () => {},
     onSavePreset: () => ({ ok: true, presets: [] }),
     onDeletePreset: () => ({ ok: true, presets: [] }),
+    onManagePresets,
   }))
 }
 
@@ -158,6 +160,14 @@ describe('SearchBar', () => {
     expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>联调<\/button>/)
   })
 
+  it('有预设时显示管理入口，空列表时不显示', () => {
+    const saved = normalizeFilterPreset({ id: 'saved', name: '联调', filter: { query: '联调', tag: null } })
+    expect(renderSearchBar({ query: '联调', tag: null }, undefined, [saved], vi.fn())).toContain('aria-label="管理常用筛选"')
+    expect(renderSearchBar({ query: '联调', tag: null }, undefined, [saved], undefined)).not.toContain('>管理<')
+    expect(renderSearchBar({ query: '联调', tag: null })).not.toContain('aria-label="管理常用筛选"')
+    expect(renderSearchBar({ query: '', tag: null })).not.toContain('>管理<')
+  })
+
   it('有有效筛选时显示保存当前筛选，没有预设且无筛选时不显示常用筛选行', () => {
     const active = renderSearchBar({ query: '联调', tag: null })
     expect(active).toContain('保存当前筛选')
@@ -175,6 +185,12 @@ describe('handlePresetNameKeyDown', () => {
     handlePresetNameKeyDown(event, cancel)
     expect(event.preventDefault).toHaveBeenCalledOnce()
     expect(event.stopPropagation).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledOnce()
+
+    const otherEvent = { key: 'Enter', preventDefault: vi.fn(), stopPropagation: vi.fn() }
+    handlePresetNameKeyDown(otherEvent, cancel)
+    expect(otherEvent.preventDefault).not.toHaveBeenCalled()
+    expect(otherEvent.stopPropagation).not.toHaveBeenCalled()
     expect(cancel).toHaveBeenCalledOnce()
   })
 })

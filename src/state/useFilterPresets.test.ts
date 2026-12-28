@@ -1,11 +1,26 @@
 import { createElement, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
+import type { FilterPreset } from '../domain/filterPresets'
 import { type SearchFilters } from '../domain/search'
 import { FILTER_PRESETS_STORAGE_KEY, loadFilterPresets, type FilterPresetStorage } from '../storage/filterPresets'
 import { useFilterPresets, type UseFilterPresets } from './useFilterPresets'
 
 const activeFilter: SearchFilters = { query: '联调', tag: null }
+
+function rawPreset(id: string, name: string): FilterPreset {
+  return { id, name, filter: { query: id, tag: null } }
+}
+
+function memoryStorage(initial: readonly FilterPreset[]) {
+  const values = new Map([[FILTER_PRESETS_STORAGE_KEY, JSON.stringify(initial)]])
+  const setItem = vi.fn((key: string, value: string) => values.set(key, value))
+  const storage: FilterPresetStorage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem,
+  }
+  return { storage, values, setItem }
+}
 
 function runMutation(
   storage: FilterPresetStorage,
@@ -86,6 +101,69 @@ describe('useFilterPresets', () => {
     const result = runMutation(storage, ({ create }) => create('联调', activeFilter))
     expect(result.outcome).toMatchObject({ ok: false, error: 'storage-failed', presets: [] })
     expect(result.current.presets).toEqual([])
+  })
+
+  it('rename 成功后写入存储，重新加载读回新名称', () => {
+    const { storage, values } = memoryStorage([rawPreset('a', '旧名称'), rawPreset('b', '第二项')])
+    const result = runMutation(storage, ({ rename }) => rename('a', ' 新名称 '))
+    expect(result.outcome).toMatchObject({ ok: true })
+    expect(values.get(FILTER_PRESETS_STORAGE_KEY)).toContain('"name":"新名称"')
+    expect(renderAfterReload(storage)).toBe('新名称,第二项')
+  })
+
+  it.each([
+    ['重名', '第二项', 'duplicate-name'],
+    ['空白', '   ', 'empty-name'],
+  ])('rename %s 失败时存储不变', (_label, name, error) => {
+    const initial = [rawPreset('a', '旧名称'), rawPreset('b', '第二项')]
+    const { storage, values, setItem } = memoryStorage(initial)
+    const raw = values.get(FILTER_PRESETS_STORAGE_KEY)
+    const result = runMutation(storage, ({ rename }) => rename('a', name))
+    expect(result.outcome).toMatchObject({ ok: false, error, presets: initial })
+    expect(setItem).not.toHaveBeenCalled()
+    expect(values.get(FILTER_PRESETS_STORAGE_KEY)).toBe(raw)
+  })
+
+  it('move 成功后写入存储，重新加载顺序一致', () => {
+    const { storage, values } = memoryStorage([rawPreset('a', '第一项'), rawPreset('b', '第二项'), rawPreset('c', '第三项')])
+    const result = runMutation(storage, ({ move }) => move('b', 'down'))
+    expect(result.outcome).toMatchObject({ ok: true })
+    expect(values.get(FILTER_PRESETS_STORAGE_KEY)).toMatch(/"id":"a".*"id":"c".*"id":"b"/)
+    expect(renderAfterReload(storage)).toBe('第一项,第三项,第二项')
+  })
+
+  it('move 在边界不写入', () => {
+    for (const [id, direction] of [['a', 'up'], ['c', 'down']] as const) {
+      const initial = [rawPreset('a', '第一项'), rawPreset('b', '第二项'), rawPreset('c', '第三项')]
+      const { storage, setItem } = memoryStorage(initial)
+      const result = runMutation(storage, ({ move }) => move(id, direction))
+      expect(result.outcome).toMatchObject({ ok: true, presets: initial })
+      expect(setItem).not.toHaveBeenCalled()
+    }
+  })
+
+  it('rename 写入失败返回 storage-failed 且内存不变', () => {
+    const initial = [rawPreset('a', '旧名称'), rawPreset('b', '第二项')]
+    const raw = JSON.stringify(initial)
+    const storage: FilterPresetStorage = {
+      getItem: () => raw,
+      setItem: () => { throw new Error('配额超限') },
+    }
+    const result = runMutation(storage, ({ rename }) => rename('a', '新名称'))
+    expect(result.outcome).toMatchObject({ ok: false, error: 'storage-failed', presets: initial })
+    expect(result.current.presets.map(({ name }) => name)).toEqual(['旧名称', '第二项'])
+  })
+
+  it('move 写入失败返回 storage-failed 且内存不变', () => {
+    const initial = [rawPreset('a', '第一项'), rawPreset('b', '第二项')]
+    const raw = JSON.stringify(initial)
+    const storage: FilterPresetStorage = {
+      getItem: () => raw,
+      setItem: () => { throw new Error('配额超限') },
+    }
+    const result = runMutation(storage, ({ move }) => move('a', 'down'))
+    expect(result.outcome).toMatchObject({ ok: false, error: 'storage-failed', presets: initial })
+    expect(result.current.presets.map(({ id }) => id)).toEqual(['a', 'b'])
   })
 
   it('删除写入失败时回滚内存和存储', () => {

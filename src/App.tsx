@@ -4,6 +4,7 @@ import { BatchTagBar, formatBatchPinFeedback } from './components/BatchTagBar'
 import { CaptureBar } from './components/CaptureBar'
 import { copyTextToClipboard } from './components/clipboard'
 import { scheduleEntryJump, shouldClearFiltersForJump } from './components/entryJump'
+import { FilterPresetManagerSheet } from './components/FilterPresetManagerSheet'
 import { KeptEntriesSheet } from './components/KeptEntriesSheet'
 import { MenuSheet, type MenuSheetHandle } from './components/MenuSheet'
 import { SearchBar } from './components/SearchBar'
@@ -106,6 +107,7 @@ export default function App() {
   const [filters, setFilters] = useState(EMPTY_FILTERS)
   const [duplicateId, setDuplicateId] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [filterPresetManagerOpen, setFilterPresetManagerOpen] = useState(false)
   const [keptEntryIds, setKeptEntryIds] = useState<string[] | null>(null)
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -345,6 +347,7 @@ export default function App() {
           onApplyPreset={(filter) => setFilters(filter)}
           onSavePreset={(name, filter) => filterPresets.create(name, filter)}
           onDeletePreset={filterPresets.remove}
+          onManagePresets={() => setFilterPresetManagerOpen(true)}
         />
       )}
 
@@ -498,6 +501,16 @@ export default function App() {
             openSearch()
           }}
           onClose={closeStats}
+        />
+      )}
+
+      {filterPresetManagerOpen && (
+        <FilterPresetManagerSheet
+          presets={filterPresets.presets}
+          onClose={() => setFilterPresetManagerOpen(false)}
+          onRename={filterPresets.rename}
+          onDelete={filterPresets.remove}
+          onMove={filterPresets.move}
         />
       )}
     </div>
