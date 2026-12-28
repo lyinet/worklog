@@ -18,7 +18,7 @@ function entry(id: string, changes: Partial<Entry> = {}): Entry {
   return { id, text: id, tags: [], createdAt: now, updatedAt: now, pinned: true, ...changes }
 }
 
-function renderTimeline(entries: Entry[]) {
+function renderTimeline(entries: Entry[], highlightQuery = '') {
   return renderToStaticMarkup(createElement(Timeline, {
     groups: groupByDay(entries, now),
     rankedTags: [],
@@ -27,6 +27,7 @@ function renderTimeline(entries: Entry[]) {
     onDelete: vi.fn(),
     onTagClick: vi.fn(),
     onTryRecord: vi.fn(),
+    highlightQuery,
   }))
 }
 
@@ -127,6 +128,12 @@ describe('时间线置顶区', () => {
     expect(strip).not.toContain('等待发布')
     expect(strip).toContain(`</button><button type="button" aria-label="取消置顶：${summary}"`)
     expect(html).toContain('等待发布')
+  })
+
+  it('置顶摘要有关键词时渲染 mark', () => {
+    const html = renderTimeline([entry('a', { text: '完成联调' })], '联调')
+    expect(pinnedSection(html)).toContain('<mark')
+    expect(pinnedSection(renderTimeline([entry('a', { text: '完成联调' })]))).not.toContain('<mark')
   })
 
   it.each([0, 3])('展开后筛选到 %i 条置顶，再清除筛选时默认收起', (count) => {

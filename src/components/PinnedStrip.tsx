@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import { splitHighlight } from '../domain/highlight'
 import { getPinnedEntries, pinnedStripView, pinnedSummary } from '../domain/pinnedStrip'
 import type { DayGroup, Entry } from '../domain/types'
 
@@ -6,6 +7,7 @@ interface PinnedStripProps {
   groups: readonly DayGroup<Entry>[]
   onJump: (id: string) => void
   onTogglePin: (id: string) => Promise<void>
+  highlightQuery?: string
 }
 
 const buttonStyle = 'min-h-11 rounded-lg active:bg-[#1c3026] focus-visible:outline-2 focus-visible:outline-[#7ee2a8]'
@@ -50,7 +52,7 @@ export function usePinnedStrip({ groups, onJump, onTogglePin }: PinnedStripProps
   }
 }
 
-export function PinnedStrip(props: PinnedStripProps) {
+export function PinnedStrip({ highlightQuery = '', ...props }: PinnedStripProps) {
   const { count, expanded, canExpand, hiddenCount, toggleExpanded, items } = usePinnedStrip(props)
   if (!count) return null
 
@@ -83,7 +85,20 @@ export function PinnedStrip(props: PinnedStripProps) {
                 className={`${buttonStyle} min-w-0 flex-1 text-left text-[14px] text-[#e6e6e8]`}
               >
                 <span className="sr-only">跳转到记录：</span>
-                <span className="block truncate">{summary}</span>
+                <span className="block truncate">
+                  {splitHighlight(summary, highlightQuery).map((part, index) =>
+                    part.match ? (
+                      <mark
+                        key={index}
+                        className="rounded-[2px] bg-[#f4bd63] px-0.5 text-[#211706] [font:inherit] [line-height:inherit]"
+                      >
+                        {part.text}
+                      </mark>
+                    ) : (
+                      part.text
+                    ),
+                  )}
+                </span>
               </button>
               <button
                 type="button"

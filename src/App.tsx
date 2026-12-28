@@ -105,6 +105,7 @@ export default function App() {
   const filtered = useMemo(() => applyFilters(entries, filters), [entries, filters])
   const groups = useMemo(() => groupByDay(filtered), [filtered])
   const hasFilter = hasActiveFilters(filters)
+  const highlightQuery = searching && filters.query.trim() ? filters.query : ''
 
   function updateFilters(changes: Partial<SearchFilters>) {
     setFilters((current) => mergeSearchFilters(current, changes))
@@ -179,6 +180,7 @@ export default function App() {
             onUpdate={update}
             onTogglePin={togglePin}
             onDelete={remove}
+            highlightQuery={highlightQuery}
             onTagClick={(tag) => {
               setSearching(true)
               updateFilters({ tag })

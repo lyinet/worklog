@@ -13,6 +13,7 @@ interface EntryRowProps {
   onTogglePin: (id: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
   onTagClick: (tag: string) => void
+  highlightQuery?: string
 }
 
 // textarea 的 value 和 selectionStart 都按单个换行符计，导入的 CRLF 也要对齐。
@@ -48,7 +49,15 @@ export function useEntryActions(entry: Entry, onUpdate: EntryRowProps['onUpdate'
   return { busy, runAction, save }
 }
 
-export function EntryRow({ entry, rankedTags, onUpdate, onTogglePin, onDelete, onTagClick }: EntryRowProps) {
+export function EntryRow({
+  entry,
+  rankedTags,
+  onUpdate,
+  onTogglePin,
+  onDelete,
+  onTagClick,
+  highlightQuery = '',
+}: EntryRowProps) {
   const [mode, setMode] = useState<'view' | 'edit' | 'delete'>('view')
   const [expanded, setExpanded] = useState(false)
   const { busy, runAction, save } = useEntryActions(entry, onUpdate, () => setMode('view'))
@@ -102,7 +111,7 @@ export function EntryRow({ entry, rankedTags, onUpdate, onTogglePin, onDelete, o
           )}
         </div>
         <div className="min-w-0 flex-1 py-3" onClick={() => setExpanded((v) => !v)}>
-          <RichText text={entry.text} onTagClick={onTagClick} />
+          <RichText text={entry.text} onTagClick={onTagClick} highlightQuery={highlightQuery} />
         </div>
         <button
           type="button"
