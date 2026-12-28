@@ -121,14 +121,14 @@ export function filterDayNoteRows(
   )
 }
 
-type DayNotePreview = { dayKey: string; preview: string }
-type DayNoteExportFilters = { range?: DayRange | null; query?: string }
+type DayNoteExportRow = { dayKey: string; preview: string; text?: string }
+type DayNoteExportOptions = { range?: DayRange | null; query?: string; preserveLineBreaks?: boolean }
 
 function formatDayNoteRows(
-  rows: readonly DayNotePreview[],
+  rows: readonly DayNoteExportRow[],
   title: string,
   prefix: string,
-  { range, query = '' }: DayNoteExportFilters = {},
+  { range, query = '', preserveLineBreaks = false }: DayNoteExportOptions = {},
 ): string {
   if (!rows.length) return ''
   const keyword = query.trim()
@@ -136,16 +136,23 @@ function formatDayNoteRows(
   if (range) filters.push(`范围：${range.start} ~ ${range.end}`)
   if (keyword) filters.push(`查找：${keyword}`)
   const description = filters.length ? `\n${filters.join('；')}` : ''
-  const lines = rows.map(({ dayKey, preview }) => `${prefix}${dayKey} ${preview}`)
+  // Markdown 续行与列表项内容对齐，空行也保留这两个空格。
+  const continuation = prefix ? '\n  ' : '\n'
+  const lines = rows.map(({ dayKey, preview, text }) => {
+    const content = preserveLineBreaks && text !== undefined
+      ? text.split(/\r\n|[\r\n\u2028\u2029]/).join(continuation)
+      : preview
+    return `${prefix}${dayKey} ${content}`
+  })
   return `${title}${description}\n\n${lines.join('\n')}\n`
 }
 
-export function dayNotesMarkdown(rows: readonly DayNotePreview[], filters?: DayNoteExportFilters): string {
-  return formatDayNoteRows(rows, '# 每日备注', '- ', filters)
+export function dayNotesMarkdown(rows: readonly DayNoteExportRow[], options?: DayNoteExportOptions): string {
+  return formatDayNoteRows(rows, '# 每日备注', '- ', options)
 }
 
-export function dayNotesPlainText(rows: readonly DayNotePreview[], filters?: DayNoteExportFilters): string {
-  return formatDayNoteRows(rows, '每日备注', '', filters)
+export function dayNotesPlainText(rows: readonly DayNoteExportRow[], options?: DayNoteExportOptions): string {
+  return formatDayNoteRows(rows, '每日备注', '', options)
 }
 
 export function dayNoteRowPlainText(row: { dayKey: string; text: string }): string {

@@ -743,10 +743,81 @@ describe('每日备注总览复制单条', () => {
 })
 
 describe('导出当前显示的每日备注', () => {
-  function exportButtons(html: string) {
-    const group = html.match(/<div[^>]*aria-label="复制或下载当前显示的备注"[^>]*>[\s\S]*?<\/div>/)?.[0]
-    return group?.match(/<button\b[^>]*>[^<]*<\/button>/g) ?? []
+  const preserveLineBreaks: Step = list => list.setPreserveLineBreaks(true)
+
+  function exportGroup(html: string) {
+    return html.match(/<div[^>]*aria-label="复制或下载当前显示的备注"[^>]*>[\s\S]*?<\/div>/)?.[0] ?? ''
   }
+
+  function exportButtons(html: string) {
+    return exportGroup(html).match(/<button\b[^>]*>[^<]*<\/button>/g) ?? []
+  }
+
+  it('保留换行默认关闭，重新打开总览恢复关闭，不读写存储', () => {
+    const storage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() }
+    vi.stubGlobal('localStorage', storage)
+    const props = sheetProps()
+    const initial = renderList(props)
+    expect(exportGroup(initial)).toMatch(/<input[^>]*type="checkbox"[^>]*>保留换行<\/label>/)
+    expect(exportGroup(initial)).not.toContain('checked=')
+    const enabled = renderList(props, preserveLineBreaks)
+    expect(exportGroup(enabled)).toMatch(/<input[^>]*type="checkbox"[^>]*checked=""[^>]*>保留换行<\/label>/)
+    expect(rows(enabled)).toEqual(rows(initial))
+    expect(renderList(props)).toBe(initial)
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    for (const method of Object.values(storage)) expect(method).not.toHaveBeenCalled()
+  })
+
+  it('打开后仍按预览查找，四个导出动作按当前顺序保留换行，复制这条仍用原文', async () => {
+    const props = sheetProps([
+      { day: '2026-12-24', text: '发布 验收准备', updatedAt: now },
+      { day: noteOnly, text: '发布 验收计划', updatedAt: now },
+      { day: '2026-12-27', text: '联调', updatedAt: now },
+      { day: today, text: '发布\r\n验收\n\n回归', updatedAt: now },
+    ])
+    const copied: string[] = []
+    vi.spyOn(clipboard, 'useCopyFeedback').mockReturnValue({
+      feedback: null, copy: async text => { copied.push(text) },
+    })
+    let list!: List
+    const html = renderList(props, preserveLineBreaks, ...customDates(noteOnly, today), search(' 发布 验收 '),
+      current => current.setOrder('oldest'), current => { list = current })
+    expect(rowDays(html)).toEqual([noteOnly, today])
+    expect(rows(html)[1]).toContain('>发布 验收 回归</span>')
+    await list.copyRow(list.rows[1]!)
+    for (const action of list.exportActions) {
+      await action.copy()
+      action.download()
+    }
+    const header = '每日备注\n范围：2026-12-25 ~ 2026-12-28；查找：发布 验收\n\n'
+    const markdown = '# ' + header + '- 2026-12-25 发布 验收计划\n- 2026-12-28 发布\n  验收\n  \n  回归\n'
+    const plain = header + '2026-12-25 发布 验收计划\n2026-12-28 发布\n验收\n\n回归\n'
+    expect(copied).toEqual(['2026-12-28\n发布\r\n验收\n\n回归', markdown, plain])
+    expect(props.onDownload.mock.calls).toEqual([[markdown, 'markdown'], [plain, 'plain']])
+  })
+
+  it('切换保留换行只清掉列表复制反馈，关回后仍导出单行预览', () => {
+    mockCopyFeedback(() => true)
+    const props = sheetProps()
+    const html = renderList(props, search('发布'), copyDay(today), preserveLineBreaks,
+      list => {
+        expect(list.rowFeedback).toEqual({ key: today, ok: true })
+        void list.exportActions[0]!.copy()
+      },
+      list => {
+        expect(list.exportActions[0]!.copyLabel).toBe('已复制')
+        list.setPreserveLineBreaks(false)
+      },
+      list => {
+        for (const action of list.exportActions) action.download()
+      })
+    expect(rows(html)[0]).toContain('已复制')
+    expect(exportButtons(html)[0]).toContain('>复制 Markdown</button>')
+    expect(props.onDownload.mock.calls).toEqual([
+      ['# 每日备注\n查找：发布\n\n- 2026-12-28 发布 验收\n', 'markdown'],
+      ['每日备注\n查找：发布\n\n2026-12-28 发布 验收\n', 'plain'],
+    ])
+  })
 
   it('单条复制和列表复制互不显示对方的反馈，交替点击也各自保留结果', () => {
     mockCopyFeedback(key => typeof key === 'symbol')
@@ -768,24 +839,30 @@ describe('导出当前显示的每日备注', () => {
     }
   })
 
-  it('390px 窄屏下四个按钮分两列，按钮可收缩，文案可换行', () => {
+  it('390px 下保留换行单独占一行，四个按钮分两列且文案不折行，更窄时允许换行', () => {
     const html = renderSheet()
-    expect(html).toMatch(/aria-label="复制或下载当前显示的备注"[^>]*grid min-w-0[^>]*grid-cols-2/)
+    const group = exportGroup(html)
+    expect(group).toMatch(/<div[^>]*grid min-w-0[^>]*grid-cols-2/)
+    expect(group).toMatch(/<label[^>]*col-span-2[^>]*min-w-0[^>]*><input[^>]*>保留换行<\/label><button/)
     const buttons = exportButtons(html)
     expect(buttons.map(button => button.match(/>([^<]*)<\/button>/)?.[1])).toEqual([
       '复制 Markdown', '复制纯文本', '下载 Markdown', '下载纯文本',
     ])
     for (const button of buttons) {
       expect(button).toContain('min-w-0')
-      expect(button).toContain('whitespace-normal')
-      expect(button).toContain('break-all')
+      expect(button).toContain('whitespace-nowrap')
+      expect(button).toContain('max-[360px]:whitespace-normal')
+      expect(button).toContain('max-[360px]:break-all')
       expect(button).not.toContain('disabled=""')
     }
   })
 
   it('没有备注或查找无匹配时全部禁用，重新匹配到只有备注的日期时全部可用', () => {
     const props = sheetProps()
-    for (const html of [renderSheet([]), renderList(props, search('无匹配'))]) {
+    for (const html of [
+      renderSheet([]), renderList(props, search('无匹配')),
+      renderList(sheetProps([]), preserveLineBreaks), renderList(props, search('无匹配'), preserveLineBreaks),
+    ]) {
       expect(rows(html)).toHaveLength(0)
       const buttons = exportButtons(html)
       expect(buttons).toHaveLength(4)

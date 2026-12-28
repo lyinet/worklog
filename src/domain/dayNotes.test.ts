@@ -150,6 +150,10 @@ describe('每日备注导出的筛选说明', () => {
     expect(plain).toBe('每日备注\n' + expected + '\n\n2026-11-15 出差上海 WorkLog\n')
     expect(plain).not.toContain('#')
     expect(plain).not.toContain('- ')
+    // 只传预览的旧调用没有原文，开启保留换行也应保留预览和筛选说明。
+    const options = { range, query, preserveLineBreaks: true }
+    expect(dayNotesMarkdown(rows, options)).toBe(markdown)
+    expect(dayNotesPlainText(rows, options)).toBe(plain)
   })
 
   it.each(['', ' \t\n　'])('全部日期且查找为 %j 时保留原格式', query => {
@@ -162,6 +166,57 @@ describe('每日备注导出的筛选说明', () => {
     const filters = { range: november, query: '北京' }
     expect(dayNotesMarkdown([], filters)).toBe('')
     expect(dayNotesPlainText([], filters)).toBe('')
+  })
+})
+
+describe('每日备注导出保留换行', () => {
+  const preserve = { preserveLineBreaks: true }
+  const filters = { range: { start: '2026-12-25', end: day }, query: ' 发布 ' }
+  const description = '范围：2026-12-25 ~ 2026-12-28；查找：发布'
+
+  it('不传选项或明确关闭时，连续换行仍压成一个空格，有无筛选都沿用单行格式', () => {
+    const rows = getDayNoteRows([{ ...local, text: '发布\r\n验收\n\n回归\r\u2028\u2029完成' }], [])
+    for (const options of [undefined, { preserveLineBreaks: false }]) {
+      expect(dayNotesMarkdown(rows, options)).toBe('# 每日备注\n\n- 2026-12-28 发布 验收 回归 完成\n')
+      expect(dayNotesPlainText(rows, options)).toBe('每日备注\n\n2026-12-28 发布 验收 回归 完成\n')
+    }
+    for (const options of [filters, { ...filters, preserveLineBreaks: false }]) {
+      expect(dayNotesMarkdown(rows, options)).toBe(`# 每日备注\n${description}\n\n- 2026-12-28 发布 验收 回归 完成\n`)
+      expect(dayNotesPlainText(rows, options)).toBe(`每日备注\n${description}\n\n2026-12-28 发布 验收 回归 完成\n`)
+    }
+  })
+
+  it('单行备注打开后仍保留原有空格，两种格式都与关闭时相同', () => {
+    const rows = getDayNoteRows([{ ...local, text: '发布  完成' }], [])
+    expect(dayNotesMarkdown(rows, preserve)).toBe(dayNotesMarkdown(rows))
+    expect(dayNotesPlainText(rows, preserve)).toBe(dayNotesPlainText(rows))
+  })
+
+  it.each(['\n', '\r\n', '\r', '\u2028', '\u2029'])('每个 %j 换一行，只有 Markdown 缩进续行和空行', separator => {
+    const text = ['发布', '验收', '', '回归'].join(separator)
+    const rows = getDayNoteRows([{ ...local, text }], [])
+    expect(dayNotesMarkdown(rows, preserve)).toBe('# 每日备注\n\n- 2026-12-28 发布\n  验收\n  \n  回归\n')
+    expect(dayNotesPlainText(rows, preserve)).toBe('每日备注\n\n2026-12-28 发布\n验收\n\n回归\n')
+  })
+
+  it('混合换行保留连续空行和原有缩进，筛选说明只写一次，下一天从行首开始', () => {
+    const rows = getDayNoteRows([
+      { ...local, text: '发布  \r\n\n\u2028  验收\r\t回归\u2029完成' },
+      { ...local, day: '2026-12-25', text: '发布计划' },
+    ], [])
+    const options = { ...filters, ...preserve }
+    expect(dayNotesMarkdown(rows, options)).toBe(
+      `# 每日备注\n${description}\n\n- 2026-12-28 发布  \n  \n  \n    验收\n  \t回归\n  完成\n- 2026-12-25 发布计划\n`,
+    )
+    expect(dayNotesPlainText(rows, options)).toBe(
+      `每日备注\n${description}\n\n2026-12-28 发布  \n\n\n  验收\n\t回归\n完成\n2026-12-25 发布计划\n`,
+    )
+  })
+
+  it('打开后空列表仍不导出标题和筛选说明', () => {
+    const options = { ...filters, ...preserve }
+    expect(dayNotesMarkdown([], options)).toBe('')
+    expect(dayNotesPlainText([], options)).toBe('')
   })
 })
 
