@@ -221,6 +221,66 @@ describe('每日备注导出保留换行', () => {
   })
 })
 
+describe('每日备注按备注分段导出', () => {
+  const range = { start: '2026-12-25', end: day }
+  const query = '  发布  '
+  const rows = [
+    { dayKey: day, preview: '发布 验收 回归', text: '发布\r\n验收\n\n回归' },
+    { dayKey: '2026-12-25', preview: '发布计划', text: '发布计划' },
+  ]
+
+  it('省略分段选项和显式关闭都沿用原来的单行或保留换行格式', () => {
+    for (const options of [
+      undefined, { separateByNote: false }, { preserveLineBreaks: false },
+      { preserveLineBreaks: false, separateByNote: false },
+    ]) {
+      expect(dayNotesMarkdown(rows, options)).toBe('# 每日备注\n\n- 2026-12-28 发布 验收 回归\n- 2026-12-25 发布计划\n')
+      expect(dayNotesPlainText(rows, options)).toBe('每日备注\n\n2026-12-28 发布 验收 回归\n2026-12-25 发布计划\n')
+    }
+    for (const options of [{ preserveLineBreaks: true }, { preserveLineBreaks: true, separateByNote: false }]) {
+      expect(dayNotesMarkdown(rows, options)).toBe('# 每日备注\n\n- 2026-12-28 发布\n  验收\n  \n  回归\n- 2026-12-25 发布计划\n')
+      expect(dayNotesPlainText(rows, options)).toBe('每日备注\n\n2026-12-28 发布\n验收\n\n回归\n2026-12-25 发布计划\n')
+    }
+  })
+
+  it.each([false, true])('保留换行为 %s 时都按传入顺序分段，保留原文空格和内部空行，只去掉段尾换行', preserveLineBreaks => {
+    const mixed = [
+      { dayKey: '2026-12-26', preview: '预览', text: '  开始  \r\n\t中间  一行 \r下一行\n\n\u2028末行  \u2029\r\n' },
+      rows[1]!,
+      { dayKey: day, preview: '预览', text: '发布\u2028验收\u2029回归\r\r\n\n' },
+    ]
+    const options = { separateByNote: true, preserveLineBreaks }
+    const expected = '每日备注\n\n2026-12-26\n  开始  \n\t中间  一行 \n下一行\n\n\n末行  \n\n' +
+      '2026-12-25\n发布计划\n\n2026-12-28\n发布\n验收\n回归\n'
+    expect(dayNotesMarkdown(mixed, options)).toBe('# ' + expected)
+    expect(dayNotesPlainText(mixed, options)).toBe(expected)
+  })
+
+  it('只有预览的旧行也能与带原文的行一起分段，末尾恰好一个换行', () => {
+    const legacy = [rows[0]!, { dayKey: '2026-12-25', preview: '  发布  计划  ' }]
+    const expected = '每日备注\n\n2026-12-28\n发布\n验收\n\n回归\n\n2026-12-25\n  发布  计划  \n'
+    expect(dayNotesMarkdown(legacy, { separateByNote: true })).toBe('# ' + expected)
+    expect(dayNotesPlainText(legacy, { separateByNote: true })).toBe(expected)
+  })
+
+  it.each([
+    { filters: { range }, description: '范围：2026-12-25 ~ 2026-12-28' },
+    { filters: { query }, description: '查找：发布' },
+    { filters: { range, query }, description: '范围：2026-12-25 ~ 2026-12-28；查找：发布' },
+  ])('分段时在标题下保留一行「$description」', ({ filters, description }) => {
+    const options = { ...filters, separateByNote: true }
+    const expected = '每日备注\n' + description + '\n\n2026-12-28\n发布\n验收\n\n回归\n\n2026-12-25\n发布计划\n'
+    expect(dayNotesMarkdown(rows, options)).toBe('# ' + expected)
+    expect(dayNotesPlainText(rows, options)).toBe(expected)
+  })
+
+  it('分段时空列表也不输出标题、说明或换行', () => {
+    const options = { separateByNote: true, preserveLineBreaks: true, range, query }
+    expect(dayNotesMarkdown([], options)).toBe('')
+    expect(dayNotesPlainText([], options)).toBe('')
+  })
+})
+
 describe('每日备注全文高亮', () => {
   it.each([
     { query: '甲', before: '', after: '\r\n\n乙\r\n丙' },

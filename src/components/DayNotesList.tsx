@@ -27,6 +27,8 @@ const exportFormats = [
 export type DayNotesDownloadFormat = (typeof exportFormats)[number]['format']
 
 const optionButtonClass = 'min-h-10 min-w-0 rounded-lg text-[13px] text-[#9a9aa2] focus-visible:outline-2 focus-visible:outline-[#7ee2a8] aria-pressed:bg-[#14201a] aria-pressed:text-[#7ee2a8] aria-pressed:inset-ring-1 aria-pressed:inset-ring-[#2f4a3c]'
+const exportOptionClass = 'flex min-h-9 min-w-0 items-center gap-2 text-[14px] text-[#e6e6e8] has-disabled:opacity-50'
+const exportCheckboxClass = 'size-4 shrink-0 accent-[#7ee2a8] focus-visible:outline-2 focus-visible:outline-[#7ee2a8]'
 const exportButtonClass = 'min-h-10 min-w-0 rounded-xl px-2 py-2 text-[14px] font-medium whitespace-nowrap max-[360px]:whitespace-normal max-[360px]:break-all focus-visible:outline-2 focus-visible:outline-[#7ee2a8] disabled:cursor-not-allowed disabled:opacity-40'
 const rowActionClass = 'h-10 shrink-0 rounded-lg px-2 text-[13px] whitespace-nowrap text-[#7ee2a8] active:bg-[#14201a] focus-visible:outline-2 focus-visible:outline-[#7ee2a8]'
 
@@ -100,13 +102,14 @@ export function useDayNotesList({
   const savedHidden = savedDay !== null && !rows.some(row => row.dayKey === savedDay) &&
     allRows.some(row => row.dayKey === savedDay)
   const [preserveLineBreaks, setPreserveLineBreaks] = useState(false)
+  const [separateByNote, setSeparateByNote] = useState(false)
   const { copy, feedback } = useCopyFeedback(2000)
-  // 列表或换行选项改变后，不再显示上次导出的复制结果。
-  const copyKeys = useMemo(() => ({ markdown: Symbol(), plain: Symbol() }), [rows, preserveLineBreaks])
+  // 列表或导出选项改变后，不再显示上次导出的复制结果。
+  const copyKeys = useMemo(() => ({ markdown: Symbol(), plain: Symbol() }), [rows, preserveLineBreaks, separateByNote])
   const exportActions = exportFormats.map(({ format, copyLabel, downloadLabel, toText }) => {
     const key = copyKeys[format]
     const copied = feedback?.key === key ? feedback.ok : null
-    const content = () => toText(rows, { range: range.applied, query, preserveLineBreaks })
+    const content = () => toText(rows, { range: range.applied, query, preserveLineBreaks, separateByNote })
     return {
       format, downloadLabel,
       copyLabel: copied === null ? copyLabel : copied ? '已复制' : '复制失败，请重试',
@@ -237,15 +240,15 @@ export function useDayNotesList({
   return {
     order, setOrder, query, setQuery, range, rows, hasNotes: allRows.length > 0,
     hintDay, select, fullTextDay, toggleFullText, startEdit, editor, toggleAdd, addForm, savedHidden,
-    onKeyDown, onCancel, preserveLineBreaks, setPreserveLineBreaks, exportActions,
-    copyRow, rowFeedback: copyTarget && rowFeedback,
+    onKeyDown, onCancel, preserveLineBreaks, setPreserveLineBreaks, separateByNote, setSeparateByNote,
+    exportActions, copyRow, rowFeedback: copyTarget && rowFeedback,
   }
 }
 
 export function DayNotesList({
   order, setOrder, query, setQuery, range, rows, hasNotes, hintDay, select, fullTextDay, toggleFullText,
   startEdit, editor, toggleAdd, addForm, savedHidden, preserveLineBreaks, setPreserveLineBreaks,
-  exportActions, copyRow, rowFeedback,
+  separateByNote, setSeparateByNote, exportActions, copyRow, rowFeedback,
 }: ReturnType<typeof useDayNotesList>) {
   const { custom } = range
   const showCount = hasNotes && (range.applied !== null || query.trim() !== '')
@@ -460,14 +463,24 @@ export function DayNotesList({
         })}
       </ul>
       <div role="group" aria-label="复制或下载当前显示的备注" className="mt-3 grid min-w-0 shrink-0 grid-cols-2 gap-2">
-        <label className="col-span-2 flex min-h-9 min-w-0 items-center gap-2 text-[14px] text-[#e6e6e8]">
+        <label className={exportOptionClass}>
           <input
             type="checkbox"
             checked={preserveLineBreaks}
+            disabled={separateByNote}
             onChange={event => setPreserveLineBreaks(event.currentTarget.checked)}
-            className="size-4 shrink-0 accent-[#7ee2a8] focus-visible:outline-2 focus-visible:outline-[#7ee2a8]"
+            className={exportCheckboxClass}
           />
           保留换行
+        </label>
+        <label className={exportOptionClass}>
+          <input
+            type="checkbox"
+            checked={separateByNote}
+            onChange={event => setSeparateByNote(event.currentTarget.checked)}
+            className={exportCheckboxClass}
+          />
+          按备注分段
         </label>
         {exportActions.map(action => (
           <button

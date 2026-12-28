@@ -11,6 +11,7 @@ import { DAY_NOTES_STORAGE_KEY, loadDayNotes } from '../storage/dayNotes'
 import * as clipboard from './clipboard'
 import { DayNotesList, useDayNotesList, type DayNotesListOptions } from './DayNotesList'
 import { DayNotesSheet } from './DayNotesSheet'
+import { noteExportControls } from './noteExport.testUtils'
 
 const now = new Date(2026, 11, 28, 12).getTime()
 const longText = 'A'.repeat(190)
@@ -753,6 +754,130 @@ describe('导出当前显示的每日备注', () => {
     return exportGroup(html).match(/<button\b[^>]*>[^<]*<\/button>/g) ?? []
   }
 
+  // 每次操作都从最新的 JSX 读取控件和事件回调，保持同一个总览实例。
+  type ControlStep = (controls: ReturnType<typeof noteExportControls>) => void
+  function renderControls(props: DayNotesListOptions, ...steps: ControlStep[]) {
+    function Probe() {
+      const [step, setStep] = useState(0)
+      const view = DayNotesList(useDayNotesList(props))
+      const action = steps[step]
+      if (action) {
+        action(noteExportControls(view))
+        setStep(step + 1)
+      }
+      return view
+    }
+    return renderToStaticMarkup(createElement(Probe))
+  }
+
+  it('按备注分段默认关闭，筛选排序后四个按钮只导出可见日期，复制这条保留原文', () => {
+    const props = sheetProps([
+      { day: '2026-12-24', text: '发布 验收准备', updatedAt: now },
+      { day: noteOnly, text: '发布 验收计划', updatedAt: now },
+      { day: '2026-12-27', text: '联调', updatedAt: now },
+      { day: today, text: '发布\r\n验收\n\n  回归', updatedAt: now },
+    ])
+    const copy = vi.fn()
+    vi.spyOn(clipboard, 'useCopyFeedback').mockReturnValue({ feedback: null, copy })
+    const html = renderControls(props,
+      ({ input, change }) => {
+        expect(input('按备注分段').checked).toBe(false)
+        change('按备注分段', true)
+      },
+      ({ click }) => click('自选日期'),
+      ({ change }) => change('开始日期', noteOnly),
+      ({ change }) => change('结束日期', today),
+      ({ change }) => change('查找备注', ' 发布 验收 '),
+      ({ click }) => click('从早到晚'),
+      ({ input, click }) => {
+        expect(input('按备注分段').checked).toBe(true)
+        click('复制 Markdown')
+        click('复制纯文本')
+        click('下载 Markdown')
+        click('下载纯文本')
+        click('复制这条备注（2026-12-28）')
+      },
+    )
+    expect(rowDays(html)).toEqual([noteOnly, today])
+    const plain = '每日备注\n范围：2026-12-25 ~ 2026-12-28；查找：发布 验收\n\n' +
+      '2026-12-25\n发布 验收计划\n\n2026-12-28\n发布\n验收\n\n  回归\n'
+    expect(copy.mock.calls.map(([text]) => text)).toEqual([
+      '# ' + plain, plain, '2026-12-28\n发布\r\n验收\n\n  回归',
+    ])
+    expect(props.onDownload.mock.calls).toEqual([['# ' + plain, 'markdown'], [plain, 'plain']])
+  })
+
+  it.each([false, true])('保留换行为 %s 时开启分段会禁用并保留原值，取消分段恢复两种格式', preserve => {
+    const props = sheetProps([{ day: today, text: '发布\n验收', updatedAt: now }])
+    const download: ControlStep = ({ click }) => {
+      click('下载 Markdown')
+      click('下载纯文本')
+    }
+    renderControls(props,
+      ({ change }) => change('保留换行', preserve),
+      download,
+      ({ change }) => change('按备注分段', true),
+      ({ input }) => expect(input('保留换行')).toMatchObject({ disabled: true, checked: preserve }),
+      download,
+      ({ change }) => change('按备注分段', false),
+      ({ input }) => {
+        expect(input('保留换行').disabled).toBeFalsy()
+        expect(input('保留换行').checked).toBe(preserve)
+      },
+      download,
+    )
+    const original = [
+      [preserve ? '# 每日备注\n\n- 2026-12-28 发布\n  验收\n' : '# 每日备注\n\n- 2026-12-28 发布 验收\n', 'markdown'],
+      [preserve ? '每日备注\n\n2026-12-28 发布\n验收\n' : '每日备注\n\n2026-12-28 发布 验收\n', 'plain'],
+    ]
+    const block = '每日备注\n\n2026-12-28\n发布\n验收\n'
+    expect(props.onDownload.mock.calls).toEqual([
+      ...original, ['# ' + block, 'markdown'], [block, 'plain'], ...original,
+    ])
+  })
+
+  it.each([
+    { label: '复制 Markdown', ok: true, feedback: '已复制' },
+    { label: '复制纯文本', ok: false, feedback: '复制失败，请重试' },
+  ])('开关分段都清除「$label」的反馈，单条复制的反馈仍在', ({ label, ok, feedback }) => {
+    mockCopyFeedback(key => typeof key === 'string' || ok)
+    const props = sheetProps()
+    const html = renderControls(props,
+      ({ click }) => click('复制这条备注（2026-12-28）'),
+      ({ click }) => click(label),
+      ({ hasButton, change }) => {
+        expect(hasButton(feedback)).toBe(true)
+        change('按备注分段', true)
+      },
+      ({ click }) => click(label),
+      ({ hasButton, change }) => {
+        expect(hasButton(feedback)).toBe(true)
+        change('按备注分段', false)
+      },
+    )
+    expect(exportGroup(html)).toContain('>' + label + '</button>')
+    expect(exportGroup(html)).not.toMatch(/已复制|复制失败/)
+    expect(rows(html)[0]).toContain('已复制')
+  })
+
+  it('关闭总览后分段选项不写入存储，重新打开恢复默认的单行输出', () => {
+    const storage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() }
+    vi.stubGlobal('localStorage', storage)
+    const props = sheetProps([{ day: today, text: '发布\n验收', updatedAt: now }])
+    renderList(props, list => list.setSeparateByNote(true), list => {
+      expect(list.separateByNote).toBe(true)
+      list.onCancel({ preventDefault: () => {} } as Parameters<List['onCancel']>[0])
+    })
+    expect(props.onClose).toHaveBeenCalledOnce()
+    renderControls(props, ({ input, click }) => {
+      expect(input('按备注分段').checked).toBe(false)
+      expect(input('保留换行').disabled).toBeFalsy()
+      click('下载纯文本')
+    })
+    expect(props.onDownload.mock.calls).toEqual([['每日备注\n\n2026-12-28 发布 验收\n', 'plain']])
+    for (const method of Object.values(storage)) expect(method).not.toHaveBeenCalled()
+  })
+
   it('保留换行默认关闭，重新打开总览恢复关闭，不读写存储', () => {
     const storage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() }
     vi.stubGlobal('localStorage', storage)
@@ -839,11 +964,14 @@ describe('导出当前显示的每日备注', () => {
     }
   })
 
-  it('390px 下保留换行单独占一行，四个按钮分两列且文案不折行，更窄时允许换行', () => {
+  it('390px 下两个导出选项并排，四个按钮分两列且文案不折行，更窄时允许换行', () => {
     const html = renderSheet()
     const group = exportGroup(html)
     expect(group).toMatch(/<div[^>]*grid min-w-0[^>]*grid-cols-2/)
-    expect(group).toMatch(/<label[^>]*col-span-2[^>]*min-w-0[^>]*><input[^>]*>保留换行<\/label><button/)
+    const options = group.split('<button')[0]!
+    expect(options).not.toContain('col-span-2')
+    expect(options.match(/<label[^>]*min-w-0[^>]*><input[^>]*type="checkbox"[^>]*>/g)).toHaveLength(2)
+    expect(options).toMatch(/>保留换行<\/label><label[^>]*><input[^>]*>按备注分段<\/label>$/)
     const buttons = exportButtons(html)
     expect(buttons.map(button => button.match(/>([^<]*)<\/button>/)?.[1])).toEqual([
       '复制 Markdown', '复制纯文本', '下载 Markdown', '下载纯文本',

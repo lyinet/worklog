@@ -117,6 +117,10 @@ describe('SummarySheet', () => {
         expect(overview.preserveLineBreaks).toBe(false)
         overview.setPreserveLineBreaks(true)
         setStep(2)
+      } else if (step === 2) {
+        overview.exportActions[0]!.download()
+        overview.setSeparateByNote(true)
+        setStep(3)
       } else {
         expect(option?.checked).toBe(true)
         for (const label of ['复制 Markdown', '复制纯文本', '下载 Markdown', '下载纯文本']) click(label)
@@ -135,6 +139,7 @@ describe('SummarySheet', () => {
       expect(plain).toContain('备注：发布\n验收\n\n回归\n11:59 补充测试')
       expect(onDownload.mock.calls).toEqual([[markdown, 'markdown'], [plain, 'plain']])
       expect(overviewDownload.mock.calls[0]?.[0]).toContain('发布\n  验收\n  \n  回归')
+      expect(overviewDownload.mock.calls[1]).toEqual(['# 每日备注\n\n2026-11-14\n发布\n验收\n\n回归\n', 'markdown'])
       expect(props.onClose).toHaveBeenCalledOnce()
       const reopened = renderSummarySheet(props)
       expect(reopened).not.toMatch(/<input[^>]*type="checkbox"[^>]*checked=/)

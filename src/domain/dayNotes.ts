@@ -159,13 +159,17 @@ export function filterDayNoteRows(
 }
 
 type DayNoteExportRow = { dayKey: string; preview: string; text?: string }
-type DayNoteExportOptions = NoteFormatOptions & { range?: DayRange | null; query?: string }
+type DayNoteExportOptions = NoteFormatOptions & {
+  range?: DayRange | null
+  query?: string
+  separateByNote?: boolean
+}
 
 function formatDayNoteRows(
   rows: readonly DayNoteExportRow[],
   title: string,
   prefix: string,
-  { range, query = '', preserveLineBreaks = false }: DayNoteExportOptions = {},
+  { range, query = '', preserveLineBreaks = false, separateByNote = false }: DayNoteExportOptions = {},
 ): string {
   if (!rows.length) return ''
   const keyword = query.trim()
@@ -176,12 +180,16 @@ function formatDayNoteRows(
   // Markdown 续行与列表项内容对齐，空行也保留这两个空格。
   const continuation = prefix ? '\n  ' : '\n'
   const lines = rows.map(({ dayKey, preview, text }) => {
+    if (separateByNote) {
+      const content = (text ?? preview).split(lineBreak).join('\n')
+      return `${dayKey}\n${content}`.replace(/\n+$/, '')
+    }
     const content = preserveLineBreaks && text !== undefined
       ? text.split(lineBreak).join(continuation)
       : preview
     return `${prefix}${dayKey} ${content}`
   })
-  return `${title}${description}\n\n${lines.join('\n')}\n`
+  return `${title}${description}\n\n${lines.join(separateByNote ? '\n\n' : '\n')}\n`
 }
 
 export function dayNotesMarkdown(rows: readonly DayNoteExportRow[], options?: DayNoteExportOptions): string {

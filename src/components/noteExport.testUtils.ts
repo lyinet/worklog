@@ -5,27 +5,52 @@ import { NoteLineBreaks } from './NoteLineBreaks'
 export function noteExportControls(view: ReactNode) {
   type Option = ComponentProps<typeof NoteLineBreaks>
   type ElementProps = { children?: ReactNode; 'aria-label'?: string; onClick?: () => void }
+  type Input = {
+    checked?: boolean
+    disabled?: boolean
+    onChange: (event: { currentTarget: { checked: boolean } | { value: string } }) => void
+  }
   const options: Option[] = []
   const buttons = new Map<string, () => void>()
+  const inputs = new Map<string, Input>()
 
-  function visit(nodes: ReactNode) {
+  function visit(nodes: ReactNode, caption?: string) {
     Children.forEach(nodes, node => {
       if (isValidElement<Option>(node) && node.type === NoteLineBreaks) {
         options.push(node.props)
       } else if (isValidElement<ElementProps>(node)) {
-        const { children, onClick } = node.props
+        const { children, onClick, 'aria-label': ariaLabel } = node.props
         if (node.type === 'button' && onClick) {
           // 菜单下载按钮的主文案后还可能跟着分组提示。
-          const label = node.props['aria-label'] ?? Children.toArray(children)[0]
+          const label = ariaLabel ?? Children.toArray(children)[0]
           if (typeof label === 'string') buttons.set(label, onClick)
         }
-        visit(children)
+        if (node.type === 'input' && isValidElement<Input>(node)) {
+          const label = ariaLabel ?? caption
+          if (label) inputs.set(label, node.props)
+        }
+        const text = node.type === 'label'
+          ? Children.toArray(children).find(child => typeof child === 'string')
+          : undefined
+        visit(children, text)
       }
     })
   }
   visit(view)
+  function input(label: string) {
+    const field = inputs.get(label)
+    if (!field) throw new Error('没有输入框：' + label)
+    return field
+  }
   return {
     option: options[0],
+    input,
+    hasButton: (label: string) => buttons.has(label),
+    change(label: string, value: string | boolean) {
+      const field = input(label)
+      if (field.disabled) throw new Error('输入框已禁用：' + label)
+      field.onChange({ currentTarget: typeof value === 'boolean' ? { checked: value } : { value } })
+    },
     click(label: string) {
       const action = buttons.get(label)
       if (!action) throw new Error('没有按钮：' + label)

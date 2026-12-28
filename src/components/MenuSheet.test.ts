@@ -15,6 +15,8 @@ import {
 import { EMPTY_FILTERS, matchingDayNotes } from '../domain/search'
 import { createSummary, summaryToMarkdown, summaryToPlainText } from '../domain/summary'
 import type { DayNote, Entry } from '../domain/types'
+import { DayNotesList, useDayNotesList, type DayNotesListOptions } from './DayNotesList'
+import { DayNotesSheet } from './DayNotesSheet'
 import {
   clearConfirmationText,
   dayNotesDownload,
@@ -440,6 +442,39 @@ it('纯文本文件名按筛选状态区分并沿用本地分钟时间戳', () =
   const date = new Date(2026, 0, 2, 3, 4)
   expect(plainTextFilename(false, date)).toBe('worklog-20260102-0304.txt')
   expect(plainTextFilename(true, date)).toBe('worklog-筛选-20260102-0304.txt')
+})
+
+it('从已勾选保留换行的菜单打开总览，分段下载仍用原来的本地分钟文件名', async () => {
+  const notes = [{ day: '2026-01-02', text: '联调\r\n验收', updatedAt: 1 }]
+  function Overview(props: DayNotesListOptions) {
+    const view = DayNotesList(useDayNotesList(props))
+    const { input, change, click } = noteExportControls(view)
+    expect(input('保留换行').checked).toBe(false)
+    if (!input('按备注分段').checked) {
+      change('按备注分段', true)
+    } else {
+      click('下载 Markdown')
+      click('下载纯文本')
+    }
+    return view
+  }
+  function Probe(props: Parameters<typeof MenuSheet>[0]) {
+    const view = MenuSheet(props)
+    if (view?.type === DayNotesSheet) {
+      // 使用菜单实际传给总览的下载回调，捕获最终文件。
+      return createElement(Overview, view.props)
+    }
+    const { option, click } = noteExportControls(view)
+    if (!option) throw new Error('菜单缺少保留换行选项')
+    if (!option.checked) option.onChange(true)
+    else click('每日备注')
+    return view
+  }
+  const files = await captureMenuDownloads(() => renderMenu(EMPTY_FILTERS, [], [], true, notes, Probe))
+  expect(files).toEqual([
+    { filename: '每日备注-20260104-0809.md', content: '# 每日备注\n\n2026-01-02\n联调\n验收\n' },
+    { filename: '每日备注-20260104-0809.txt', content: '每日备注\n\n2026-01-02\n联调\n验收\n' },
+  ])
 })
 
 it('每日备注下载使用本地分钟和对应的扩展名、MIME，保留清单原文', () => {
