@@ -5,6 +5,7 @@ import type { TagSuggestion } from '../domain/tagSuggest'
 import { appendVoiceText, clampVoiceText } from '../domain/voiceText'
 import { voiceMessage } from '../domain/voiceErrors'
 import { createVoiceEngine, type VoiceEngine } from '../plugins/voice'
+import { clearCaptureDraft, loadCaptureDraft, saveCaptureDraft } from '../storage/captureDraft'
 import { MicButton } from './MicButton'
 import { TagSuggestBar } from './TagSuggestBar'
 import { useTagSuggest } from './useTagSuggest'
@@ -18,14 +19,73 @@ interface CaptureBarProps {
   inputRef: RefObject<HTMLInputElement | null>
 }
 
+export function useCaptureDraft(
+  { rankedTags, onAdd, inputRef }: CaptureBarProps,
+  giveFeedback: () => void,
+) {
+  const suggest = useTagSuggest({
+    mode: 'capture', inputRef, rankedTags,
+    initialText: loadCaptureDraft,
+    onDraftChange: handleDraftChange,
+  })
+  const [busy, setBusy] = useState(false)
+  // busy 到下次渲染才生效，同一轮的重复提交也要拦住。
+  const pending = useRef(false)
+  // null 表示提交后还没有新的输入，空字符串表示用户主动删空。
+  const textRef = useRef<string | null>(suggest.text)
+
+  function handleDraftChange(next: string) {
+    textRef.current = next
+    saveCaptureDraft(next)
+  }
+
+  function appendVoice(spoken: string) {
+    suggest.replaceDraft(appendVoiceText(textRef.current ?? '', clampVoiceText(spoken)))
+  }
+
+  async function submit() {
+    const text = textRef.current ?? ''
+    const value = text.trim()
+    if (pending.current || !value) return
+    const input = inputRef.current
+    pending.current = true
+    setBusy(true)
+    textRef.current = null
+    suggest.clearDraft()
+    giveFeedback()
+    let saved = false
+    try {
+      saved = (await onAdd(value)) != null
+    } catch {
+      // 抛错和返回 null 一样，保留草稿供重试。
+    }
+    pending.current = false
+    setBusy(false)
+
+    // 批量选择会卸载输入栏。旧提交不能回填到新输入栏或删除它的新草稿。
+    const sameInput = input === inputRef.current
+    if (textRef.current === null) {
+      if (saved) {
+        if (sameInput || loadCaptureDraft() === text) clearCaptureDraft()
+        textRef.current = ''
+      } else if (sameInput) {
+        suggest.replaceDraft(text)
+      }
+    }
+    if (sameInput) input?.focus()
+  }
+
+  return { suggest, busy, submit, appendVoice }
+}
+
 /**
  * The whole point of the app: type, hit enter, done. Kept at the bottom of the
  * screen so a thumb can reach it, and it never loses the draft.
  */
-export function CaptureBar({ rankedTags, snippets = [], onAdd, inputRef }: CaptureBarProps) {
-  const { text, tags, inputProps, listProps, onBlur, isComposing, replaceDraft, clearDraft } =
-    useTagSuggest({ mode: 'capture', inputRef, rankedTags })
-  const [busy, setBusy] = useState(false)
+export function CaptureBar(props: CaptureBarProps) {
+  const { snippets = [], inputRef } = props
+  const { suggest, busy, submit, appendVoice } = useCaptureDraft(props, giveFeedback)
+  const { text, tags, inputProps, listProps, onBlur, isComposing, replaceDraft } = suggest
   const [flash, setFlash] = useState(0)
   // 语音：录音态 / 状态文案 / 当前平台是否支持。
   const [voiceState, setVoiceState] = useState<{
@@ -37,9 +97,6 @@ export function CaptureBar({ rankedTags, snippets = [], onAdd, inputRef }: Captu
   const flashTimer = useRef<number | null>(null)
   const flashSeq = useRef(0)
   const engineRef = useRef<VoiceEngine | null>(null)
-  // 识别结果要追加到「当前」草稿末尾，回调里不能拿到过期的 text。
-  const textRef = useRef(text)
-  textRef.current = text
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -69,10 +126,7 @@ export function CaptureBar({ rankedTags, snippets = [], onAdd, inputRef }: Captu
     const session = { errored: false }
     void engine.start({
       onListening: () => setVoiceState({ status: 'recording', message: '在听… 说完点一下停止' }),
-      onResult: (spoken) => {
-        // 只把字放进输入框，光标移到末尾，人改完再回车。
-        replaceDraft(appendVoiceText(textRef.current, clampVoiceText(spoken)))
-      },
+      onResult: appendVoice,
       onError: (failure) => {
         const message = voiceMessage(failure, engine.platform)
         if (!message) return
@@ -112,22 +166,6 @@ export function CaptureBar({ rankedTags, snippets = [], onAdd, inputRef }: Captu
       setFlash((current) => (current === seq ? 0 : current))
       flashTimer.current = null
     }, 180)
-  }
-
-  async function submit() {
-    // 空内容、还没写完上一笔，不动。
-    if (busy) return
-    const value = text.trim()
-    if (!value) return
-    setBusy(true)
-    clearDraft()
-    giveFeedback()
-    try {
-      await onAdd(value)
-    } finally {
-      setBusy(false)
-      inputRef.current?.focus()
-    }
   }
 
   return (

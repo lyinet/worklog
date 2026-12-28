@@ -72,13 +72,13 @@ type TagSuggestOptions = {
   inputRef: RefObject<TagInput | null>
   rankedTags: readonly TagSuggestion[]
 } & (
-  | { mode: 'capture' }
+  | { mode: 'capture'; initialText?: () => string; onDraftChange?: (text: string) => void }
   | { mode: 'edit'; initialText: string; onSave: (text: string) => void; onCancel: () => void }
 )
 
 export function useTagSuggest(options: TagSuggestOptions) {
   const { inputRef, rankedTags, mode } = options
-  const [text, setText] = useState(mode === 'edit' ? options.initialText : '')
+  const [text, setText] = useState(options.initialText ?? '')
   const [selection, setSelection] = useState<TagSelection>({ cursor: null, selected: 0 })
   const { tags, suggestions, activeIndex } = tagSuggestionsForDraft(text, rankedTags, selection, mode)
   const listId = useId()
@@ -103,9 +103,15 @@ export function useTagSuggest(options: TagSuggestOptions) {
     return () => input.removeEventListener('selectionchange', sync)
   }, [inputRef])
 
+  // 手动输入和程序插入都更新草稿。提交时的 clearDraft 只清空界面。
+  function updateDraft(next: string) {
+    setText(next)
+    if (mode === 'capture') options.onDraftChange?.(next)
+  }
+
   /** 等受控输入框写入新值后再恢复光标。语音和快捷标签默认移到末尾。 */
   function replaceDraft(next: string, position = next.length) {
-    setText(next)
+    updateDraft(next)
     setSelection({ cursor: position, selected: 0 })
     requestAnimationFrame(() => {
       const input = inputRef.current
@@ -189,7 +195,7 @@ export function useTagSuggest(options: TagSuggestOptions) {
     inputProps: {
       value: text,
       onChange(e: ChangeEvent<TagInput>) {
-        setText(e.currentTarget.value)
+        updateDraft(e.currentTarget.value)
         trackCursor(e.currentTarget, true)
       },
       onFocus: (e: FocusEvent<TagInput>) => trackCursor(e.currentTarget),

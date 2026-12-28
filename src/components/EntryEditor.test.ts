@@ -48,6 +48,18 @@ describe('编辑框和记录栏', () => {
     expect(html).toMatch(/<button type="submit" disabled=""/)
   })
 
+  it('记录栏首次渲染就恢复草稿、预览标签并允许提交', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => key === 'worklog.captureDraft.v1' ? '完成 #联调' : null,
+    })
+    const html = renderToStaticMarkup(createElement(CaptureBar, {
+      rankedTags, inputRef: { current: null }, onAdd: vi.fn(),
+    }))
+    expect(html).toMatch(/<input[^>]+value="完成 #联调"/)
+    expect(html).toContain('>#联调</span>')
+    expect(html).toMatch(/<button type="submit"(?![^>]*disabled=)[^>]*>记下<\/button>/)
+  })
+
   it('长标签保留可读全文，候选行可收缩、横向滚动，按钮内截断显示', () => {
     const tag = '超长标签'.repeat(50)
     const html = renderToStaticMarkup(createElement(TagSuggestBar, {
