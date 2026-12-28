@@ -1,3 +1,4 @@
+import { findHighlightRanges, splitHighlightRanges } from './highlight'
 import { dayKey, isLocalDay } from './time'
 import type { DayGroup, DayNote, DayRange, Entry, ReviewOrder } from './types'
 
@@ -48,8 +49,33 @@ export function updateDayNote(
   return { notes: next }
 }
 
+const lineBreaks = /[\r\n\u2028\u2029]+/g
+
 export function singleLineNote(note: DayNote): string {
-  return note.text.replace(/[\r\n\u2028\u2029]+/g, ' ')
+  return note.text.replace(lineBreaks, ' ')
+}
+
+/** 沿用单行预览的命中范围，在原文中保留完整的换行。 */
+export function splitDayNoteHighlight(note: DayNote, query: string) {
+  const preview = singleLineNote(note)
+  const ranges = findHighlightRanges(preview, query)
+  if (!ranges.length || preview.length === note.text.length) {
+    return splitHighlightRanges(note.text, ranges)
+  }
+
+  const breaks = [...note.text.matchAll(lineBreaks)]
+  function originalIndex(index: number) {
+    // 每跨过一个折叠空格，补回这一段换行少占的 UTF-16 长度。
+    for (const run of breaks) {
+      if (run.index >= index) break
+      index += run[0].length - 1
+    }
+    return index
+  }
+
+  return splitHighlightRanges(note.text, ranges.map(({ start, end }) => ({
+    start: originalIndex(start), end: originalIndex(end),
+  })))
 }
 
 export function canExpandDayNote(text: string): boolean {

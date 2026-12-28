@@ -1,10 +1,11 @@
-import { createElement } from 'react'
+import { Children, createElement, isValidElement, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { groupByDay } from '../domain/grouping'
 import { applyFilters, EMPTY_FILTERS, matchingDayNotes, type SearchFilters } from '../domain/search'
 import type { DayNote, Entry, ReviewOrder } from '../domain/types'
 import * as clipboard from './clipboard'
+import * as dayHeading from './DayHeading'
 import * as dayJump from './DayJumpBar'
 import { DayJumpList } from './DayJumpList'
 import { Timeline, useDayCopy } from './Timeline'
@@ -22,10 +23,11 @@ function renderTimeline(
   dayNotes: DayNote[] = [],
   selectionMode = false,
   filters: SearchFilters = EMPTY_FILTERS,
+  Component: typeof Timeline = Timeline,
 ) {
   const visible = applyFilters(entries, { ...filters, now })
   const matches = matchingDayNotes(dayNotes, { ...filters, now })
-  return renderToStaticMarkup(createElement(Timeline, {
+  return renderToStaticMarkup(createElement(Component, {
     groups: groupByDay(visible, now, reviewOrder, matches.keys()),
     dayNotes,
     highlightQuery: filters.query,
@@ -54,8 +56,64 @@ function copyButtons(heading: string) {
 }
 
 describe('时间线每日备注', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
   const entries = [entry(28, 17, '复盘'), entry(20, 9, '准备'), entry(28, 8, '联调')]
   const note = { day: '2026-12-28', text: '出差\n版本发布', updatedAt: now }
+
+  it('两天可分别展开，筛掉首日再恢复时 section 的 key 始终跟随日期', () => {
+    const other = { day: '2026-12-20', text: '准备\n资料', updatedAt: now }
+    const observedTimeline = vi.fn(Timeline)
+    const originalHeading = dayHeading.DayHeading
+    const headings = vi.spyOn(dayHeading, 'DayHeading')
+    // 静态渲染不会协调前后两棵子树，直接检查 Timeline 交给 React 的 key。
+    function snapshot(filters: SearchFilters) {
+      headings.mockClear()
+      const html = renderTimeline(entries, 'newest', [note, other], false, filters, observedTimeline)
+      const result = observedTimeline.mock.results.at(-1)
+      if (result?.type !== 'return') throw new Error('时间线未返回视图')
+      const keys = Children.map(result.value.props.children, child =>
+        isValidElement(child) && child.type === 'section' ? child.key : null,
+      )
+      const kept = headings.mock.calls.find(([props]) => props.group.key === other.day)![0]
+      return { html, keys, kept }
+    }
+
+    headings.mockImplementation(function ExpandedHeading(props) {
+      const [step, setStep] = useState(0)
+      const heading = dayHeading.useDayHeading(props)
+      if (step === 0) {
+        heading.toggleFullText!()
+        setStep(1)
+      }
+      return dayHeading.renderDayHeading(heading)
+    })
+    const initial = snapshot(EMPTY_FILTERS)
+    expect(initial.keys).toEqual([note.day, other.day])
+    expect(initial.html).toContain('aria-label="收起 2026-12-28 备注全文"')
+    expect(initial.html).toContain('aria-label="收起 2026-12-20 备注全文"')
+    headings.mockImplementation(originalHeading)
+
+    const filtered = snapshot({ query: '准备', tag: null })
+    expect(filtered.keys).toEqual([other.day])
+    expect(filtered.html).not.toContain('id="day-2026-12-28"')
+    const restored = snapshot(EMPTY_FILTERS)
+    expect(restored.keys).toEqual(initial.keys)
+    expect(restored.html).toContain('aria-label="展开 2026-12-28 备注全文"')
+
+    // 对始终存在的日期，在同一标题实例中依次传入三次渲染的实际属性。
+    const history = [initial.kept, filtered.kept, restored.kept]
+    function KeptHeading() {
+      const [step, setStep] = useState(0)
+      const heading = dayHeading.useDayHeading(history[step]!)
+      if (step === 0) heading.toggleFullText!()
+      else expect(heading.expanded).toBe(true)
+      if (step === 2) return dayHeading.renderDayHeading(heading)
+      setStep(step + 1)
+      return null
+    }
+    expect(renderToStaticMarkup(createElement(KeptHeading))).toContain('aria-label="收起 2026-12-20 备注全文"')
+  })
 
   it('有存量备注但没有分组时只显示空状态，不生成日期标题', () => {
     const html = renderTimeline([], 'newest', [note])
@@ -69,7 +127,8 @@ describe('时间线每日备注', () => {
     const html = renderTimeline(entries, 'newest', [stored], false, filters)
     expect(html).toMatch(/id="day-2026-12-28".*?>今天<.*?>12月28日 周一<.*?>0 条<\/span>/)
     expect(html).toContain('aria-label="编辑 2026-12-28 的备注"')
-    expect(html).toMatch(/<\/h2><p[^>]*>准备 <mark[^>]*>API 出差<\/mark>，<mark[^>]*>Api 出差<\/mark>中<\/p>/)
+    expect(html).toMatch(/<\/h2><div[^>]*><p[^>]*>准备 <mark[^>]*>API 出差<\/mark>，<mark[^>]*>Api 出差<\/mark>中<\/p>/)
+    expect(html).toContain('aria-label="展开 2026-12-28 备注全文"')
     expect(html).not.toMatch(/id="entry-|还没有记录|没有匹配的记录|跳到某天/)
     expect(stored.text).toBe('准备 API\r\n出差，Api 出差中')
 
@@ -77,6 +136,7 @@ describe('时间线每日备注', () => {
     expect(selected).toContain('>0 条</span>')
     expect(selected).toContain('>API 出差</mark>')
     expect(selected).not.toContain('的备注"')
+    expect(selected).not.toContain('备注全文')
   })
 
   it('排除词只命中备注或启用记录属性筛选时，记录日仍展示并高亮备注', () => {
@@ -85,7 +145,7 @@ describe('时间线每日备注', () => {
       const filters = { query: '出差', tag: null, ...extra }
       const html = renderTimeline([record], 'newest', [note, { ...note, day: '2026-12-27' }], false, filters)
       expect(html).toContain('id="entry-出差报销"')
-      expect(html).toMatch(/<\/h2><p[^>]*><mark[^>]*>出差<\/mark> 版本发布<\/p>/)
+      expect(html).toMatch(/<\/h2><div[^>]*><p[^>]*><mark[^>]*>出差<\/mark> 版本发布<\/p>/)
       expect(html).not.toContain('day-2026-12-27')
     }
   })
@@ -103,17 +163,18 @@ describe('时间线每日备注', () => {
     expect(headings).toHaveLength(2)
     expect(headings[0]).toMatch(/>2 条<\/span>.*aria-label="编辑 2026-12-28 的备注"[^>]*>编辑<\/button>/)
     expect(headings[1]).toMatch(/>1 条<\/span>.*aria-label="添加 2026-12-20 的备注"[^>]*>备注<\/button>/)
-    expect(html).toMatch(/<\/h2><p[^>]*break-all[^>]*>出差 版本发布<\/p>/)
+    expect(html).toMatch(/<\/h2><div[^>]*><p[^>]*break-all[^>]*>出差 版本发布<\/p>/)
     expect(html).not.toContain('隐藏日')
     expect(html).not.toContain('<textarea')
     expect(renderTimeline(entries.slice(1, 2), 'newest', [note])).not.toContain('出差')
     expect(renderTimeline(entries, 'oldest', [note])).toContain('出差 版本发布')
   })
 
-  it('多选保留备注正文，隐藏添加和编辑入口', () => {
+  it('多选保留原来的单行预览，隐藏添加、编辑和展开入口', () => {
     const html = renderTimeline(entries, 'newest', [note], true)
-    expect(html).toContain('出差 版本发布')
+    expect(html).toMatch(/<\/h2><p[^>]*>出差 版本发布<\/p>/)
     expect(html).not.toContain('的备注"')
+    expect(html).not.toContain('备注全文')
     expect(html).not.toContain('<textarea')
   })
 })

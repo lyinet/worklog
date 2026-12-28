@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   canExpandDayNote, dayNotePresetRange, dayNoteRowPlainText, dayNotesMarkdown, dayNotesPlainText,
-  filterDayNoteRows, getDayNoteRows, mergeDayNotes, parseDayNoteInput, singleLineNote, storedDayNote, updateDayNote,
+  filterDayNoteRows, getDayNoteRows, mergeDayNotes, parseDayNoteInput, singleLineNote, splitDayNoteHighlight,
+  storedDayNote, updateDayNote,
 } from './dayNotes'
 import { groupByDay } from './grouping'
 import { applyFilters, matchingDayNotes, type SearchFilters } from './search'
@@ -217,6 +218,58 @@ describe('每日备注导出保留换行', () => {
     const options = { ...filters, ...preserve }
     expect(dayNotesMarkdown([], options)).toBe('')
     expect(dayNotesPlainText([], options)).toBe('')
+  })
+})
+
+describe('每日备注全文高亮', () => {
+  it.each([
+    { query: '甲', before: '', after: '\r\n\n乙\r\n丙' },
+    { query: '乙', before: '甲\r\n\n', after: '\r\n丙' },
+    { query: '丙', before: '甲\r\n\n乙\r\n', after: '' },
+  ])('紧贴换行的「$query」不带入相邻换行，末尾不丢字', ({ query, before, after }) => {
+    const note = { ...local, text: '甲\r\n\n乙\r\n丙' }
+    const expected = [
+      { text: before, match: false },
+      { text: query, match: true },
+      { text: after, match: false },
+    ].filter(part => part.text)
+    expect(splitDayNoteHighlight(note, query)).toEqual(expected)
+    expect(singleLineNote(note)).toBe('甲 乙 丙')
+    expect(splitDayNoteHighlight(note, query)).toEqual(expected)
+  })
+
+  it('跨换行的重叠命中在预览中合并，原文高亮延伸到末尾', () => {
+    const text = 'aaaa\r\n\naaaa\n\naaaa'
+    expect(splitDayNoteHighlight({ ...local, text: '前缀\r\n' + text }, 'aaaa aaaa')).toEqual([
+      { text: '前缀\r\n', match: false },
+      { text, match: true },
+    ])
+  })
+
+  it('预览里同样的空格分别还原成换行和普通空格', () => {
+    const note = Object.freeze({ ...local, text: '准备 API\r\n出差，Api 出差中' })
+    expect(splitDayNoteHighlight(note, ' api 出差 ')).toEqual([
+      { text: '准备 ', match: false },
+      { text: 'API\r\n出差', match: true },
+      { text: '，', match: false },
+      { text: 'Api 出差', match: true },
+      { text: '中', match: false },
+    ])
+  })
+
+  it.each([
+    { text: '准备 API 和 api', query: 'Api', matches: ['API', 'api'] },
+    { text: '甲\n乙', query: '甲 乙', matches: ['甲\n乙'] },
+    { text: '甲\r\n\n乙\u2028\u2029丙', query: '甲 乙 丙', matches: ['甲\r\n\n乙\u2028\u2029丙'] },
+    { text: '🚀\r\n\nAPI\r\n🚀\n\nApi', query: '🚀 api', matches: ['🚀\r\n\nAPI', '🚀\n\nApi'] },
+    { text: '前\r\n🚀İ\n\n后', query: '🚀i\u0307', matches: ['🚀İ'] },
+    { text: '甲 \r\n乙', query: '甲 乙', matches: [] },
+    { text: '原文\r\n不变', query: '', matches: [] },
+    { text: '原文\n\n不变', query: '  ', matches: [] },
+  ])('在 $text 中查找「$query」不改变原文', ({ text, query, matches }) => {
+    const parts = splitDayNoteHighlight({ ...local, text }, query)
+    expect(parts.map(part => part.text).join('')).toBe(text)
+    expect(parts.filter(part => part.match).map(part => part.text)).toEqual(matches)
   })
 })
 
