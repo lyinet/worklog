@@ -346,6 +346,7 @@ describe('summaryRange', () => {
     ['lastWeek', '2026-11-09', '2026-11-15'],
     ['recent7', '2026-11-12', '2026-11-18'],
     ['thisMonth', '2026-11-01', '2026-11-30'],
+    ['lastMonth', '2026-10-01', '2026-10-31'],
   ])('%s 预设使用完整本地日历范围', (preset, start, end) => {
     expect(summaryRange(preset, NOW)).toEqual({ start, end })
   })
@@ -369,6 +370,32 @@ describe('summaryRange', () => {
       .toEqual({ start: '2024-02-01', end: '2024-02-29' })
   })
 
+  it.each([
+    [2026, 5, '2026-05-01', '2026-05-31'],
+    [2026, 6, '2026-06-01', '2026-06-30'],
+    [2000, 2, '2000-02-01', '2000-02-29'],
+    [2024, 2, '2024-02-01', '2024-02-29'],
+    [2025, 2, '2025-02-01', '2025-02-28'],
+    [2026, 0, '2025-12-01', '2025-12-31'],
+  ] as const)('上月覆盖月末边界（%i-%i）', (year, month, start, end) => {
+    expect(summaryRange('lastMonth', new Date(year, month, 15, 12).getTime()))
+      .toEqual({ start, end })
+  })
+
+  it.each([
+    [2026, 2, '2026-02-01', '2026-02-28'],
+    [2026, 10, '2026-10-01', '2026-10-31'],
+  ] as const)('跨夏令时仍按本地日历计算上月（%i-%i）', (year, month, start, end) => {
+    expect(summaryRange('lastMonth', new Date(year, month, 15, 12).getTime()))
+      .toEqual({ start, end })
+  })
+
+  it('本月首日和末日作为 now 时上月范围一致', () => {
+    const expected = { start: '2026-10-01', end: '2026-10-31' }
+    expect(summaryRange('lastMonth', new Date(2026, 10, 1, 0, 0, 0, 0).getTime())).toEqual(expected)
+    expect(summaryRange('lastMonth', new Date(2026, 10, 30, 23, 59, 59, 999).getTime())).toEqual(expected)
+  })
+
   it.each<[number, number, number, string, string, string, string]>([
     [2026, 2, 9, '2026-03-09', '2026-03-15', '2026-03-02', '2026-03-08'],
     [2026, 10, 2, '2026-11-02', '2026-11-08', '2026-10-26', '2026-11-01'],
@@ -381,6 +408,34 @@ describe('summaryRange', () => {
   it('最近 7 天跨夏令时仍是 7 个日历日', () => {
     expect(summaryRange('recent7', new Date(2026, 10, 3, 12).getTime()))
       .toEqual({ start: '2026-10-28', end: '2026-11-03' })
+  })
+})
+
+describe('lastMonth summary boundaries', () => {
+  const range = summaryRange('lastMonth', new Date(2026, 10, 15, 12).getTime())
+
+  it('包含上月首日和末日全天，排除相邻月份记录', () => {
+    const summary = createSummary([
+      entry('before', '2026-09-30T23:59:59.999'),
+      entry('start', '2026-10-01T00:00:00'),
+      entry('end', '2026-10-31T23:59:59.999'),
+      entry('after', '2026-11-01T00:00:00'),
+    ], range)
+
+    expect(summary.total).toBe(2)
+    expect(summary.tags[0]?.entries.map((item) => item.id)).toEqual(['start', 'end'])
+  })
+
+  it('范围内的标签筛选排除范围外同标签记录', () => {
+    const summary = createSummary([
+      entry('before', '2026-09-30T23:59:59.999', ['work']),
+      entry('inside', '2026-10-15T09:00:00', ['work']),
+      entry('other', '2026-10-16T09:00:00', ['ops']),
+      entry('after', '2026-11-01T00:00:00', ['work']),
+    ], range, { tag: 'work' })
+
+    expect(summary.total).toBe(1)
+    expect(summary.tags[0]?.entries.map((item) => item.id)).toEqual(['inside'])
   })
 })
 
@@ -397,6 +452,13 @@ describe('日期校验', () => {
 })
 
 describe('summaryToMarkdown', () => {
+  it('上月摘要的 Markdown 标题包含计算出的日期范围', () => {
+    const range = summaryRange('lastMonth', new Date(2026, 10, 18, 12).getTime())
+    const markdown = summaryToMarkdown(createSummary([], range))
+
+    expect(markdown).toContain('# 工作周报 · 2026-10-01 ~ 2026-10-31')
+  })
+
   it('筛选结果为空时同时显示筛选标签和空记录提示', () => {
     const entries = [entry('a', '2026-11-14T10:00:00', ['开发'])]
     expect(summaryToMarkdown(createSummary(entries, RANGE, { tag: '设计' }))).toBe([
@@ -448,6 +510,13 @@ describe('summaryToMarkdown', () => {
 })
 
 describe('summaryToPlainText', () => {
+  it('上月摘要的纯文本标题包含计算出的日期范围', () => {
+    const range = summaryRange('lastMonth', new Date(2026, 10, 18, 12).getTime())
+    const text = summaryToPlainText(createSummary([], range))
+
+    expect(text).toContain('工作周报 · 2026-10-01 ~ 2026-10-31')
+  })
+
   it('先列标签和未分类记录，再按天列时间线，不添加 Markdown 标题或列表标记', () => {
     const summary = createSummary([
       entry('b', '2026-11-15T10:00:00', ['开发'], '发布 #开发'),

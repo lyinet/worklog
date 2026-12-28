@@ -34,6 +34,23 @@ function exportButtons(html: string) {
 }
 
 describe('SummarySheet', () => {
+  it('时间范围下拉按顺序包含上月', () => {
+    const html = renderSummarySheet()
+    const options = [...html.matchAll(/<option[^>]*value="([^"]+)"[^>]*>([^<]*)<\/option>/g)]
+      .map(([, value, label]) => [value, label])
+
+    expect(options).toEqual([
+      ['thisWeek', '本周'],
+      ['lastWeek', '上周'],
+      ['recent7', '最近 7 天'],
+      ['thisMonth', '本月'],
+      ['lastMonth', '上月'],
+      ['custom', '自选日期'],
+    ])
+    expect(html).toMatch(/<option[^>]*value="thisWeek"[^>]*selected=""[^>]*>本周<\/option>/)
+    expect(html).toMatch(/<select[^>]*class="[^"]*w-full[^"]*"/)
+  })
+
   it('初始按顺序显示两个复制和两个下载按钮，复制按钮没有成功或失败反馈', () => {
     const html = renderSummarySheet()
     const buttons = exportButtons(html)
