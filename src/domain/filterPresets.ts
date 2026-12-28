@@ -39,7 +39,7 @@ export const MAX_FILTER_PRESETS = 20
 export const MAX_FILTER_PRESET_NAME_LENGTH = 24
 
 const DATE_RANGES = new Set<SearchFilters['dateRange']>([
-  'all', 'today', 'yesterday', 'recent7', 'lastWeek', 'thisWeek', 'thisMonth',
+  'all', 'today', 'yesterday', 'recent7', 'lastWeek', 'thisWeek', 'thisMonth', 'lastMonth',
 ])
 
 function defaultId(): string {

@@ -18,6 +18,7 @@ const DATE_RANGES = [
   ['lastWeek', '上周'],
   ['thisWeek', '本周'],
   ['thisMonth', '本月'],
+  ['lastMonth', '上月'],
 ] as const
 
 const TAG_MATCH_MODES = [

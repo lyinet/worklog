@@ -143,6 +143,45 @@ describe('getSearchDateRangeStart / matchesDateRange', () => {
     expectBoundary('thisMonth', new Date(2024, 2, 31, 12).getTime(), new Date(2024, 2, 1).getTime())
   })
 
+  it.each([
+    ['普通日期', '2026-05-06T12:00:00', '2026-04-01T00:00:00', '2026-05-01T00:00:00'],
+    ['31 天月份', '2026-06-06T12:00:00', '2026-05-01T00:00:00', '2026-06-01T00:00:00'],
+    ['30 天月份', '2026-05-06T12:00:00', '2026-04-01T00:00:00', '2026-05-01T00:00:00'],
+    ['闰年二月', '2024-03-15T12:00:00', '2024-02-01T00:00:00', '2024-03-01T00:00:00'],
+    ['非闰年二月', '2023-03-15T12:00:00', '2023-02-01T00:00:00', '2023-03-01T00:00:00'],
+    ['一月跨年', '2026-01-01T12:00:00', '2025-12-01T00:00:00', '2026-01-01T00:00:00'],
+    ['跨夏令时', '2024-04-15T12:00:00', '2024-03-01T00:00:00', '2024-04-01T00:00:00'],
+  ] as const)('上月按本地日历计算有界半开区间（%s）', (_, nowText, startText, endText) => {
+    const now = new Date(nowText).getTime()
+    const start = new Date(startText).getTime()
+    const end = new Date(endText).getTime()
+    expectBoundary('lastMonth', now, start)
+    expect(matchesDateRange(entry('end-before', end - 1), 'lastMonth', now)).toBe(true)
+    expect(matchesDateRange(entry('end', end), 'lastMonth', now)).toBe(false)
+    expect(matchesDateRange(entry('future', end + 1), 'lastMonth', now)).toBe(false)
+  })
+
+  it('纽约时区跨夏令时时仍使用本地月初边界', () => {
+    const nodeProcess = (globalThis as typeof globalThis & {
+      process: { env: Record<string, string | undefined> }
+    }).process
+    const previousTimezone = nodeProcess.env.TZ
+    nodeProcess.env.TZ = 'America/New_York'
+    try {
+      const now = Date.parse('2024-04-15T12:00:00-04:00')
+      const start = Date.parse('2024-03-01T00:00:00-05:00')
+      const end = Date.parse('2024-04-01T00:00:00-04:00')
+      expect(getSearchDateRangeStart('lastMonth', now)).toBe(start)
+      expect(matchesDateRange(entry('start', start), 'lastMonth', now)).toBe(true)
+      expect(matchesDateRange(entry('start-before', start - 1), 'lastMonth', now)).toBe(false)
+      expect(matchesDateRange(entry('end-before', end - 1), 'lastMonth', now)).toBe(true)
+      expect(matchesDateRange(entry('end', end), 'lastMonth', now)).toBe(false)
+    } finally {
+      if (previousTimezone === undefined) delete nodeProcess.env.TZ
+      else nodeProcess.env.TZ = previousTimezone
+    }
+  })
+
   it.each(['all', 'today', 'recent7', 'thisWeek', 'thisMonth'] as const)('%s accepts future entries', (range) => {
     const now = new Date(2026, 4, 6, 12).getTime()
     expect(matchesDateRange(entry('future', new Date(2027, 0, 1).getTime()), range, now)).toBe(true)
@@ -408,6 +447,38 @@ describe('applyFilters', () => {
       .toEqual(['all'])
   })
 
+  it('上月与关键词、标签匹配、置顶、无标签和精确日取交集', () => {
+    const start = new Date(2026, 3, 1).getTime()
+    const end = new Date(2026, 4, 1).getTime()
+    const allTags = { ...entry('all', start + 9 * 60 * 60 * 1000, '登录联调', ['api', 'bug']), pinned: true }
+    const anyTag = { ...entry('any', end - 1, '登录修复', ['bug']), pinned: true }
+    const untagged = { ...entry('untagged', start + 11 * 24 * 60 * 60 * 1000, '登录记录'), pinned: true }
+    const list = [
+      allTags,
+      anyTag,
+      untagged,
+      entry('before', start - 1, '登录联调', ['api', 'bug']),
+      entry('this-month', end, '登录联调', ['api', 'bug']),
+    ]
+    const filters = {
+      ...EMPTY_FILTERS,
+      query: '登录',
+      tags: ['api', 'bug'],
+      tag: 'api',
+      tagMatchMode: 'all' as const,
+      dateRange: 'lastMonth' as const,
+      pinnedOnly: true,
+      now: new Date(2026, 4, 6, 12).getTime(),
+    }
+    expect(applyFilters(list, filters).map((item) => item.id)).toEqual(['all'])
+    expect(applyFilters(list, { ...filters, tagMatchMode: 'any' }).map((item) => item.id))
+      .toEqual(['all', 'any'])
+    expect(applyFilters(list, { ...filters, untaggedOnly: true }).map((item) => item.id))
+      .toEqual(['untagged'])
+    expect(applyFilters(list, { ...filters, tagMatchMode: 'any', dayKey: '2026-04-30' }).map((item) => item.id))
+      .toEqual(['any'])
+  })
+
   it('最近 7 天与关键词、标签匹配、置顶、无标签和精确日取交集', () => {
     const start = new Date(2026, 3, 30).getTime()
     const match = { ...entry('match', start + 9 * 60 * 60 * 1000, '登录联调', ['api', 'bug']), pinned: true }
@@ -653,9 +724,9 @@ describe('hasActiveFilters', () => {
   })
 
   it('clears a date-only filter when switching back to all', () => {
-    const ranges: SearchDateRange[] = ['all', 'today', 'yesterday', 'recent7', 'lastWeek', 'thisWeek', 'thisMonth', 'all']
+    const ranges: SearchDateRange[] = ['all', 'today', 'yesterday', 'recent7', 'lastWeek', 'thisWeek', 'thisMonth', 'lastMonth', 'all']
     const active = ranges.map((dateRange) => hasActiveFilters({ query: ' ', tag: null, dateRange }))
-    expect(active).toEqual([false, true, true, true, true, true, true, false])
+    expect(active).toEqual([false, true, true, true, true, true, true, true, false])
   })
 
   it.each([

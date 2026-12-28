@@ -812,7 +812,7 @@ describe('formatSearchResultsMarkdown', () => {
   })
 
   it.each([
-    ['today', '今天'], ['yesterday', '昨天'], ['recent7', '最近 7 天'], ['lastWeek', '上周'], ['thisWeek', '本周'], ['thisMonth', '本月'],
+    ['today', '今天'], ['yesterday', '昨天'], ['recent7', '最近 7 天'], ['lastWeek', '上周'], ['thisWeek', '本周'], ['thisMonth', '本月'], ['lastMonth', '上月'],
   ] as const)('说明 %s 时间范围，不按当前时间重新筛选', (dateRange, label) => {
     const entries = [entry('记录', '2026-12-01T09:15:00')]
     expect(formatSearchResultsMarkdown(entries, { query: '', tag: null, dateRange })).toBe(
@@ -868,6 +868,7 @@ describe('formatSearchResultsPlainText', () => {
     ['多标签满足全部', { query: '', tag: 'api', tags: ['api', '发布'], tagMatchMode: 'all' }, '筛选：#api + #发布（满足全部） · 共 1 条'],
     ['今天', { query: '', tag: null, dateRange: 'today' }, '筛选：今天 · 共 1 条'],
     ['最近 7 天', { query: '', tag: null, dateRange: 'recent7' }, '筛选：最近 7 天 · 共 1 条'],
+    ['上月', { query: '', tag: null, dateRange: 'lastMonth' }, '筛选：上月 · 共 1 条'],
     ['精确日', { query: '', tag: null, dayKey: '2026-12-03' }, '筛选：2026-12-03 · 共 1 条'],
     ['仅看置顶', { query: '', tag: null, pinnedOnly: true }, '筛选：仅看置顶 · 共 1 条'],
     ['无标签', { query: '', tag: null, untaggedOnly: true }, '筛选：无标签 · 共 1 条'],

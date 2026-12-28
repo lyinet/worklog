@@ -47,8 +47,8 @@ function plainCopyButton(html: string) {
 }
 
 describe('SearchBar', () => {
-  it('最近 7 天紧挨昨天，时间按钮按全部、今天、昨天、最近 7 天、上周、本周、本月排列', () => {
-    const html = renderSearchBar({ query: '', tag: null, dateRange: 'lastWeek' })
+  it('时间按钮按全部、今天、昨天、最近 7 天、上周、本周、本月、上月排列', () => {
+    const html = renderSearchBar({ query: '', tag: null, dateRange: 'lastMonth' })
     const timeGroup = html.match(/<div role="group" aria-label="按时间筛选"[^>]*>.*?<\/div>/)?.[0] ?? ''
     const group = timeGroup.replace(/^.*?>/, '').replace(/<\/div>$/, '')
     expect(timeGroup).toContain('grid-cols-3')
@@ -59,9 +59,10 @@ describe('SearchBar', () => {
       ['今天', 'false'],
       ['昨天', 'false'],
       ['最近 7 天', 'false'],
-      ['上周', 'true'],
+      ['上周', 'false'],
       ['本周', 'false'],
       ['本月', 'false'],
+      ['上月', 'true'],
     ])
   })
 
@@ -77,6 +78,7 @@ describe('SearchBar', () => {
       ['上周', 'false'],
       ['本周', 'false'],
       ['本月', 'false'],
+      ['上月', 'false'],
     ])
   })
 
@@ -92,6 +94,7 @@ describe('SearchBar', () => {
       ['上周', 'false'],
       ['本周', 'false'],
       ['本月', 'false'],
+      ['上月', 'false'],
     ])
   })
 
@@ -100,9 +103,18 @@ describe('SearchBar', () => {
       query: '', tag: null, dateRange: 'lastWeek', dayKey: '2026-05-03',
       pinnedOnly: true, untaggedOnly: true,
     })
-    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>上周<\/button>/)
-    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>昨天<\/button>/)
-    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>最近 7 天<\/button>/)
+    const timeGroup = html.match(/<div role="group" aria-label="按时间筛选"[^>]*>.*?<\/div>/)?.[0] ?? ''
+    const buttons = timeGroup.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g)
+    expect(Array.from(buttons, ([, pressed, label]) => [label, pressed])).toEqual([
+      ['全部', 'false'],
+      ['今天', 'false'],
+      ['昨天', 'false'],
+      ['最近 7 天', 'false'],
+      ['上周', 'false'],
+      ['本周', 'false'],
+      ['本月', 'false'],
+      ['上月', 'false'],
+    ])
     expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>仅看置顶<\/button>/)
     expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>无标签<\/button>/)
   })

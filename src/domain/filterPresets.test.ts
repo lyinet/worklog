@@ -152,9 +152,9 @@ describe('filter presets', () => {
     expect(createFilterPreset(full, '新预设', filter({ query: '新' })).error).toBe('limit-reached')
   })
 
-  it.each(['lastWeek', 'yesterday', 'recent7'] as const)('只选%s也能保存，序列化后重新应用仍保留时间范围', (dateRange) => {
+  it.each(['lastWeek', 'yesterday', 'recent7', 'lastMonth'] as const)('只选%s也能保存，序列化后重新应用仍保留时间范围', (dateRange) => {
     const range = filter({ dateRange })
-    const names = { lastWeek: '上周', yesterday: '昨天', recent7: '最近 7 天' } as const
+    const names = { lastWeek: '上周', yesterday: '昨天', recent7: '最近 7 天', lastMonth: '上月' } as const
     const created = createFilterPreset([], names[dateRange], range)
     expect(created.ok).toBe(true)
     const restored = parseFilterPresets(serializeFilterPresets(created.presets))

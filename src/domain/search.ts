@@ -3,7 +3,7 @@ import type { TagRenamePreview } from './tagManage'
 import { dayKey, startOfDay, startOfMonth, startOfWeek } from './time'
 import type { Entry } from './types'
 
-export type SearchDateRange = 'all' | 'today' | 'yesterday' | 'recent7' | 'lastWeek' | 'thisWeek' | 'thisMonth'
+export type SearchDateRange = 'all' | 'today' | 'yesterday' | 'recent7' | 'lastWeek' | 'thisWeek' | 'thisMonth' | 'lastMonth'
 
 export interface SearchFilters {
   query: string
@@ -111,6 +111,11 @@ function searchDateBounds(range: SearchDateRange, now = Date.now()): SearchDateB
       return { start: startOfWeek(now, 1) }
     case 'thisMonth':
       return { start: startOfMonth(now) }
+    case 'lastMonth': {
+      const d = new Date(startOfDay(now))
+      const start = new Date(d.getFullYear(), d.getMonth() - 1, 1)
+      return { start: start.getTime(), endExclusive: startOfMonth(now) }
+    }
   }
 }
 
@@ -118,7 +123,7 @@ export function getSearchDateRangeStart(range: SearchDateRange, now?: number): n
   return searchDateBounds(range, now).start
 }
 
-// 只有上周和昨天设上限，今天、本周和本月仍包含未来时间戳。
+// 只有上周、昨天和上月设上限，今天、本周和本月仍包含未来时间戳。
 function createdInRange(entry: Entry, { start, endExclusive }: SearchDateBounds): boolean {
   return (
     (start === null || entry.createdAt >= start) &&
