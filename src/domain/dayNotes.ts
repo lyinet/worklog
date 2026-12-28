@@ -1,5 +1,5 @@
 import { isLocalDay } from './time'
-import type { DayNote } from './types'
+import type { DayGroup, DayNote, Entry, ReviewOrder } from './types'
 
 const MAX_NOTE_LENGTH = 200
 
@@ -48,6 +48,22 @@ export function indexDayNotes(notes: readonly DayNote[]): Map<string, DayNote> {
     if (!current || note.updatedAt > current.updatedAt) byDay.set(note.day, note)
   }
   return byDay
+}
+
+/** 用备注的本地日键列出全部日期。count 为 null 表示没有标题，0 表示备注命中的空分组。 */
+export function getDayNoteRows(
+  notes: readonly DayNote[],
+  groups: readonly DayGroup<Entry>[],
+  order: ReviewOrder = 'newest',
+) {
+  const counts = new Map<string, number>()
+  for (const { key, entries } of groups) counts.set(key, entries.length)
+  const rows = [...indexDayNotes(notes)].flatMap(([dayKey, note]) => {
+    const preview = singleLineNote(note).trim()
+    return preview ? [{ dayKey, preview, count: counts.get(dayKey) ?? null }] : []
+  })
+  rows.sort((a, b) => a.dayKey.localeCompare(b.dayKey))
+  return order === 'newest' ? rows.reverse() : rows
 }
 
 export function mergeDayNotes(local: readonly DayNote[], incoming: readonly DayNote[]) {

@@ -151,6 +151,7 @@ describe('导入结果与撤回', () => {
   function menu(importFeedback: ImportFeedback) {
     return renderToStaticMarkup(createElement(MenuSheet, {
       open: true, entries: [], snippets: [], importFeedback, onUndoImport: vi.fn(),
+      groups: [], onJumpToDay: vi.fn(),
       onViewKept: vi.fn(), onDismissImportResult: vi.fn(),
       onClose: vi.fn(), onClearAll: vi.fn(), onOpenStats: vi.fn(), onPreviewBackup: vi.fn(),
       onImportBackup: vi.fn(), onRenameTag: vi.fn(), onAddSnippet: vi.fn(),

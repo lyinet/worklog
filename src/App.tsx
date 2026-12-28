@@ -159,9 +159,10 @@ export default function App() {
   const visibleIds = useMemo(() => new Set(filtered.map((entry) => entry.id)), [filtered])
   const selectedIdSet = new Set(selectedIds)
   const hiddenCount = selectedIds.filter(id => !visibleIds.has(id)).length
+  // 备注可先于记录加载。此时即使搜索命中备注，时间线也还没有可跳转的标题。
   const groups = useMemo(
-    () => groupByDay(filtered, now, reviewOrder, matchedNotes.keys()),
-    [filtered, now, reviewOrder, matchedNotes],
+    () => status === 'loading' ? [] : groupByDay(filtered, now, reviewOrder, matchedNotes.keys()),
+    [status, filtered, now, reviewOrder, matchedNotes],
   )
   const hasFilter = hasActiveFilters(filters)
   const highlightQuery = searching && filters.query.trim() ? filters.query : ''
@@ -623,6 +624,8 @@ export default function App() {
         filterPresets={filterPresets.presets}
         dayNotes={dayNotes}
         matchedNotes={matchedNotes}
+        groups={groups}
+        onJumpToDay={day => timelineRef.current?.jumpToDay(day)}
         onClose={() => setMenuOpen(false)}
         onClearAll={handleClearAll}
         onPreviewBackup={previewBackup}

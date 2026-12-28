@@ -19,6 +19,7 @@ const reviewOptions = [
 
 export interface TimelineHandle {
   jump: (id: string) => void
+  jumpToDay: (dayKey: string) => void
 }
 
 interface TimelineProps {
@@ -84,7 +85,7 @@ export function Timeline({
   const notes = useMemo(() => indexDayNotes(dayNotes ?? []), [dayNotes])
   const { copyMarkdown, copyPlainText, feedback } = useDayCopy(reviewOrder, notes)
   const { jump, jumpToDay, clear } = useMemo(createEntryJump, [])
-  useImperativeHandle(ref, () => ({ jump }), [jump])
+  useImperativeHandle(ref, () => ({ jump, jumpToDay }), [jump, jumpToDay])
   useEffect(() => clear, [clear])
 
   if (groups.length === 0) {

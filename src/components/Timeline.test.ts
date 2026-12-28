@@ -57,6 +57,12 @@ describe('时间线每日备注', () => {
   const entries = [entry(28, 17, '复盘'), entry(20, 9, '准备'), entry(28, 8, '联调')]
   const note = { day: '2026-12-28', text: '出差\n版本发布', updatedAt: now }
 
+  it('有存量备注但没有分组时只显示空状态，不生成日期标题', () => {
+    const html = renderTimeline([], 'newest', [note])
+    expect(html).toContain('还没有记录')
+    expect(html).not.toContain('id="day-')
+  })
+
   it('只有备注的日期显示 0 条、正确日期和编辑入口，高亮单行文本且不改变原文', () => {
     const stored = Object.freeze({ ...note, text: '准备 API\r\n出差，Api 出差中' })
     const filters = { query: ' api 出差 ', tag: null }

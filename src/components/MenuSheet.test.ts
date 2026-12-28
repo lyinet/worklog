@@ -54,6 +54,7 @@ function renderMenu(
 ) {
   return renderToStaticMarkup(createElement(MenuSheet, {
     open, entries, filtered, filters, dayNotes, snippets: [], importFeedback: null, onUndoImport: vi.fn(),
+    groups: [], onJumpToDay: vi.fn(),
     onViewKept: vi.fn(), onDismissImportResult: vi.fn(),
     onClose: vi.fn(), onClearAll: vi.fn(), onOpenStats: vi.fn(), onPreviewBackup: vi.fn(),
     onImportBackup: vi.fn(), onRenameTag: vi.fn(), onAddSnippet: vi.fn(),
@@ -80,6 +81,14 @@ it('菜单底部列出桌面快捷键', () => {
   expect(html).toContain('/ 或 Ctrl/Cmd + K 搜索')
   expect(html).toContain('n 新建记录')
   expect(html).toContain('Esc 关闭面板或搜索')
+})
+
+it('没有记录和备注时也能打开每日备注，入口在窄屏可换行', () => {
+  const button = renderMenu().match(/<button[^>]*>每日备注<span[^>]*>[^<]*<\/span><\/button>/)?.[0]
+  expect(button).toContain('aria-haspopup="dialog"')
+  expect(button).toContain('min-w-0')
+  expect(button).toContain('flex-wrap')
+  expect(button).not.toContain('disabled')
 })
 
 it('没有可见记录时禁用清空全部数据', () => {

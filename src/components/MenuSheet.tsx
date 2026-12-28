@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
-import type { DayNote, Entry } from '../domain/types'
+import type { DayGroup, DayNote, Entry } from '../domain/types'
 import type { FilterPreset } from '../domain/filterPresets'
 import type { Snippet } from '../domain/snippets'
 import { EMPTY_FILTERS, hasActiveFilters, matchingDayNotes, type SearchFilters } from '../domain/search'
@@ -21,6 +21,7 @@ import type { ImportFeedback } from '../state/useImportUndo'
 import { BackupImportPreview } from './BackupImportPreview'
 import { BackupImportResult } from './BackupImportResult'
 import { CaptureNotificationSetting } from './CaptureNotificationSetting'
+import { DayNotesSheet } from './DayNotesSheet'
 import { SummarySheet, type SummaryDownloadFormat } from './SummarySheet'
 import { SnippetManagerSheet, type SnippetManagerSheetProps } from './SnippetManagerSheet'
 import { TagManagerSheet, type TagManagerSheetProps } from './TagManagerSheet'
@@ -38,6 +39,8 @@ interface MenuSheetProps extends FilteredExportOptions {
   snippets: SnippetManagerSheetProps['snippets']
   filterPresets?: readonly FilterPreset[]
   dayNotes?: readonly DayNote[]
+  groups: readonly DayGroup<Entry>[]
+  onJumpToDay: (dayKey: string) => void
   onClose: () => void
   onClearAll: () => Promise<void>
   onOpenStats: () => void
@@ -194,6 +197,8 @@ export function MenuSheet({
   filterPresets = [],
   dayNotes = [],
   matchedNotes,
+  groups,
+  onJumpToDay,
   onClose,
   onClearAll,
   onOpenStats,
@@ -217,6 +222,7 @@ export function MenuSheet({
   const triggers = {
     tags: useRef<HTMLButtonElement>(null),
     snippets: useRef<HTMLButtonElement>(null),
+    dayNotes: useRef<HTMLButtonElement>(null),
     summary: useRef<HTMLButtonElement>(null),
     'confirm-clear': useRef<HTMLButtonElement>(null),
   }
@@ -247,6 +253,21 @@ export function MenuSheet({
         entries={entries}
         onClose={closeSheet}
         onRenameTag={onRenameTag}
+      />
+    )
+  }
+
+  if (sheet === 'dayNotes') {
+    return (
+      <DayNotesSheet
+        dayNotes={dayNotes}
+        groups={groups}
+        onClose={closeSheet}
+        onCloseAll={() => {
+          setSheet(null)
+          onClose()
+        }}
+        onJumpToDay={onJumpToDay}
       />
     )
   }
@@ -383,6 +404,17 @@ export function MenuSheet({
           >
             常用片段
             <span className="text-[12px] text-[#5d5d64]">每日站会 · 常用标签</span>
+          </button>
+
+          <button
+            type="button"
+            ref={triggers.dayNotes}
+            aria-haspopup="dialog"
+            onClick={() => setSheet('dayNotes')}
+            className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+          >
+            每日备注
+            <span className="text-[12px] text-[#8b8b90]">查看全部日期</span>
           </button>
 
           <div role="group" aria-label="导出分组" className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1">
