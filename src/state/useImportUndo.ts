@@ -6,7 +6,7 @@ import type { UseEntries } from './useEntries'
 
 export type ImportFeedback =
   | { kind: 'imported'; summary: BackupImportSummary; busy: boolean }
-  | { kind: 'result'; message: string }
+  | { kind: 'result'; message: string; keptEntryIds: string[] }
 
 /** 到期直接作废凭据，即使之后系统时钟回拨，也不能用旧引用撤回。 */
 export function scheduleImportExpiry(token: ImportUndoToken, onExpire: () => void) {
@@ -14,6 +14,12 @@ export function scheduleImportExpiry(token: ImportUndoToken, onExpire: () => voi
     expireImportUndo(token)
     onExpire()
   }, Math.max(0, token.deadline - Date.now()))
+  return () => clearTimeout(timer)
+}
+
+export function scheduleUndoResultExpiry(keptEntryIds: readonly string[], onExpire: () => void) {
+  if (keptEntryIds.length) return
+  const timer = setTimeout(onExpire, 6000)
   return () => clearTimeout(timer)
 }
 
@@ -29,10 +35,9 @@ export function useImportUndo(
   useEffect(() => {
     if (!feedback) return
     if (feedback.kind === 'result') {
-      const timer = window.setTimeout(() => {
+      return scheduleUndoResultExpiry(feedback.keptEntryIds, () => {
         setFeedback((current) => current === feedback ? null : current)
-      }, 6000)
-      return () => window.clearTimeout(timer)
+      })
     }
     if (feedback.busy || !feedback.summary.undo) return
     const { undo, ...summary } = feedback.summary
@@ -56,17 +61,23 @@ export function useImportUndo(
     const busy = { ...feedback, busy: true }
     setFeedback(busy)
     let message: string
+    let keptEntryIds: string[] = []
     try {
       const result = await undoImport(feedback.summary.undo)
       if (result?.snippets === 'restored') reloadSnippets()
       message = formatImportUndoResult(result)
+      keptEntryIds = result?.keptEntryIds ?? []
     } catch (cause) {
       message = `撤回导入失败：${cause instanceof Error ? cause.message : String(cause)}`
     } finally {
       undoing.current = false
     }
-    setFeedback((current) => current === busy ? { kind: 'result', message } : current)
+    setFeedback((current) => current === busy ? { kind: 'result', message, keptEntryIds } : current)
   }
 
-  return { feedback, confirm, undo }
+  function dismissResult() {
+    setFeedback((current) => current?.kind === 'result' ? null : current)
+  }
+
+  return { feedback, confirm, undo, dismissResult }
 }

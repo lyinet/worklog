@@ -10,7 +10,32 @@ describe('planImportUndo', () => {
   it('按确认写入前的 id 分类，只移除新增、恢复覆盖，不处理无关记录', () => {
     const snapshot = snapshotImport([before], [after, added])
     const plan = planImportUndo([added, after, { ...after, id: 'local' }], snapshot)
-    expect(plan).toEqual({ deletes: ['b'], writes: [before], skippedModified: 0 })
+    expect(plan).toEqual({ deletes: ['b'], writes: [before], skippedModified: 0, keptEntryIds: [] })
+  })
+
+  it('只列出跳过的 id，按新增、覆盖的快照顺序去重，计数与列表一致', () => {
+    const another = { ...added, id: 'z' }
+    const restored = { ...before, id: 'c' }
+    const removed = { ...added, id: 'd' }
+    const snapshot = snapshotImport(
+      [before, restored],
+      [after, another, removed, added, another, { ...after, id: 'c' }, after],
+    )
+    const changed = [after, added, another].map((entry) => ({ ...entry, text: '之后修改' }))
+    const plan = planImportUndo([...changed, removed, { ...after, id: 'c' }], snapshot)
+    expect(plan.deletes).toEqual(['d'])
+    expect(plan.writes).toEqual([restored])
+    expect(plan.keptEntryIds).toEqual(['z', 'b', 'a'])
+    expect(plan.skippedModified).toBe(plan.keptEntryIds.length)
+  })
+
+  it('快照里同一 id 有不同版本时，已移除或恢复的 id 不再计为保留', () => {
+    const snapshot = snapshotImport([before], [
+      { ...added, text: '另一个新增版本' }, added, after, { ...after, text: '另一个覆盖版本' },
+    ])
+    expect(planImportUndo([added, after], snapshot)).toEqual({
+      deletes: ['b'], writes: [before], skippedModified: 0, keptEntryIds: [],
+    })
   })
 
   it.each<[string, Partial<Entry>]>([
@@ -27,12 +52,16 @@ describe('planImportUndo', () => {
   ])('仅 %s 改变也同时保护新增和更新的记录', (_, change) => {
     const snapshot = snapshotImport([before], [after, added])
     const current = [after, added].map((entry) => ({ ...entry, ...change }))
-    expect(planImportUndo(current, snapshot)).toEqual({ deletes: [], writes: [], skippedModified: 2 })
+    expect(planImportUndo(current, snapshot)).toEqual({
+      deletes: [], writes: [], skippedModified: 2, keptEntryIds: ['b', 'a'],
+    })
   })
 
   it('待删除 id 即使尚未标记也受保护，已删除的记录不会复活', () => {
     const snapshot = snapshotImport([before], [after, added])
-    expect(planImportUndo([added], snapshot, added.id)).toEqual({ deletes: [], writes: [], skippedModified: 2 })
+    expect(planImportUndo([added], snapshot, added.id)).toEqual({
+      deletes: [], writes: [], skippedModified: 2, keptEntryIds: ['b', 'a'],
+    })
   })
 
   it('修改本机、备份或撤回计划的 tags 不影响快照', () => {
@@ -60,12 +89,13 @@ describe('sameSnippets', () => {
 })
 
 describe('formatImportUndoResult', () => {
-  const counts = { removed: 2, restored: 1, skippedModified: 0 }
+  const counts = { removed: 2, restored: 1, skippedModified: 0, keptEntryIds: [] }
 
   it('区分没有令牌、全部撤回和保留部分修改', () => {
     expect(formatImportUndoResult(null)).toBe('没有可撤回的导入')
     expect(formatImportUndoResult(counts)).toBe('已撤回本次导入：移除 2 条、恢复 1 条')
-    expect(formatImportUndoResult({ ...counts, skippedModified: 3 })).toContain('3 条在导入后被修改过，已保留')
+    expect(formatImportUndoResult({ ...counts, skippedModified: 3, keptEntryIds: ['a', 'b', 'c'] }))
+      .toContain('3 条在导入后被修改过，已保留')
   })
 
   it('区分片段恢复、内容变化和存储失败', () => {

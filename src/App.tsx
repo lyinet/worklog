@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BackupImportResult } from './components/BackupImportResult'
 import { CaptureBar } from './components/CaptureBar'
+import { scheduleEntryJump, shouldClearFiltersForJump } from './components/entryJump'
+import { KeptEntriesSheet } from './components/KeptEntriesSheet'
 import { MenuSheet } from './components/MenuSheet'
 import { SearchBar } from './components/SearchBar'
 import { StatsSheet } from './components/StatsSheet'
-import { Timeline } from './components/Timeline'
+import { Timeline, type TimelineHandle } from './components/Timeline'
 import { TopBar } from './components/TopBar'
 import { UndoBar } from './components/UndoBar'
 import { groupByDay } from './domain/grouping'
@@ -73,6 +75,8 @@ export default function App() {
   const captureInputRef = useRef<HTMLInputElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const timelineRef = useRef<TimelineHandle>(null)
+  const jumpAfterClose = useRef<string | null>(null)
 
   // 桌面小部件带 ?focus=capture 启动：等首帧渲染完再聚焦输入框。
   // WebView 里 focus() 只给焦点、不会拉起软键盘，原生壳要额外调 Keyboard.show()。
@@ -92,6 +96,7 @@ export default function App() {
   const [searching, setSearching] = useState(false)
   const [filters, setFilters] = useState(EMPTY_FILTERS)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [keptEntryIds, setKeptEntryIds] = useState<string[] | null>(null)
   // 仅开发期：?stats=1 直接展开统计面板，方便截图自查
   const [statsOpen, setStatsOpen] = useState(
     () => import.meta.env.DEV && new URLSearchParams(window.location.search).has('stats'),
@@ -114,6 +119,27 @@ export default function App() {
   function clearFilters() {
     setFilters(EMPTY_FILTERS)
   }
+
+  function viewKept(ids: string[]) {
+    setMenuOpen(false)
+    backup.dismissResult()
+    setKeptEntryIds(ids)
+  }
+
+  function jumpToKept(id: string) {
+    if (shouldClearFiltersForJump(id, filtered)) {
+      clearFilters()
+      setSearching(false)
+    }
+    jumpAfterClose.current = id
+    setKeptEntryIds(null)
+  }
+
+  // 搜索无匹配时 Timeline 会卸载。等面板关闭、筛选更新后，在下一帧跳转。
+  useEffect(() => {
+    if (keptEntryIds) return
+    return scheduleEntryJump(jumpAfterClose, (id) => timelineRef.current?.jump(id))
+  }, [keptEntryIds])
 
   return (
     <div className="flex h-full flex-col bg-[#0b0b0c]">
@@ -175,6 +201,7 @@ export default function App() {
           </div>
         ) : (
           <Timeline
+            ref={timelineRef}
             groups={groups}
             rankedTags={rankedTags}
             onUpdate={update}
@@ -203,7 +230,13 @@ export default function App() {
         <div className={`pointer-events-none fixed inset-x-0 z-40 flex justify-center px-3 ${
           pendingRemoval ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+160px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+88px)]'
         }`}>
-          <BackupImportResult compact feedback={backup.feedback} onUndo={backup.undo} />
+          <BackupImportResult
+            compact
+            feedback={backup.feedback}
+            onUndo={backup.undo}
+            onViewKept={viewKept}
+            onDismiss={backup.dismissResult}
+          />
         </div>
       )}
 
@@ -217,6 +250,8 @@ export default function App() {
         onImportBackup={backup.confirm}
         importFeedback={backup.feedback}
         onUndoImport={backup.undo}
+        onViewKept={viewKept}
+        onDismissImportResult={backup.dismissResult}
         onRenameTag={async (source, target) => {
           const result = await renameTag(source, target)
           setFilters((current) =>
@@ -230,6 +265,16 @@ export default function App() {
         onMoveSnippet={snippets.move}
         onOpenStats={() => setStatsOpen(true)}
       />
+
+      {keptEntryIds && (
+        <KeptEntriesSheet
+          keptEntryIds={keptEntryIds}
+          entries={entries}
+          pendingId={pendingRemoval?.entry.id}
+          onJump={jumpToKept}
+          onClose={() => setKeptEntryIds(null)}
+        />
+      )}
 
       {stats && (
         <StatsSheet

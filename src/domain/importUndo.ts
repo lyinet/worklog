@@ -12,6 +12,7 @@ export interface ImportUndoResult {
   removed: number
   restored: number
   skippedModified: number
+  keptEntryIds: string[]
   snippets?: 'restored' | 'skipped' | 'failed'
 }
 
@@ -48,10 +49,23 @@ export function planImportUndo(
     return !!entry && entry.id !== pendingId && entry.deleteAfter === undefined && sameEntry(entry, after)
   }
 
-  const deletes = snapshot.added.filter(unchanged).map((entry) => entry.id)
-  const writes = snapshot.updated.filter(({ after }) => unchanged(after)).map(({ before }) => copyEntry(before))
-  const skippedModified = snapshot.added.length + snapshot.updated.length - deletes.length - writes.length
-  return { deletes, writes, skippedModified }
+  const deletes: string[] = []
+  const writes: Entry[] = []
+  const kept = new Set<string>()
+  for (const entry of snapshot.added) {
+    if (unchanged(entry)) deletes.push(entry.id)
+    else kept.add(entry.id)
+  }
+  for (const { before, after } of snapshot.updated) {
+    if (unchanged(after)) writes.push(copyEntry(before))
+    else kept.add(after.id)
+  }
+  // 正常导入已按 id 去重。即使快照含同一 id 的多个版本，也只列出实际未撤回的记录。
+  if (kept.size) {
+    for (const id of deletes) kept.delete(id)
+    for (const entry of writes) kept.delete(entry.id)
+  }
+  return { deletes, writes, skippedModified: kept.size, keptEntryIds: [...kept] }
 }
 
 export function sameSnippets(current: readonly unknown[], after: readonly Snippet[]): boolean {

@@ -130,12 +130,13 @@ export async function undoBackup(
   latestImport.delete(store)
   if (Date.now() >= undo.deadline) return null
 
-  const result: ImportUndoResult = { removed: 0, restored: 0, skippedModified: 0 }
+  const result: ImportUndoResult = { removed: 0, restored: 0, skippedModified: 0, keptEntryIds: [] }
   if (undo.added.length || undo.updated.length) {
     const plan = await applyEntryChanges(store, (current) => planImportUndo(current, undo, pendingId))
     result.removed = plan.deletes.length
     result.restored = plan.writes.length
     result.skippedModified = plan.skippedModified
+    result.keptEntryIds = plan.keptEntryIds
   }
 
   // 记录落库期间片段也可能被编辑，紧挨着写回再同步读取和比较。

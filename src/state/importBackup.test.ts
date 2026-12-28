@@ -6,7 +6,7 @@ import type { Entry } from '../domain/types'
 import { loadSnippets, saveSnippets, SNIPPETS_STORAGE_KEY } from '../storage/snippets'
 import { MemoryStore } from '../storage/types'
 import { applyBackup, applyParsedBackup, IMPORT_UNDO_WINDOW_MS, previewBackup, undoBackup } from './importBackup'
-import { scheduleImportExpiry } from './useImportUndo'
+import { scheduleImportExpiry, scheduleUndoResultExpiry } from './useImportUndo'
 
 const at = Date.now() - 120_000
 
@@ -137,7 +137,7 @@ describe('undoBackup', () => {
     const { undo } = await applyParsedBackup(store, parsed, null)
     const unrelated = makeEntry('c', '之后新写的')
     await store.put(unrelated)
-    expect(await undoBackup(store, undo)).toEqual({ removed: 1, restored: 1, skippedModified: 0 })
+    expect(await undoBackup(store, undo)).toEqual({ removed: 1, restored: 1, skippedModified: 0, keptEntryIds: [] })
     expect(await store.all()).toStrictEqual([original, unrelated])
   })
 
@@ -155,9 +155,28 @@ describe('undoBackup', () => {
     ]
     await store.putMany(kept)
     await store.delete('e')
-    expect(await undoBackup(store, undo, 'd')).toEqual({ removed: 1, restored: 0, skippedModified: 5 })
+    const result = await undoBackup(store, undo, 'd')
+    expect(result).toEqual({
+      removed: 1, restored: 0, skippedModified: 5, keptEntryIds: ['b', 'd', 'a', 'c', 'e'],
+    })
+    expect(result?.keptEntryIds.length).toBe(result?.skippedModified)
     expect(await store.all()).toHaveLength(4)
     expect(await store.all()).toEqual(expect.arrayContaining(kept))
+  })
+
+  it('备份有重复 id 时，导入后编辑过的新增和覆盖记录各保留一次', async () => {
+    const store = new MemoryStore()
+    await store.put(makeEntry('a', '本机', at - 1))
+    const incoming = ['a', 'b', 'a', 'b'].map((id) => makeEntry(id, '导入'))
+    const { undo } = await run(store, backup(incoming))
+    expect(undo?.added.map((entry) => entry.id)).toEqual(['b'])
+    expect(undo?.updated.map(({ after }) => after.id)).toEqual(['a'])
+    const edited = (await store.all()).map((entry) => editEntry(entry, '已编辑'))
+    await store.putMany(edited)
+    expect(await undoBackup(store, undo)).toEqual({
+      removed: 0, restored: 0, skippedModified: 2, keptEntryIds: ['b', 'a'],
+    })
+    expect(await store.all()).toEqual(edited)
   })
 
   it('并发和重复撤回只读写一次，不能把令牌用于别的库', async () => {
@@ -168,7 +187,7 @@ describe('undoBackup', () => {
     expect(await undoBackup(new MemoryStore(), undo)).toBeNull()
     const first = undoBackup(store, undo)
     expect(await undoBackup(store, undo)).toBeNull()
-    expect(await first).toEqual({ removed: 1, restored: 0, skippedModified: 0 })
+    expect(await first).toEqual({ removed: 1, restored: 0, skippedModified: 0, keptEntryIds: [] })
     expect(await undoBackup(store, undo)).toBeNull()
     expect(remove).toHaveBeenCalledExactlyOnceWith('a')
     expect(all).toHaveBeenCalledTimes(1)
@@ -226,6 +245,22 @@ describe('undoBackup', () => {
     }
   })
 
+  it('仅普通撤回结果在 6 秒后消失，有保留记录时不启动倒计时', () => {
+    vi.useFakeTimers()
+    try {
+      const dismiss = vi.fn()
+      scheduleUndoResultExpiry(['a'], dismiss)
+      expect(vi.getTimerCount()).toBe(0)
+      scheduleUndoResultExpiry([], dismiss)
+      vi.advanceTimersByTime(5999)
+      expect(dismiss).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(dismiss).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('不能改写快照，复制令牌并替换撤回目标也不会消耗原令牌', async () => {
     const store = new MemoryStore()
     const local = makeEntry('local', '本机记录')
@@ -277,7 +312,7 @@ describe('常用片段备份', () => {
     expect(loadSnippets(storage)).toEqual([first, updated, last, added])
     for (const item of parsed.snippets ?? []) item.body = '之后修改'
     expect(await undoBackup(store, undo, null, storage)).toEqual({
-      removed: 0, restored: 0, skippedModified: 0, snippets: 'restored',
+      removed: 0, restored: 0, skippedModified: 0, keptEntryIds: [], snippets: 'restored',
     })
     expect(loadSnippets(storage)).toEqual([first, edited, last])
     expect(await undoBackup(store, undo, null, storage)).toBeNull()

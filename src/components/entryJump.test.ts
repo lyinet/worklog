@@ -1,15 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createEntryJump } from './entryJump'
+import { createEntryJump, scheduleEntryJump, shouldClearFiltersForJump } from './entryJump'
 
 function mockRow() {
   return { dataset: {}, scrollIntoView: vi.fn(), focus: vi.fn() }
 }
+
+describe('跳转前的筛选判断', () => {
+  it('目标已在结果中时保留筛选', () => {
+    expect(shouldClearFiltersForJump('a', [{ id: 'b' }, { id: 'a' }])).toBe(false)
+  })
+
+  it('结果仅含其他记录或没有匹配项时清除筛选', () => {
+    expect(shouldClearFiltersForJump('a', [{ id: 'ab' }])).toBe(true)
+    expect(shouldClearFiltersForJump('a', [])).toBe(true)
+  })
+})
 
 describe('时间线跳转', () => {
   const rows = new Map<string, ReturnType<typeof mockRow>>()
 
   beforeEach(() => {
     vi.useFakeTimers()
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(16), 16))
+    vi.stubGlobal('cancelAnimationFrame', clearTimeout)
     vi.stubGlobal('document', { getElementById: (id: string) => rows.get(id) ?? null })
     vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) })
   })
@@ -18,6 +31,36 @@ describe('时间线跳转', () => {
     rows.clear()
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  it('StrictMode 清理再执行时保留待跳转 id，挂载后只跳转并高亮一次', () => {
+    const pending = { current: 'a' }
+    const { jump } = createEntryJump()
+    const cancel = scheduleEntryJump(pending, jump)
+    cancel?.()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(pending.current).toBe('a')
+
+    scheduleEntryJump(pending, jump)
+    const row = mockRow()
+    rows.set('entry-a', row)
+    vi.advanceTimersByTime(16)
+    expect(pending.current).toBeNull()
+    expect(row.dataset).toHaveProperty('highlighted')
+    expect(scheduleEntryJump(pending, jump)).toBeUndefined()
+    vi.advanceTimersByTime(1500)
+    expect(row.scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(row.dataset).not.toHaveProperty('highlighted')
+  })
+
+  it('旧帧不会执行或清掉后来选中的目标', () => {
+    const pending = { current: 'a' }
+    const jump = vi.fn()
+    scheduleEntryJump(pending, jump)
+    pending.current = 'b'
+    vi.advanceTimersByTime(16)
+    expect(jump).not.toHaveBeenCalled()
+    expect(pending.current).toBe('b')
   })
 
   it('精确查找带特殊字符的 id，居中滚动并聚焦，1.5 秒后清除高亮', () => {

@@ -114,6 +114,7 @@ describe('导入结果与撤回', () => {
   function menu(importFeedback: ImportFeedback) {
     return renderToStaticMarkup(createElement(MenuSheet, {
       open: true, entries: [], snippets: [], importFeedback, onUndoImport: vi.fn(),
+      onViewKept: vi.fn(), onDismissImportResult: vi.fn(),
       onClose: vi.fn(), onClearAll: vi.fn(), onOpenStats: vi.fn(), onPreviewBackup: vi.fn(),
       onImportBackup: vi.fn(), onRenameTag: vi.fn(), onAddSnippet: vi.fn(),
       onUpdateSnippet: vi.fn(), onDeleteSnippet: vi.fn(), onMoveSnippet: vi.fn(),
@@ -121,7 +122,9 @@ describe('导入结果与撤回', () => {
   }
 
   function bar(feedback: ImportFeedback) {
-    return renderToStaticMarkup(createElement(BackupImportResult, { feedback, compact: true, onUndo: vi.fn() }))
+    return renderToStaticMarkup(createElement(BackupImportResult, {
+      feedback, compact: true, onUndo: vi.fn(), onViewKept: vi.fn(), onDismiss: vi.fn(),
+    }))
   }
 
   it('菜单和底部提示都提供撤回，有改动但窗口过期时只保留菜单统计', () => {
@@ -142,9 +145,20 @@ describe('导入结果与撤回', () => {
   it('撤回中按钮禁用，完成后显示结果', () => {
     for (const renderResult of [menu, bar]) {
       expect(renderResult({ ...feedback, busy: true })).toMatch(/<button[^>]*disabled[^>]*>撤回中…/)
-      const done = renderResult({ kind: 'result', message: '已撤回本次导入：移除 1 条、恢复 0 条' })
+      const done = renderResult({ kind: 'result', message: '已撤回本次导入：移除 1 条、恢复 0 条', keptEntryIds: [] })
       expect(done).toContain('已撤回本次导入')
       expect(done).not.toContain('>撤回本次导入<')
+      expect(done).not.toContain('查看保留')
+      expect(done).not.toContain('关闭撤回结果')
+    }
+  })
+
+  it('有保留记录时，菜单和底部提示都能查看或关闭结果', () => {
+    for (const renderResult of [menu, bar]) {
+      const html = renderResult({ kind: 'result', message: '1 条在导入后被修改过，已保留', keptEntryIds: ['a'] })
+      expect(html).toContain('>查看保留</button>')
+      expect(html).toContain('aria-label="关闭撤回结果"')
+      expect(html).not.toContain('>撤回本次导入<')
     }
   })
 })

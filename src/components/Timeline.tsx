@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useImperativeHandle, useMemo, type Ref } from 'react'
 import { dayToMarkdown } from '../domain/summary'
 import type { TagSuggestion } from '../domain/tagSuggest'
 import type { DayGroup, Entry } from '../domain/types'
@@ -8,7 +8,12 @@ import { createEntryJump, dayHeadingId, entryRowId } from './entryJump'
 import { EntryRow } from './EntryRow'
 import { PinnedStrip } from './PinnedStrip'
 
+export interface TimelineHandle {
+  jump: (id: string) => void
+}
+
 interface TimelineProps {
+  ref?: Ref<TimelineHandle>
   groups: DayGroup<Entry>[]
   rankedTags: readonly TagSuggestion[]
   onUpdate: (id: string, text: string) => Promise<void>
@@ -20,6 +25,7 @@ interface TimelineProps {
 }
 
 export function Timeline({
+  ref,
   groups,
   rankedTags,
   onUpdate,
@@ -31,6 +37,7 @@ export function Timeline({
 }: TimelineProps) {
   const { copy, feedback } = useCopyFeedback(1800)
   const { jump, jumpToDay, clear } = useMemo(createEntryJump, [])
+  useImperativeHandle(ref, () => ({ jump }), [jump])
   useEffect(() => clear, [clear])
 
   if (groups.length === 0) {

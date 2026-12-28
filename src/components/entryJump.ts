@@ -1,9 +1,27 @@
+import type { Entry } from '../domain/types'
+
 export function entryRowId(id: string) {
   return `entry-${id}`
 }
 
 export function dayHeadingId(dayKey: string) {
   return `day-${dayKey}`
+}
+
+export function shouldClearFiltersForJump(id: string, filtered: readonly Pick<Entry, 'id'>[]): boolean {
+  return !filtered.some((entry) => entry.id === id)
+}
+
+/** 取消帧时保留目标，让 StrictMode 重新执行 effect 时能再次预约跳转。 */
+export function scheduleEntryJump(pending: { current: string | null }, jump: (id: string) => void) {
+  const id = pending.current
+  if (id === null) return
+  const frame = requestAnimationFrame(() => {
+    if (pending.current !== id) return
+    pending.current = null
+    jump(id)
+  })
+  return () => cancelAnimationFrame(frame)
 }
 
 /** 记录和日期标题共用一个高亮，重复跳到同一目标也重新计时。 */

@@ -3,10 +3,14 @@ import type { ImportFeedback } from '../state/useImportUndo'
 interface BackupImportResultProps {
   feedback: ImportFeedback
   onUndo: () => void
+  onViewKept: (ids: string[]) => void
+  onDismiss: () => void
   compact?: boolean
 }
 
-export function BackupImportResult({ feedback, onUndo, compact = false }: BackupImportResultProps) {
+export function BackupImportResult({
+  feedback, onUndo, onViewKept, onDismiss, compact = false,
+}: BackupImportResultProps) {
   const summary = feedback.kind === 'imported' ? feedback.summary : null
   const busy = feedback.kind === 'imported' && feedback.busy
   if (compact && summary && !summary.undo) return null
@@ -20,7 +24,7 @@ export function BackupImportResult({ feedback, onUndo, compact = false }: Backup
         : 'mt-2 rounded-lg bg-[#14201a] px-3 py-2 text-[13px] text-[#7ee2a8]'}
     >
       {feedback.kind === 'result' ? (
-        <p className="break-words leading-5">{feedback.message}</p>
+        <p className="min-w-0 flex-1 break-words leading-5">{feedback.message}</p>
       ) : compact ? (
         <p className="flex-1">备份已导入</p>
       ) : (
@@ -35,6 +39,25 @@ export function BackupImportResult({ feedback, onUndo, compact = false }: Backup
             </span>
           )}
         </p>
+      )}
+      {feedback.kind === 'result' && feedback.keptEntryIds.length > 0 && (
+        <div className={`flex shrink-0 items-center gap-1 ${compact ? '-mr-2' : 'mt-2'}`}>
+          <button
+            type="button"
+            onClick={() => onViewKept(feedback.keptEntryIds)}
+            className="rounded-xl bg-[#7ee2a8] px-3 py-2.5 font-semibold text-[#0b0b0c]"
+          >
+            查看保留
+          </button>
+          <button
+            type="button"
+            aria-label="关闭撤回结果"
+            onClick={onDismiss}
+            className="size-10 rounded-xl text-xl text-[#a1a1a8] active:bg-white/10"
+          >
+            ×
+          </button>
+        </div>
       )}
       {summary?.undo && (
         <button

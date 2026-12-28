@@ -22,6 +22,8 @@ interface MenuSheetProps {
   onImportBackup: UseEntries['importBackup']
   importFeedback: ImportFeedback | null
   onUndoImport: () => void
+  onViewKept: (ids: string[]) => void
+  onDismissImportResult: () => void
   onRenameTag: TagManagerSheetProps['onRenameTag']
   onAddSnippet: SnippetManagerSheetProps['onAdd']
   onUpdateSnippet: SnippetManagerSheetProps['onUpdate']
@@ -85,6 +87,8 @@ export function MenuSheet({
   onImportBackup,
   importFeedback,
   onUndoImport,
+  onViewKept,
+  onDismissImportResult,
   onRenameTag,
   onAddSnippet,
   onUpdateSnippet,
@@ -151,6 +155,7 @@ export function MenuSheet({
     if (importing) return
     const input = fileRef.current
     if (typeof action !== 'string') {
+      onDismissImportResult()
       setConfirming(false)
       setImportResult(null)
     }
@@ -282,7 +287,12 @@ export function MenuSheet({
               />
             )}
             {!importResult && !importing && importFeedback && (
-              <BackupImportResult feedback={importFeedback} onUndo={onUndoImport} />
+              <BackupImportResult
+                feedback={importFeedback}
+                onUndo={onUndoImport}
+                onViewKept={onViewKept}
+                onDismiss={onDismissImportResult}
+              />
             )}
             {importResult?.kind === 'error' && (
               <p role="alert" data-testid="import-result" className="mt-2 break-words rounded-lg bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">
