@@ -32,6 +32,8 @@ const PRESETS: { value: SummaryPreset; label: string }[] = [
   { value: 'recent7', label: '最近 7 天' },
   { value: 'thisMonth', label: '本月' },
   { value: 'lastMonth', label: '上月' },
+  { value: 'thisYear', label: '今年' },
+  { value: 'lastYear', label: '去年' },
 ]
 
 const DOWNLOAD_BUTTON_CLASS = 'rounded-xl border border-[#2f4a3c] bg-[#14201a] py-3 text-[14px] font-medium text-[#7ee2a8] disabled:opacity-40'

@@ -4,7 +4,14 @@ import { groupByDay } from './grouping'
 import { normalizeTag } from './tags'
 import { dayKey, formatClock, startOfDay } from './time'
 
-export type SummaryPreset = 'thisWeek' | 'lastWeek' | 'recent7' | 'thisMonth' | 'lastMonth'
+export type SummaryPreset =
+  | 'thisWeek'
+  | 'lastWeek'
+  | 'recent7'
+  | 'thisMonth'
+  | 'lastMonth'
+  | 'thisYear'
+  | 'lastYear'
 
 export interface SummaryRange {
   start: string
@@ -70,6 +77,14 @@ export function summaryRange(preset: SummaryPreset, now = Date.now()): SummaryRa
     case 'lastMonth':
       start = new Date(year, month - 1, 1)
       end = new Date(year, month, 0)
+      break
+    case 'thisYear':
+      start = new Date(year, 0, 1)
+      end = new Date(year, 11, 31)
+      break
+    case 'lastYear':
+      start = new Date(year - 1, 0, 1)
+      end = new Date(year - 1, 11, 31)
       break
   }
 

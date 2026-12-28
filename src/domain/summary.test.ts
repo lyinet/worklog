@@ -358,6 +358,20 @@ describe('summaryRange', () => {
       .toEqual({ start: '2026-11-16', end: '2026-11-22' })
   })
 
+  it('今年覆盖全年，年初和年末作为 now 时结果一致', () => {
+    const expected = { start: '2026-01-01', end: '2026-12-31' }
+    expect(summaryRange('thisYear', new Date(2026, 0, 1).getTime())).toEqual(expected)
+    expect(summaryRange('thisYear', new Date(2026, 11, 31, 23, 59, 59, 999).getTime()))
+      .toEqual(expected)
+  })
+
+  it.each([
+    [2025, '2024-01-01', '2024-12-31'],
+    [2026, '2025-01-01', '2025-12-31'],
+  ] as const)('去年覆盖上一整年（now 为 %i）', (year, start, end) => {
+    expect(summaryRange('lastYear', new Date(year, 6, 15, 12).getTime())).toEqual({ start, end })
+  })
+
   it('跨年周和最近 7 天不截断到当年', () => {
     const now = new Date(2026, 0, 1, 12).getTime()
     expect(summaryRange('thisWeek', now)).toEqual({ start: '2025-12-29', end: '2026-01-04' })
@@ -408,6 +422,82 @@ describe('summaryRange', () => {
   it('最近 7 天跨夏令时仍是 7 个日历日', () => {
     expect(summaryRange('recent7', new Date(2026, 10, 3, 12).getTime()))
       .toEqual({ start: '2026-10-28', end: '2026-11-03' })
+  })
+})
+
+describe('annual summary boundaries', () => {
+  it('今年包含首尾两天，排除前后相邻年份', () => {
+    const range = summaryRange('thisYear', new Date(2026, 5, 15, 12).getTime())
+    const summary = createSummary([
+      entry('before', '2025-12-31T23:59:59.999'),
+      entry('start', '2026-01-01T00:00:00'),
+      entry('end', '2026-12-31T23:59:59.999'),
+      entry('after', '2027-01-01T00:00:00'),
+    ], range)
+
+    expect(summary.total).toBe(2)
+    expect(summary.timeline.flatMap((day) => day.entries.map((item) => item.id)))
+      .toEqual(['start', 'end'])
+  })
+
+  it('去年包含首尾两天，排除前年和今年', () => {
+    const range = summaryRange('lastYear', new Date(2026, 5, 15, 12).getTime())
+    const summary = createSummary([
+      entry('before', '2024-12-31T23:59:59.999'),
+      entry('start', '2025-01-01T00:00:00'),
+      entry('end', '2025-12-31T23:59:59.999'),
+      entry('after', '2026-01-01T00:00:00'),
+    ], range)
+
+    expect(summary.total).toBe(2)
+    expect(summary.timeline.flatMap((day) => day.entries.map((item) => item.id)))
+      .toEqual(['start', 'end'])
+  })
+
+  it('闰年 2024 包含 2 月 29 日，非闰年 2025 仍以 12 月 31 日为结束日', () => {
+    const leapThisYear = summaryRange('thisYear', new Date(2024, 1, 29, 12).getTime())
+    const leapLastYear = summaryRange('lastYear', new Date(2025, 1, 28, 12).getTime())
+    const nonLeapThisYear = summaryRange('thisYear', new Date(2025, 1, 28, 12).getTime())
+    const nonLeapLastYear = summaryRange('lastYear', new Date(2026, 1, 28, 12).getTime())
+
+    expect(leapThisYear).toEqual({ start: '2024-01-01', end: '2024-12-31' })
+    expect(leapLastYear).toEqual(leapThisYear)
+    expect(createSummary([entry('leap-day', '2024-02-29T23:59:59.999')], leapThisYear).total).toBe(1)
+    expect(createSummary([entry('leap-day', '2024-02-29T23:59:59.999')], leapLastYear).total).toBe(1)
+    expect(nonLeapThisYear).toEqual({ start: '2025-01-01', end: '2025-12-31' })
+    expect(nonLeapLastYear).toEqual(nonLeapThisYear)
+  })
+
+  it('去年在上一年年初和年末作为 now 时范围一致', () => {
+    const expected = { start: '2024-01-01', end: '2024-12-31' }
+    expect(summaryRange('lastYear', new Date(2025, 0, 1).getTime())).toEqual(expected)
+    expect(summaryRange('lastYear', new Date(2025, 11, 31, 23, 59, 59, 999).getTime()))
+      .toEqual(expected)
+  })
+
+  it.each([
+    ['thisYear', new Date(2026, 5, 15, 12).getTime(), '2025-12-31', '2026-06-15', '2027-01-01'],
+    ['lastYear', new Date(2026, 5, 15, 12).getTime(), '2024-12-31', '2025-06-15', '2026-01-01'],
+  ] as const)('%s 范围内的标签筛选排除范围外同标签记录', (preset, now, before, inside, after) => {
+    const summary = createSummary([
+      entry('before', before + 'T23:59:59.999', ['work']),
+      entry('inside', inside + 'T09:00:00', ['work']),
+      entry('other', inside + 'T10:00:00', ['ops']),
+      entry('after', after + 'T00:00:00', ['work']),
+    ], summaryRange(preset, now), { tag: 'work' })
+
+    expect(summary.total).toBe(1)
+    expect(summary.timeline.flatMap((day) => day.entries.map((item) => item.id))).toEqual(['inside'])
+  })
+
+  it.each([
+    ['thisYear', new Date(2026, 5, 15, 12).getTime(), '2026-01-01 ~ 2026-12-31'],
+    ['lastYear', new Date(2026, 5, 15, 12).getTime(), '2025-01-01 ~ 2025-12-31'],
+  ] as const)('%s 的 Markdown 和纯文本标题包含计算出的范围', (preset, now, label) => {
+    const summary = createSummary([], summaryRange(preset, now))
+
+    expect(summaryToMarkdown(summary)).toContain('# 工作周报 · ' + label)
+    expect(summaryToPlainText(summary)).toContain('工作周报 · ' + label)
   })
 })
 

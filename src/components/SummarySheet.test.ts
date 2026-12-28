@@ -34,7 +34,7 @@ function exportButtons(html: string) {
 }
 
 describe('SummarySheet', () => {
-  it('时间范围下拉按顺序包含上月', () => {
+  it('时间范围下拉按顺序包含今年和去年', () => {
     const html = renderSummarySheet()
     const options = [...html.matchAll(/<option[^>]*value="([^"]+)"[^>]*>([^<]*)<\/option>/g)]
       .map(([, value, label]) => [value, label])
@@ -45,6 +45,8 @@ describe('SummarySheet', () => {
       ['recent7', '最近 7 天'],
       ['thisMonth', '本月'],
       ['lastMonth', '上月'],
+      ['thisYear', '今年'],
+      ['lastYear', '去年'],
       ['custom', '自选日期'],
     ])
     expect(html).toMatch(/<option[^>]*value="thisWeek"[^>]*selected=""[^>]*>本周<\/option>/)
