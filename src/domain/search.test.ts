@@ -56,6 +56,22 @@ describe('getSearchDateRangeStart / matchesDateRange', () => {
     expectBoundary('today', new Date(2026, 4, 6, 17, 30).getTime(), new Date(2026, 4, 6).getTime())
   })
 
+  it.each([
+    ['普通日期', new Date(2026, 4, 6, 12), new Date(2026, 4, 5)],
+    ['跨月', new Date(2026, 2, 1, 12), new Date(2026, 1, 28)],
+    ['跨年', new Date(2027, 0, 1, 12), new Date(2026, 11, 31)],
+    ['夏令时', new Date(2024, 2, 11, 12), new Date(2024, 2, 10)],
+    ['秋季回拨', new Date(2024, 10, 4, 12), new Date(2024, 10, 3)],
+  ] as const)('昨天按本地日历计算起止边界（%s）', (_, now, startDate) => {
+    const nowMs = now.getTime()
+    const start = startDate.getTime()
+    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    expectBoundary('yesterday', nowMs, start)
+    expect(matchesDateRange(entry('last', end - 1), 'yesterday', nowMs)).toBe(true)
+    expect(matchesDateRange(entry('today', end), 'yesterday', nowMs)).toBe(false)
+    expect(matchesDateRange(entry('future', end + 1), 'yesterday', nowMs)).toBe(false)
+  })
+
   it('thisWeek starts on Monday, excluding the last millisecond of Sunday', () => {
     expectBoundary('thisWeek', new Date(2026, 4, 6, 12).getTime(), new Date(2026, 4, 4).getTime())
   })
@@ -342,6 +358,37 @@ describe('applyFilters', () => {
     expect(applyFilters(list, { ...lastWeek, dayKey: '2026-05-06' })).toEqual([])
   })
 
+  it('昨天与关键词、标签匹配、置顶、无标签和精确日取交集', () => {
+    const yesterdayStart = new Date(2026, 4, 5).getTime()
+    const allTags = { ...entry('all', yesterdayStart + 9 * 60 * 60 * 1000, '登录联调', ['api', 'bug']), pinned: true }
+    const anyTag = { ...entry('any', yesterdayStart + 10 * 60 * 60 * 1000, '登录修复', ['bug']), pinned: true }
+    const untagged = { ...entry('untagged', yesterdayStart + 11 * 60 * 60 * 1000, '登录记录'), pinned: true }
+    const list = [
+      allTags,
+      anyTag,
+      untagged,
+      entry('before', yesterdayStart - 1, '登录联调', ['api', 'bug']),
+      entry('today', new Date(2026, 4, 6).getTime(), '登录联调', ['api', 'bug']),
+    ]
+    const filters = {
+      ...EMPTY_FILTERS,
+      query: '登录',
+      tags: ['api', 'bug'],
+      tag: 'api',
+      tagMatchMode: 'all' as const,
+      dateRange: 'yesterday' as const,
+      pinnedOnly: true,
+      now,
+    }
+    expect(applyFilters(list, filters).map((item) => item.id)).toEqual(['all'])
+    expect(applyFilters(list, { ...filters, tagMatchMode: 'any' }).map((item) => item.id))
+      .toEqual(['all', 'any'])
+    expect(applyFilters(list, { ...filters, untaggedOnly: true }).map((item) => item.id))
+      .toEqual(['untagged'])
+    expect(applyFilters(list, { ...filters, dayKey: '2026-05-05' }).map((item) => item.id))
+      .toEqual(['all'])
+  })
+
   it('空选择不过滤，单选与旧 tag 一致，显式 tags 优先', () => {
     expect(applyFilters(entries, { query: '', tag: 'api', tags: [] })).toEqual(entries)
     const single = { ...filters, tag: 'bug', tags: ['api'] }
@@ -547,6 +594,7 @@ describe('hasActiveFilters', () => {
     [{ query: ' 登录 ', tag: null }, true],
     [{ query: '', tag: 'api' }, true],
     [{ query: '', tag: null, dateRange: 'today' }, true],
+    [{ query: '', tag: null, dateRange: 'yesterday' }, true],
     [{ query: ' ', tag: null, dateRange: 'thisWeek' }, true],
     [{ query: '', tag: null, dateRange: 'thisMonth' }, true],
     [{ query: '登录', tag: 'api', dateRange: 'today' }, true],
@@ -555,9 +603,9 @@ describe('hasActiveFilters', () => {
   })
 
   it('clears a date-only filter when switching back to all', () => {
-    const ranges: SearchDateRange[] = ['all', 'today', 'lastWeek', 'thisWeek', 'thisMonth', 'all']
+    const ranges: SearchDateRange[] = ['all', 'today', 'yesterday', 'lastWeek', 'thisWeek', 'thisMonth', 'all']
     const active = ranges.map((dateRange) => hasActiveFilters({ query: ' ', tag: null, dateRange }))
-    expect(active).toEqual([false, true, true, true, true, false])
+    expect(active).toEqual([false, true, true, true, true, true, false])
   })
 
   it.each([

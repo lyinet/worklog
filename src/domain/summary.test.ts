@@ -616,7 +616,7 @@ describe('formatSearchResultsMarkdown', () => {
   })
 
   it.each([
-    ['today', '今天'], ['lastWeek', '上周'], ['thisWeek', '本周'], ['thisMonth', '本月'],
+    ['today', '今天'], ['yesterday', '昨天'], ['lastWeek', '上周'], ['thisWeek', '本周'], ['thisMonth', '本月'],
   ] as const)('说明 %s 时间范围，不按当前时间重新筛选', (dateRange, label) => {
     const entries = [entry('记录', '2026-12-01T09:15:00')]
     expect(formatSearchResultsMarkdown(entries, { query: '', tag: null, dateRange })).toBe(

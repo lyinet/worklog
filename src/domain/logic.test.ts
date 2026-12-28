@@ -121,6 +121,17 @@ describe('toFilteredMarkdown', () => {
     ])
   })
 
+  it('导出昨天的筛选结果时，标题下方写明昨天和命中数', () => {
+    const md = toFilteredMarkdown([bug], { query: '', tag: null, dateRange: 'yesterday' })
+    expect(md.split('\n').slice(0, 2)).toEqual([
+      '# 工作记录（筛选结果）',
+      '筛选：昨天 · 共 1 条',
+    ])
+    expect(md.split('\n')[1]).toBe(formatSearchResultsMarkdown([bug], {
+      query: '', tag: null, dateRange: 'yesterday',
+    }).split('\n')[0])
+  })
+
   it('组合筛选说明沿用搜索结果的条件顺序和文字', () => {
     const filters: SearchFilters = {
       query: '调通',

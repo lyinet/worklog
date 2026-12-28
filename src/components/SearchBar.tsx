@@ -13,6 +13,7 @@ import { useCopyFeedback, type CopyFeedback } from './clipboard'
 const DATE_RANGES = [
   ['all', '全部'],
   ['today', '今天'],
+  ['yesterday', '昨天'],
   ['lastWeek', '上周'],
   ['thisWeek', '本周'],
   ['thisMonth', '本月'],
@@ -185,11 +186,11 @@ export function SearchBar({
           {copyLabel === '复制结果' ? '' : copyLabel}
         </span>
       </div>
-      <div className="no-scrollbar mt-2 flex max-w-sm gap-1.5 overflow-x-auto">
+      <div className="mt-2 max-w-sm">
         <div
           role="group"
           aria-label="按时间筛选"
-          className="grid min-w-max flex-1 grid-cols-5 gap-1.5 [&>button]:px-1.5"
+          className="grid grid-cols-3 gap-1.5 [&>button]:px-1.5"
         >
           {DATE_RANGES.map(([range, label]) => {
             const active = dayKey === undefined && dateRange === range
@@ -206,22 +207,24 @@ export function SearchBar({
             )
           })}
         </div>
-        <button
-          type="button"
-          aria-pressed={pinnedOnly}
-          onClick={() => onChange({ pinnedOnly: !pinnedOnly })}
-          className={chipClass(pinnedOnly)}
-        >
-          仅看置顶
-        </button>
-        <button
-          type="button"
-          aria-pressed={untaggedOnly}
-          onClick={() => onChange({ untaggedOnly: !untaggedOnly })}
-          className={chipClass(untaggedOnly)}
-        >
-          无标签
-        </button>
+        <div className="no-scrollbar mt-1.5 flex gap-1.5 overflow-x-auto">
+          <button
+            type="button"
+            aria-pressed={pinnedOnly}
+            onClick={() => onChange({ pinnedOnly: !pinnedOnly })}
+            className={chipClass(pinnedOnly)}
+          >
+            仅看置顶
+          </button>
+          <button
+            type="button"
+            aria-pressed={untaggedOnly}
+            onClick={() => onChange({ untaggedOnly: !untaggedOnly })}
+            className={chipClass(untaggedOnly)}
+          >
+            无标签
+          </button>
+        </div>
       </div>
       {hasPresetRow && (
         <div className="no-scrollbar mt-2 flex min-w-0 items-center gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="常用筛选">
