@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import {
   canExpandDayNote, dayNoteLineCount, dayNotePresetRange, dayNoteRowPlainText, dayNotesMarkdown, dayNotesPlainText,
-  filterDayNoteRows, getDayNoteRows, parseDayNoteInput,
+  filterDayNoteRows, getDayNoteRows, parseDayNoteCopyInput, parseDayNoteInput,
 } from '../domain/dayNotes'
 import { dayKey, isValidDayRange } from '../domain/time'
 import type { DayGroup, DayNote, DayNoteLineFilter, DayRange, Entry, ReviewOrder } from '../domain/types'
@@ -38,17 +38,23 @@ export interface DayNotesListOptions {
   dayNotesUnsaved?: boolean
   groups: readonly DayGroup<Entry>[]
   onSaveDayNote: UseEntries['saveDayNote']
+  readDayNoteCopySource: UseEntries['readDayNoteCopySource']
+  onCopyDayNote: UseEntries['copyDayNote']
   onDownload: (content: string, format: DayNotesDownloadFormat) => void
   onClose: () => void
   onCloseAll: () => void
   onJumpToDay: (dayKey: string) => void
 }
 
-type NoteEdit = {
+type NoteDraft = {
   dayKey: string
   draft: string
   error: string | null
-} & ({ kind: 'inline' } | { kind: 'add'; existing: string | null })
+}
+type InlineEdit = NoteDraft & { kind: 'inline' }
+type NoteEdit = InlineEdit
+  | (NoteDraft & { kind: 'add'; existing: string | null })
+  | (NoteDraft & { kind: 'copy'; source: InlineEdit; existing: DayNote | null })
 
 function useDayNoteRange(onChange: () => void) {
   const [range, setRange] = useState<{
@@ -83,7 +89,8 @@ function useDayNoteRange(onChange: () => void) {
 }
 
 export function useDayNotesList({
-  dayNotes, dayNotesUnsaved, groups, onSaveDayNote, onDownload, onClose, onCloseAll, onJumpToDay,
+  dayNotes, dayNotesUnsaved, groups, onSaveDayNote, readDayNoteCopySource, onCopyDayNote,
+  onDownload, onClose, onCloseAll, onJumpToDay,
 }: DayNotesListOptions) {
   const [order, setOrder] = useState<ReviewOrder>('newest')
   const [query, changeQuery] = useState('')
@@ -95,6 +102,7 @@ export function useDayNotesList({
   const [active, setActive] = useState<NoteEdit | null>(null)
   const edit = active?.kind === 'inline' ? active : null
   const adding = active?.kind === 'add' ? active : null
+  const copying = active?.kind === 'copy' ? active : null
   const editInput = useRef<HTMLTextAreaElement>(null)
   const allRows = useMemo(() => getDayNoteRows(dayNotes, groups, order), [dayNotes, groups, order])
   const rows = useMemo(
@@ -181,6 +189,24 @@ export function useDayNotesList({
     })
   }
 
+  function startCopy() {
+    if (!edit) return
+    const draft = readDayNoteCopySource(edit.dayKey)
+    if (draft === undefined) {
+      setActive({ ...edit, error: '来源备注已删除，无法复制。' })
+      return
+    }
+    setActive({
+      kind: 'copy', source: edit, dayKey: dayKey(Date.now()), draft, error: null, existing: null,
+    })
+  }
+
+  function finishSave(day: string, text: string) {
+    if (fullTextDay === day) setFullTextDay(null)
+    setSavedNote({ day, text })
+    setActive(null)
+  }
+
   function saveAddition(confirmed: string | null) {
     if (!adding) return
     const input = parseDayNoteInput(adding.dayKey, adding.draft, 'add')
@@ -201,34 +227,63 @@ export function useDayNotesList({
         : { ...adding, error: null, existing: result.existing })
       return
     }
-    if (fullTextDay === adding.dayKey) setFullTextDay(null)
-    setSavedNote({ day: adding.dayKey, text: input.text })
-    setActive(null)
+    finishSave(adding.dayKey, input.text)
+  }
+
+  function saveCopy(confirmed: DayNote | null) {
+    // 确认期间即使目标已被另一页删除，表单的默认提交也不能代替「替换」。
+    if (!copying || (copying.existing && !confirmed)) return
+    const { source, dayKey: day, draft } = copying
+    const input = parseDayNoteCopyInput(source.dayKey, day, draft)
+    if ('error' in input) {
+      setActive({ ...copying, error: input.error, existing: null })
+      return
+    }
+    const result = onCopyDayNote(source.dayKey, day, input.text, confirmed)
+    if (result) {
+      setActive(typeof result === 'string'
+        ? { ...copying, error: result, existing: null }
+        : { ...copying, error: confirmed ? '目标备注已更新，请重新确认。' : null, existing: result.existing })
+      return
+    }
+    finishSave(day, input.text)
   }
 
   function cancel() {
-    setActive(adding?.existing ? { ...adding, existing: null } : null)
+    if (active && active.kind !== 'inline' && active.existing) {
+      setActive({ ...active, existing: null, error: null })
+    } else {
+      setActive(copying?.source ?? null)
+    }
   }
 
   const editor = edit ? {
     ...edit,
     input: editInput,
     change: (draft: string) => setActive({ ...edit, draft, error: null }),
+    startCopy,
     cancel,
     save: () => save(edit.draft),
     clear: () => save(''),
   } : null
 
-  const addForm = adding ? {
-    ...adding,
-    changeDate: (dayKey: string) => setActive({ ...adding, dayKey, existing: null, error: null }),
-    changeDraft: (draft: string) => setActive({ ...adding, draft, existing: null, error: null }),
+  const form = adding ?? copying
+  const fields = form ? {
+    dayKey: form.dayKey,
+    draft: form.draft,
+    error: form.error,
+    existing: form.kind === 'copy' ? form.existing?.text ?? null : form.existing,
+    changeDate: (dayKey: string) => setActive({ ...form, dayKey, existing: null, error: null }),
+    changeDraft: (draft: string) => setActive({ ...form, draft, existing: null, error: null }),
     cancel,
-    save: () => saveAddition(null),
+    save: () => copying ? saveCopy(null) : saveAddition(null),
     replace: () => {
-      if (adding.existing) saveAddition(adding.existing)
+      if (copying?.existing) saveCopy(copying.existing)
+      if (adding?.existing) saveAddition(adding.existing)
     },
   } : null
+  const addForm = adding ? fields : null
+  const copyForm = copying && fields ? { ...fields, sourceDay: copying.source.dayKey } : null
 
   // 筛选只隐藏行。即使草稿不可见，Escape 和原生取消也应先退出编辑。
   function onCancel(event: SyntheticEvent<HTMLDialogElement>) {
@@ -254,7 +309,7 @@ export function useDayNotesList({
 
   return {
     order, setOrder, query, setQuery, range, lineFilter, setLineFilter, rows, hasNotes: allRows.length > 0,
-    hintDay, select, fullTextDay, toggleFullText, startEdit, editor, toggleAdd, addForm, savedHidden,
+    hintDay, select, fullTextDay, toggleFullText, startEdit, editor, toggleAdd, addForm, copyForm, savedHidden,
     onKeyDown, onCancel, preserveLineBreaks, setPreserveLineBreaks, separateByNote, setSeparateByNote,
     exportActions, copyRow, rowFeedback: copyTarget && rowFeedback,
   }
@@ -263,7 +318,7 @@ export function useDayNotesList({
 export function DayNotesList({
   order, setOrder, query, setQuery, range, lineFilter, setLineFilter, rows, hasNotes,
   hintDay, select, fullTextDay, toggleFullText,
-  startEdit, editor, toggleAdd, addForm, savedHidden, preserveLineBreaks, setPreserveLineBreaks,
+  startEdit, editor, toggleAdd, addForm, copyForm, savedHidden, preserveLineBreaks, setPreserveLineBreaks,
   separateByNote, setSeparateByNote, exportActions, copyRow, rowFeedback,
 }: ReturnType<typeof useDayNotesList>) {
   const { custom } = range
@@ -277,6 +332,8 @@ export function DayNotesList({
   useEffect(() => {
     fullText.current?.scrollIntoView({ block: 'nearest' })
   }, [fullTextDay])
+
+  if (copyForm) return <AddDayNoteForm {...copyForm} />
 
   return (
     <>
@@ -471,6 +528,7 @@ export function DayNotesList({
                   )}
                   <div className="mt-1 flex min-w-0 flex-wrap items-center justify-end gap-2 text-[13px]">
                     <button type="button" onClick={editor.clear} className="mr-auto h-9 px-3 text-[#e8b4b4]">清除</button>
+                    <button type="button" onClick={editor.startCopy} className={rowActionClass}>复制到其他日期</button>
                     <button type="button" onClick={editor.cancel} className="h-9 px-3 text-[#a1a1a8]">取消</button>
                     <button type="button" onClick={editor.save} className="h-9 rounded-lg bg-[#14201a] px-3 text-[#7ee2a8]">保存</button>
                   </div>

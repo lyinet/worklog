@@ -5,10 +5,12 @@ import { getAvailableDays, getDayJumpRows } from '../domain/dateJump'
 import { indexDayNotes } from '../domain/dayNotes'
 import { groupByDay } from '../domain/grouping'
 import { applyFilters, matchingDayNotes } from '../domain/search'
+import { dayKey } from '../domain/time'
 import type { DayNote, Entry } from '../domain/types'
 import { useDayNotes } from '../state/useDayNotes'
 import { DAY_NOTES_STORAGE_KEY, loadDayNotes } from '../storage/dayNotes'
 import * as clipboard from './clipboard'
+import { AddDayNoteForm } from './AddDayNoteForm'
 import { DayNotesList, useDayNotesList, type DayNotesListOptions } from './DayNotesList'
 import { DayNotesSheet } from './DayNotesSheet'
 import { noteExportControls } from './noteExport.testUtils'
@@ -35,6 +37,8 @@ function sheetProps(dayNotes = notes) {
   return {
     dayNotes, groups, dayNotesUnsaved: false,
     onSaveDayNote: vi.fn<DayNotesListOptions['onSaveDayNote']>(() => null),
+    readDayNoteCopySource: vi.fn<DayNotesListOptions['readDayNoteCopySource']>(),
+    onCopyDayNote: vi.fn<DayNotesListOptions['onCopyDayNote']>(() => null),
     onDownload: vi.fn<DayNotesListOptions['onDownload']>(),
     onClose: vi.fn(), onCloseAll: vi.fn(), onJumpToDay: vi.fn(),
   }
@@ -98,6 +102,8 @@ function setupSession(dayNotes = notes) {
     props.dayNotes = session.notes
     props.dayNotesUnsaved = session.unsaved
     props.onSaveDayNote.mockImplementation(session.actions.save)
+    props.readDayNoteCopySource.mockImplementation(session.actions.readCopySource)
+    props.onCopyDayNote.mockImplementation(session.actions.copy)
     return props
   }
   function writeFromAnotherTab(notes: readonly DayNote[]) {
@@ -1920,6 +1926,334 @@ describe('总览新增每日备注', () => {
     expect(confirm).toMatch(/<div role="alert"[^>]*min-w-0[^>]*break-all/)
     expect(confirm).toMatch(/<p[^>]*min-w-0[^>]*break-all[^>]*whitespace-pre-wrap[^>]*>只有备注/)
     expect(confirm).toMatch(/<button[^>]*min-w-0[^>]*>替换<\/button>/)
+  })
+})
+
+describe('总览复制到其他日期', () => {
+  const source = { day: '2026-12-26', text: '站会\r\n跟进', updatedAt: 10 }
+  const target = { day: today, text: '排期\n待确认', updatedAt: 20 }
+  const other = { day: '2026-12-27', text: '联调', updatedAt: 30 }
+  const start: Step = list => list.editor!.startCopy()
+  const open = [editDay(source.day), start]
+  const to = (day: string): Step => list => list.copyForm!.changeDate(day)
+  const type = (text: string): Step => list => list.copyForm!.changeDraft(text)
+  const submit: Step = list => list.copyForm!.save()
+  const replace: Step = list => list.copyForm!.replace()
+  const cancel: Step = list => noteExportControls(AddDayNoteForm(list.copyForm!)).click('取消')
+
+  it('从行内编辑器的独立按钮打开，预填已保存的原文，不带入编辑草稿', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    const { useSession, setItem, props } = setupSession([source])
+    const html = renderControls(useSession,
+      controls => controls.click('编辑 2026-12-26 的备注'),
+      controls => controls.change('2026-12-26 的备注', '还没保存'),
+      controls => controls.click('复制到其他日期'),
+    )
+    expect(html).toContain('<form aria-label="复制到其他日期"')
+    expect(html).toMatch(/目标日期<input[^>]*type="date"[^>]*value="2026-12-28"/)
+    expect(html).toMatch(/<textarea[^>]*aria-label="副本内容"[^>]*>站会\r?\n跟进<\/textarea>/)
+    expect(html).not.toMatch(/maxlength|还没保存|复制这条/i)
+    expect(props.onCopyDayNote).not.toHaveBeenCalled()
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    expect(setItem).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { label: '午夜', boundary: new Date(2026, 11, 19).getTime(), before: '2026-12-18', after: '2026-12-19' },
+    { label: '闰年月末', boundary: new Date(2024, 2, 1).getTime(), before: '2024-02-29', after: '2024-03-01' },
+    { label: '年末', boundary: new Date(2027, 0, 1).getTime(), before: '2026-12-31', after: '2027-01-01' },
+    // 取纽约切换前的最后一毫秒再加一，避开跳过或重复的本地时刻。
+    {
+      label: '夏令时开始', boundary: new Date(2026, 2, 8, 1, 59, 59, 999).getTime() + 1,
+      before: '2026-03-08', after: '2026-03-08',
+    },
+    {
+      label: '夏令时结束', boundary: new Date(2026, 10, 1, 1, 59, 59, 999).getTime() + 1,
+      before: '2026-11-01', after: '2026-11-01',
+    },
+  ])('$label 前后按打开时的本地日期预填，已打开的表单不跳日', ({ boundary, before, after }) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(boundary - 1)
+    const { render, setItem } = setupSession([source])
+    render(...open, list => {
+      expect(list.copyForm?.dayKey).toBe(dayKey(Date.now()))
+      expect(list.copyForm?.dayKey).toBe(before)
+      clock.mockReturnValue(boundary)
+    }, list => expect(list.copyForm?.dayKey).toBe(before), cancel, start, list => {
+      expect(list.copyForm?.dayKey).toBe(dayKey(Date.now()))
+      expect(list.copyForm?.dayKey).toBe(after)
+    })
+    expect(setItem).not.toHaveBeenCalled()
+  })
+
+  it('可改到空日期并修改文字，保持来源时间戳、其他日期、查找和排序', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    const { render, setItem, props } = setupSession([source, other])
+    const html = render(search('站会'), list => list.setOrder('oldest'), ...open,
+      to('2024-02-29'), type('　站会\n新议题  '), submit, list => {
+        expect(list.editor).toBeNull()
+        expect(list.copyForm).toBeNull()
+        expect(list.order).toBe('oldest')
+        expect(list.query).toBe('站会')
+      })
+    expect(rowDays(html)).toEqual(['2024-02-29', source.day])
+    expect(html).not.toContain(hiddenAfterSave)
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(loadDayNotes()).toEqual([source, other, { day: '2024-02-29', text: '站会\n新议题', updatedAt: now }])
+    expect(props.dayNotes).toEqual(loadDayNotes())
+  })
+
+  it.each(['\r\n', '\r', '\n', '\u2028', '\u2029'])('未编辑的副本原样保留内部换行 %j', separator => {
+    const note = { ...source, text: ['站会', '', '跟进'].join(separator) }
+    const { render } = setupSession([note])
+    render(...open, to(target.day), submit)
+    expect(loadDayNotes()).toEqual([note, { day: target.day, text: note.text, updatedAt: expect.any(Number) }])
+  })
+
+  it.each([
+    { reason: '空日期', day: '', draft: '计划', error: '请选择有效日期。' },
+    { reason: '格式错误', day: '2026-2-03', draft: '计划', error: '请选择有效日期。' },
+    { reason: '日期不存在', day: '2026-02-30', draft: '计划', error: '请选择有效日期。' },
+    { reason: '同日', day: source.day, draft: '不同文字', error: '目标日期不能与来源日期相同。' },
+    { reason: '空文字', day: target.day, draft: '', error: '请输入备注。' },
+    { reason: '全空白', day: target.day, draft: '　\n\t ', error: '请输入备注。' },
+    { reason: '超长', day: target.day, draft: '🚀'.repeat(201), error: '备注最多 200 个字。' },
+  ])('$reason 时保留原草稿，不进入替换确认，不写入', ({ day, draft, error }) => {
+    const { render, props, setItem } = setupSession([source, target])
+    const html = render(...open, to(day), type(draft), submit, list => {
+      expect(list.copyForm).toMatchObject({ dayKey: day, draft, error, existing: null })
+    })
+    expect(html).toContain(error)
+    expect(html).not.toMatch(/maxlength|这一天已有备注|>替换</i)
+    expect(props.onCopyDayNote).not.toHaveBeenCalled()
+    expect(setItem).not.toHaveBeenCalled()
+    expect(loadDayNotes()).toEqual([source, target])
+  })
+
+  it('201 个 emoji 报错后可改成 200 个并保存', () => {
+    const { render, setItem } = setupSession([source])
+    const limit = '🚀'.repeat(200)
+    render(...open, to(target.day), type(limit + '🚀'), submit, type(' ' + limit + '\n'),
+      list => expect(list.copyForm?.error).toBeNull(), submit)
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(indexDayNotes(loadDayNotes()).get(target.day)?.text).toBe(limit)
+  })
+
+  it('查找隐藏的目标也显示多行原文，只有明确替换才写入', () => {
+    const { render, setItem } = setupSession([source, target])
+    const steps = [search('站会'), ...open, to(target.day), submit]
+    const html = render(...steps)
+    expect(html).toContain('这一天已有备注')
+    expect(html).toMatch(/<p[^>]*whitespace-pre-wrap[^>]*>排期\n待确认<\/p>/)
+    expect(html).toContain('>替换</button>')
+    expect(html).not.toContain('>保存</button>')
+    expect(setItem).not.toHaveBeenCalled()
+    const saved = render(...steps, replace)
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(rowDays(saved)).toEqual([target.day, source.day])
+    expect(saved).not.toContain(hiddenAfterSave)
+    expect(loadDayNotes()).toEqual([source, { ...target, text: source.text, updatedAt: expect.any(Number) }])
+  })
+
+  it('换目标或修改副本后旧确认失效，改回原日期也必须重新确认', () => {
+    const { render, setItem } = setupSession([source, target, other])
+    const noConflict: Step = list => expect(list.copyForm?.existing).toBeNull()
+    render(...open, to(target.day), submit, to(other.day), noConflict, replace,
+      submit, list => expect(list.copyForm?.existing).toBe(other.text),
+      type('改副本'), noConflict, submit, to(target.day), noConflict, replace, submit, list => {
+        expect(list.copyForm?.existing).toBe(target.text)
+        expect(setItem).not.toHaveBeenCalled()
+      }, replace)
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(loadDayNotes()).toEqual([source, other, { ...target, text: '改副本', updatedAt: expect.any(Number) }])
+  })
+
+  it.each(['取消按钮', 'Escape', '原生取消'])('%s 逐层退出确认和副本，恢复行内草稿，不写入', method => {
+    const { render, props, setItem } = setupSession([source, target])
+    const preventDefault = vi.fn()
+    const escape = (isComposing: boolean): Step => list => list.onKeyDown({
+      key: 'Escape', nativeEvent: { isComposing }, preventDefault: () => preventDefault(),
+    } as Parameters<List['onKeyDown']>[0])
+    const nativeCancel: Step = list => list.onCancel({ preventDefault: () => preventDefault() } as Parameters<List['onCancel']>[0])
+    const dismiss = method === '取消按钮' ? cancel : method === 'Escape' ? escape(false) : nativeCancel
+    const html = render(editDay(source.day), changeDraft('行内草稿'), start,
+      to(target.day), type('副本草稿'), submit, escape(true), list => {
+        expect(list.copyForm?.existing).toBe(target.text)
+        expect(preventDefault).not.toHaveBeenCalled()
+      }, dismiss, list => {
+        expect(list.copyForm).toMatchObject({ dayKey: target.day, draft: '副本草稿', existing: null })
+      }, dismiss, list => {
+        expect(list.copyForm).toBeNull()
+        expect(list.editor).toMatchObject({ dayKey: source.day, draft: '行内草稿' })
+      })
+    expect(html).toContain('>行内草稿</textarea>')
+    expect(html).not.toContain('副本草稿')
+    if (method !== '取消按钮') expect(preventDefault).toHaveBeenCalledTimes(2)
+    expect(props.onClose).not.toHaveBeenCalled()
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    expect(setItem).not.toHaveBeenCalled()
+  })
+
+  it('首次保存前另一页占用空目标，先确认新内容，写入时保留其他日期的最新修改', () => {
+    const { render, writeFromAnotherTab, setItem } = setupSession([source, other])
+    const latest = { ...other, text: '另一页改过', updatedAt: 31 }
+    render(...open, to(target.day), type('我的草稿'), () => writeFromAnotherTab([source, other, target]),
+      submit, list => {
+        expect(list.copyForm).toMatchObject({ existing: target.text, draft: '我的草稿' })
+        expect(setItem).not.toHaveBeenCalled()
+        expect(loadDayNotes()).toEqual([source, other, target])
+        writeFromAnotherTab([source, latest, target])
+      }, replace)
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(loadDayNotes()).toEqual([source, latest, { ...target, text: '我的草稿', updatedAt: expect.any(Number) }])
+  })
+
+  it.each([
+    { field: '原文', latest: { ...target, text: '另一页\r\n新内容' } },
+    { field: '时间戳', latest: { ...target, updatedAt: 21 } },
+  ])('等待替换时另一页仅改变目标的$field，展示新版本并重新确认', ({ latest }) => {
+    const { render, props, writeFromAnotherTab, setItem } = setupSession([source, target])
+    render(...open, to(target.day), type('我的草稿'), submit, list => {
+      expect(list.copyForm?.existing).toBe(target.text)
+      writeFromAnotherTab([source, latest])
+    }, replace, list => {
+      expect(list.copyForm).toMatchObject({
+        existing: latest.text, draft: '我的草稿', dayKey: target.day, error: '目标备注已更新，请重新确认。',
+      })
+      expect(setItem).not.toHaveBeenCalled()
+      expect(loadDayNotes()).toEqual([source, latest])
+    }, replace)
+    expect(props.onCopyDayNote).toHaveBeenLastCalledWith(source.day, target.day, '我的草稿', latest)
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(loadDayNotes()).toEqual([source, { ...target, text: '我的草稿', updatedAt: expect.any(Number) }])
+  })
+
+  it('确认前另一页删除目标，不自动重建，保留草稿并等用户再次保存', () => {
+    const { render, writeFromAnotherTab, setItem } = setupSession([source, target])
+    render(...open, to(target.day), type('保留这份'), submit, () => writeFromAnotherTab([source]),
+      submit, list => {
+        expect(list.copyForm?.existing).toBe(target.text)
+        expect(setItem).not.toHaveBeenCalled()
+        noteExportControls(AddDayNoteForm(list.copyForm!)).click('替换')
+      }, list => {
+        expect(list.copyForm).toMatchObject({
+          existing: null, draft: '保留这份', dayKey: target.day, error: '目标备注已删除，请重新保存。',
+        })
+        expect(setItem).not.toHaveBeenCalled()
+        expect(loadDayNotes()).toEqual([source])
+      }, submit)
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(loadDayNotes()).toEqual([source, { ...target, text: '保留这份', updatedAt: expect.any(Number) }])
+  })
+
+  it('行内编辑时另一页修改来源，打开副本使用最新已保存原文', () => {
+    const { render, writeFromAnotherTab } = setupSession([source])
+    const latest = { ...source, text: '新的\r\n站会', updatedAt: 11 }
+    render(editDay(source.day), changeDraft('未保存'), () => writeFromAnotherTab([latest]),
+      start, list => expect(list.copyForm?.draft).toBe(latest.text), to(target.day), submit)
+    expect(loadDayNotes()).toEqual([latest, { ...target, text: latest.text, updatedAt: expect.any(Number) }])
+  })
+
+  it('行内编辑时另一页删除来源，提示并保留行内草稿，不从旧列表复制', () => {
+    const { render, writeFromAnotherTab, setItem } = setupSession([source, other])
+    const html = render(editDay(source.day), changeDraft('未保存'), () => writeFromAnotherTab([other]), start)
+    expect(html).toContain('来源备注已删除，无法复制。')
+    expect(html).toContain('>未保存</textarea>')
+    expect(html).not.toContain('<form')
+    expect(setItem).not.toHaveBeenCalled()
+    expect(loadDayNotes()).toEqual([other])
+  })
+
+  it.each([
+    { action: '修改', remaining: [{ ...source, text: '另一页的版本', updatedAt: 11 }] },
+    { action: '删除', remaining: [] },
+  ])('独立表单打开后另一页$action来源，保存副本不回写旧来源', ({ remaining }) => {
+    const { render, writeFromAnotherTab, setItem } = setupSession([source])
+    render(...open, to(target.day), () => writeFromAnotherTab(remaining), submit)
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(loadDayNotes()).toEqual([...remaining, { ...target, text: source.text, updatedAt: expect.any(Number) }])
+  })
+
+  it('来源被删除且目标被占用，退出冲突和复制后仍能看到原编辑草稿', () => {
+    const { render, writeFromAnotherTab, setItem } = setupSession([source])
+    const html = render(editDay(source.day), changeDraft('正在编辑'), start, to(target.day),
+      () => writeFromAnotherTab([target]), submit, list => expect(list.copyForm?.existing).toBe(target.text),
+      cancel, cancel)
+    expect(html).toContain('>正在编辑</textarea>')
+    expect(setItem).not.toHaveBeenCalled()
+    expect(loadDayNotes()).toEqual([target])
+  })
+
+  it.each([
+    { filter: '关键词', steps: [search('站会')], note: source, text: '新议题' },
+    { filter: '日期范围', steps: customDates(source.day, source.day), note: source, text: source.text },
+    { filter: '单行', steps: [chooseLines('single')], note: { ...source, text: '站会' }, text: '站会\n跟进' },
+    { filter: '多行', steps: [chooseLines('multi')], note: source, text: '只有一行' },
+  ])('新副本被$filter筛选隐藏时提示已保存，保留原筛选', ({ steps, note, text }) => {
+    const { render } = setupSession([note])
+    const html = render(...steps, ...open, to(target.day), type(text), submit)
+    expect(rowDays(html)).toEqual([source.day])
+    expect(html).toContain(hiddenAfterSave)
+    expect(html).not.toMatch(/<form|<textarea/)
+    expect(indexDayNotes(loadDayNotes()).get(target.day)?.text).toBe(text)
+  })
+
+  const warning = '每日备注写入失败，改动仅在本次会话有效。'
+  it('写入失败只显示会话警告，隐藏的副本仍留在会话中', () => {
+    const { render, props, setItem } = setupSession([source])
+    setItem.mockImplementationOnce(() => { throw new Error('空间不足') })
+    const html = render(search('站会'), ...open, to(target.day), type('会话值'), submit, list => {
+      expect(list.copyForm).toBeNull()
+      expect(list.editor).toBeNull()
+      expect(list.savedHidden).toBe(false)
+    })
+    expect(rowDays(html)).toEqual([source.day])
+    expect(html).not.toContain(hiddenAfterSave)
+    expect(loadDayNotes()).toEqual([source])
+    expect(props.dayNotesUnsaved).toBe(true)
+    expect(indexDayNotes(props.dayNotes).get(target.day)?.text).toBe('会话值')
+    expect(renderToStaticMarkup(createElement(DayNotesSheet, props))).toContain(warning)
+  })
+
+  it.each(['复制', '编辑'])('写入失败后再次%s，保留会话副本并在成功后清除警告', operation => {
+    const { render, props, setItem } = setupSession([source, other])
+    setItem.mockImplementationOnce(() => { throw new Error('空间不足') })
+    const next = operation === '复制'
+      ? [editDay(target.day), start, to('2026-12-29'), submit]
+      : [editDay(other.day), changeDraft('调整联调'), save]
+    render(...open, to(target.day), type('会话副本'), submit, () => {
+      expect(props.dayNotesUnsaved).toBe(true)
+      expect(loadDayNotes()).toEqual([source, other])
+    }, ...next)
+    const saved = indexDayNotes(loadDayNotes())
+    expect(saved.get(target.day)?.text).toBe('会话副本')
+    expect(saved.get(source.day)).toEqual(source)
+    if (operation === '复制') expect(saved.get('2026-12-29')?.text).toBe('会话副本')
+    else expect(saved.get(other.day)?.text).toBe('调整联调')
+    expect(setItem).toHaveBeenCalledTimes(2)
+    expect(props.dayNotesUnsaved).toBe(false)
+    expect(props.dayNotes).toEqual(loadDayNotes())
+    expect(renderToStaticMarkup(createElement(DayNotesSheet, props))).not.toContain(warning)
+  })
+
+  it('副本仍可单条复制到剪贴板，新增和编辑继续各自写入', () => {
+    const copied = vi.fn((_key: clipboard.CopyFeedback['key']) => true)
+    mockCopyFeedback(copied)
+    const { render, setItem, props } = setupSession([source])
+    const html = render(...open, to(target.day), submit, copyDay(target.day), list => {
+      expect(list.copyForm).toBeNull()
+      expect(list.rowFeedback).toEqual({ key: target.day, ok: true })
+      expect(setItem).toHaveBeenCalledTimes(1)
+      list.toggleAdd()
+    }, list => list.addForm!.changeDate(other.day), list => list.addForm!.changeDraft('新增'),
+      list => list.addForm!.save(), editDay(other.day), changeDraft('编辑后'), save)
+    expect(copied).toHaveBeenCalledExactlyOnceWith(target.day)
+    expect(props.onCopyDayNote).toHaveBeenCalledTimes(1)
+    expect(props.onSaveDayNote.mock.calls).toEqual([[other.day, '新增', null], [other.day, '编辑后']])
+    expect(setItem).toHaveBeenCalledTimes(3)
+    expect(rowDays(html)).toEqual([target.day, other.day, source.day])
+    expect(indexDayNotes(loadDayNotes()).get(target.day)?.text).toBe(source.text)
+    expect(html).toContain('>编辑后</span>')
   })
 })
 

@@ -1,4 +1,5 @@
 interface AddDayNoteFormProps {
+  sourceDay?: string
   dayKey: string
   draft: string
   error: string | null
@@ -11,11 +12,11 @@ interface AddDayNoteFormProps {
 }
 
 export function AddDayNoteForm({
-  dayKey, draft, error, existing, changeDate, changeDraft, cancel, save, replace,
+  sourceDay, dayKey, draft, error, existing, changeDate, changeDraft, cancel, save, replace,
 }: AddDayNoteFormProps) {
   return (
     <form
-      aria-label="新增备注"
+      aria-label={sourceDay ? '复制到其他日期' : '新增备注'}
       noValidate
       onSubmit={event => {
         event.preventDefault()
@@ -23,17 +24,19 @@ export function AddDayNoteForm({
       }}
       className="mb-2 grid min-w-0 shrink-0 grid-cols-1 gap-2 rounded-xl border border-[#2f4a3c] p-2 text-[13px]"
     >
+      {sourceDay && <p className="min-w-0 break-all text-[#c9c9ce]">来自 {sourceDay} 的备注</p>}
       <label className="min-w-0 text-[#9a9aa2]">
-        备注日期
+        {sourceDay ? '目标日期' : '备注日期'}
         <input
           type="date"
+          autoFocus={!!sourceDay}
           value={dayKey}
           onChange={event => changeDate(event.currentTarget.value)}
           className="mt-1 block h-10 w-full min-w-0 rounded-lg border border-[#2f4a3c] bg-[#0b0b0c] px-2 text-[14px] text-[#e6e6e8] [color-scheme:dark] focus-visible:outline-2 focus-visible:outline-[#7ee2a8]"
         />
       </label>
       <textarea
-        aria-label="备注内容"
+        aria-label={sourceDay ? '副本内容' : '备注内容'}
         placeholder="备注内容"
         rows={3}
         value={draft}

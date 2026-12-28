@@ -57,6 +57,8 @@ export interface UseEntries {
   dayNotes: readonly DayNote[]
   dayNotesUnsaved: boolean
   saveDayNote: ReturnType<typeof useDayNotes>['actions']['save']
+  readDayNoteCopySource: ReturnType<typeof useDayNotes>['actions']['readCopySource']
+  copyDayNote: ReturnType<typeof useDayNotes>['actions']['copy']
   status: LoadStatus
   error: string | null
   add: (text: string, source?: NotificationEntrySource) => Promise<Entry | null>
@@ -514,6 +516,8 @@ export function useEntries(store: EntryStore): UseEntries {
       dayNotes,
       dayNotesUnsaved,
       saveDayNote: noteActions.save,
+      readDayNoteCopySource: noteActions.readCopySource,
+      copyDayNote: noteActions.copy,
       status,
       error,
       add,

@@ -60,6 +60,7 @@ function renderMenu(
   return renderToStaticMarkup(createElement(Component, {
     open, entries, filtered, filters, dayNotes, snippets: [], importFeedback: null, onUndoImport: vi.fn(),
     groups: [], onJumpToDay: vi.fn(), dayNotesUnsaved: false, onSaveDayNote: vi.fn(),
+    readDayNoteCopySource: vi.fn(), onCopyDayNote: vi.fn(),
     onViewKept: vi.fn(), onDismissImportResult: vi.fn(),
     onClose: vi.fn(), onClearAll: vi.fn(), onOpenStats: vi.fn(), onPreviewBackup: vi.fn(),
     onImportBackup: vi.fn(), onRenameTag: vi.fn(), onAddSnippet: vi.fn(),

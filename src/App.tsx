@@ -69,6 +69,8 @@ export default function App() {
     dayNotes,
     dayNotesUnsaved,
     saveDayNote,
+    readDayNoteCopySource,
+    copyDayNote,
     status,
     error,
     add,
@@ -629,6 +631,8 @@ export default function App() {
         dayNotes={dayNotes}
         dayNotesUnsaved={dayNotesUnsaved}
         onSaveDayNote={saveDayNote}
+        readDayNoteCopySource={readDayNoteCopySource}
+        onCopyDayNote={copyDayNote}
         matchedNotes={matchedNotes}
         groups={groups}
         onJumpToDay={day => timelineRef.current?.jumpToDay(day)}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   canExpandDayNote, dayNoteLineCount, dayNotePresetRange, dayNoteRowPlainText, dayNotesMarkdown, dayNotesPlainText,
-  filterDayNoteRows, formatNoteParagraph, getDayNoteRows, mergeDayNotes, parseDayNoteInput, singleLineNote,
+  filterDayNoteRows, formatNoteParagraph, getDayNoteRows, mergeDayNotes, parseDayNoteCopyInput, parseDayNoteInput, singleLineNote,
   splitDayNoteHighlight, storedDayNote, updateDayNote,
 } from './dayNotes'
 import { groupByDay } from './grouping'
@@ -31,6 +31,44 @@ describe('新增每日备注校验', () => {
     const tooLong = '字'.repeat(200) + '🚀'
     expect(parseDayNoteInput(date, tooLong, 'add')).toEqual({ error: '备注最多 200 个字。' })
     expect(updateDayNote([], date, tooLong, 1)).toEqual({ error: '备注最多 200 个字。' })
+  })
+})
+
+describe('复制每日备注校验', () => {
+  const target = '2026-12-29'
+
+  it('只修剪首尾，写入副本时保留内部换行，不修改来源或输入列表', () => {
+    const source = Object.freeze({ ...local, text: '站会\r\n跟进\n\n确认' })
+    const notes = Object.freeze([source])
+    const input = parseDayNoteCopyInput(source.day, target, '　' + source.text + ' \t')
+    expect(input).toEqual({ text: source.text })
+    if ('error' in input) throw new Error(input.error)
+    expect(updateDayNote(notes, target, input.text, 3)).toEqual({
+      notes: [source, { day: target, text: source.text, updatedAt: 3 }],
+    })
+    expect(notes).toEqual([{ day, text: '站会\r\n跟进\n\n确认', updatedAt: 2 }])
+  })
+
+  it.each(['', '2026-2-01', '2026-02-30', '2026-02-29'])('拒绝无效目标日期 %j', date => {
+    expect(parseDayNoteCopyInput(day, date, local.text)).toEqual({ error: '请选择有效日期。' })
+  })
+
+  it('允许闰年的 2 月 29 日', () => {
+    expect(parseDayNoteCopyInput(day, '2024-02-29', local.text)).toEqual({ text: local.text })
+  })
+
+  it('即使改了文字也不能复制到来源日期', () => {
+    expect(parseDayNoteCopyInput(day, day, '新内容')).toEqual({ error: '目标日期不能与来源日期相同。' })
+  })
+
+  it.each(['', ' \t\r\n　\u2028\u2029'])('拒绝空白副本 %j', text => {
+    expect(parseDayNoteCopyInput(day, target, text)).toEqual({ error: '请输入备注。' })
+  })
+
+  it('修剪后接受 200 个 Unicode 码点，拒绝第 201 个码点，不截断 emoji', () => {
+    const text = '🚀'.repeat(200)
+    expect(parseDayNoteCopyInput(day, target, '\n' + text + ' ')).toEqual({ text })
+    expect(parseDayNoteCopyInput(day, target, text + '🚀')).toEqual({ error: '备注最多 200 个字。' })
   })
 })
 

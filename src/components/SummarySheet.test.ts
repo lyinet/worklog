@@ -104,7 +104,8 @@ describe('SummarySheet', () => {
     function Probe() {
       const [step, setStep] = useState(0)
       const overview = useDayNotesList({
-        dayNotes, groups: [], onSaveDayNote: vi.fn(), onDownload: overviewDownload,
+        dayNotes, groups: [], onSaveDayNote: vi.fn(), readDayNoteCopySource: vi.fn(), onCopyDayNote: vi.fn(),
+        onDownload: overviewDownload,
         onClose: vi.fn(), onCloseAll: vi.fn(), onJumpToDay: vi.fn(),
       })
       const view = SummarySheet(props)

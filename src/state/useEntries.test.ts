@@ -140,7 +140,7 @@ describe('useEntries 批量改日期和清空撤销', () => {
     function stubNotes() {
       let raw: string | null = null
       const storage = {
-        getItem: (key: string) => key === DAY_NOTES_STORAGE_KEY ? raw : null,
+        getItem: vi.fn((key: string) => key === DAY_NOTES_STORAGE_KEY ? raw : null),
         setItem: vi.fn((key: string, value: string) => {
           if (key === DAY_NOTES_STORAGE_KEY) raw = value
         }),
@@ -149,6 +149,59 @@ describe('useEntries 批量改日期和清空撤销', () => {
       saveDayNotes([first, second])
       return storage
     }
+
+    it('普通编辑读存储失败时仍用会话值尝试保存', async () => {
+      const storage = stubNotes()
+      const { api, noteView } = await setup()
+      storage.setItem.mockClear()
+      storage.getItem.mockImplementationOnce(() => { throw new Error('暂时读不到') })
+      expect(api.saveDayNote(second.day, '修订')).toBeNull()
+      expect(storage.setItem).toHaveBeenCalledTimes(1)
+      const expected = [first, { ...second, text: '修订', updatedAt: Date.now() }]
+      expect(loadDayNotes()).toEqual(expected)
+      expect(noteView()).toEqual({ dayNotes: expected, dayNotesUnsaved: false })
+    })
+
+    it('绕过表单直接调用复制也拒绝无效输入，不覆盖来源或清空目标', async () => {
+      const storage = stubNotes()
+      const { api, noteView } = await setup()
+      storage.setItem.mockClear()
+      expect(api.copyDayNote(first.day, first.day, '改写', first)).toBe('目标日期不能与来源日期相同。')
+      expect(api.copyDayNote(first.day, '2026-02-30', '计划', null)).toBe('请选择有效日期。')
+      expect(api.copyDayNote(first.day, second.day, '\n　', second)).toBe('请输入备注。')
+      expect(api.copyDayNote(first.day, second.day, '🚀'.repeat(201), second)).toBe('备注最多 200 个字。')
+      expect(storage.setItem).not.toHaveBeenCalled()
+      expect(noteView()).toEqual({ dayNotes: [first, second], dayNotesUnsaved: false })
+    })
+
+    it('复制确认绑定日期和版本，原文相同也不能沿用其他日期或旧版本的确认', async () => {
+      const storage = stubNotes()
+      const { api } = await setup()
+      storage.setItem.mockClear()
+      for (const expected of [{ ...second, day: first.day }, { ...second, updatedAt: 19 }]) {
+        expect(api.copyDayNote(first.day, second.day, first.text, expected)).toEqual({ existing: second })
+      }
+      expect(storage.setItem).not.toHaveBeenCalled()
+      expect(api.copyDayNote(first.day, second.day, first.text, second)).toBeNull()
+      expect(loadDayNotes()).toEqual([first, { ...second, text: first.text, updatedAt: Date.now() }])
+    })
+
+    it('编辑写入失败后，复制的来源和冲突确认均优先使用会话，成功后才恢复读取存储', async () => {
+      const storage = stubNotes()
+      const { api, noteView } = await setup()
+      storage.setItem.mockImplementationOnce(() => { throw new Error('空间不足') })
+      api.saveDayNote(second.day, '会话版本')
+      const edited = { ...second, text: '会话版本', updatedAt: Date.now() }
+      storage.getItem.mockClear()
+      expect(api.readDayNoteCopySource(second.day)).toBe(edited.text)
+      expect(api.copyDayNote(first.day, second.day, first.text, second)).toEqual({ existing: edited })
+      expect(api.copyDayNote(second.day, '2026-12-29', edited.text, null)).toBeNull()
+      expect(storage.getItem).not.toHaveBeenCalled()
+      expect(noteView().dayNotesUnsaved).toBe(false)
+      expect(api.readDayNoteCopySource(second.day)).toBe(edited.text)
+      expect(storage.getItem).toHaveBeenCalledTimes(1)
+      expect(loadDayNotes()).toEqual([first, edited, { ...edited, day: '2026-12-29' }])
+    })
 
     it('超长不写；写入失败保留会话修改，继续编辑时不会读取旧值覆盖', async () => {
       const storage = stubNotes()

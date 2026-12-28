@@ -35,6 +35,11 @@ export function parseDayNoteInput(
   return { text }
 }
 
+export function parseDayNoteCopyInput(sourceDay: string, targetDay: string, value: string) {
+  if (sourceDay === targetDay) return { error: '目标日期不能与来源日期相同。' }
+  return parseDayNoteInput(targetDay, value, 'add')
+}
+
 export function updateDayNote(
   notes: readonly DayNote[],
   day: string,

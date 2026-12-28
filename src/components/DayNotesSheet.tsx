@@ -38,7 +38,9 @@ export function DayNotesSheet(options: DayNotesSheetProps) {
       />
       <div className="safe-bottom relative flex max-h-[85dvh] w-full min-w-0 flex-col overflow-y-auto overscroll-contain rounded-t-3xl border-t border-[#232326] bg-[#131315] p-4">
         <div className="mx-auto mb-3 h-1 w-9 shrink-0 rounded-full bg-[#2f2f34]" />
-        <h2 id="day-notes-title" className="mb-3 px-1 text-[15px] font-semibold text-[#f2f2f4]">每日备注</h2>
+        <h2 id="day-notes-title" className="mb-3 px-1 text-[15px] font-semibold text-[#f2f2f4]">
+          {list.copyForm ? '复制到其他日期' : '每日备注'}
+        </h2>
         {dayNotesUnsaved && (
           <p role="alert" className="mb-2 min-w-0 shrink-0 px-1 text-[13px] break-all text-[#e8b4b4]">
             每日备注写入失败，改动仅在本次会话有效。

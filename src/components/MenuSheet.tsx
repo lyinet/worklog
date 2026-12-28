@@ -43,6 +43,8 @@ interface MenuSheetProps extends Pick<FilteredExportOptions, 'matchedNotes'> {
   dayNotes?: readonly DayNote[]
   dayNotesUnsaved: boolean
   onSaveDayNote: UseEntries['saveDayNote']
+  readDayNoteCopySource: UseEntries['readDayNoteCopySource']
+  onCopyDayNote: UseEntries['copyDayNote']
   groups: readonly DayGroup<Entry>[]
   onJumpToDay: (dayKey: string) => void
   onClose: () => void
@@ -211,6 +213,8 @@ export function MenuSheet({
   dayNotes = [],
   dayNotesUnsaved,
   onSaveDayNote,
+  readDayNoteCopySource,
+  onCopyDayNote,
   matchedNotes,
   groups,
   onJumpToDay,
@@ -282,6 +286,8 @@ export function MenuSheet({
         dayNotes={dayNotes}
         dayNotesUnsaved={dayNotesUnsaved}
         onSaveDayNote={onSaveDayNote}
+        readDayNoteCopySource={readDayNoteCopySource}
+        onCopyDayNote={onCopyDayNote}
         onDownload={(content, format) => {
           const file = dayNotesDownload(format, content)
           downloadFile(file.filename, file.content, file.mime)

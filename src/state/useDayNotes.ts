@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { indexDayNotes, updateDayNote } from '../domain/dayNotes'
+import { indexDayNotes, parseDayNoteCopyInput, updateDayNote } from '../domain/dayNotes'
 import type { DayNote } from '../domain/types'
 import { loadDayNotes, saveDayNotes, tryLoadDayNotes, type DayNoteStorage } from '../storage/dayNotes'
 
@@ -41,6 +41,26 @@ export function useDayNotes() {
       return null
     }
 
+    function readCopySource(day: string) {
+      return read().find(note => note.day === day)?.text
+    }
+
+    function copy(sourceDay: string, day: string, text: string, expected: DayNote | null) {
+      const input = parseDayNoteCopyInput(sourceDay, day, text)
+      if ('error' in input) return input.error
+      const notes = read()
+      const existing = notes.find(note => note.day === day)
+      // 确认期间只返回目标的最新版本。刷新整个列表可能让取消后要回到的编辑行消失。
+      if (existing?.day !== expected?.day || existing?.text !== expected?.text ||
+        existing?.updatedAt !== expected?.updatedAt) {
+        return existing ? { existing } : '目标备注已删除，请重新保存。'
+      }
+      const result = updateDayNote(notes, day, input.text, Date.now())
+      if ('error' in result) return result.error
+      write(result.notes)
+      return null
+    }
+
     function restore(snapshot: readonly DayNote[]) {
       const notes = read()
       const existing = new Set(notes.map(note => note.day))
@@ -68,7 +88,7 @@ export function useDayNotes() {
       }
     }
 
-    return { read, save, write, restore, backupStorage, syncAfterBackup }
+    return { read, save, readCopySource, copy, write, restore, backupStorage, syncAfterBackup }
   }, [])
 
   return { ...state, actions }
