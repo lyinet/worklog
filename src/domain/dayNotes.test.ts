@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
-  dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows,
+  dayNotePresetRange, dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows,
   mergeDayNotes, singleLineNote, storedDayNote, updateDayNote,
 } from './dayNotes'
 import { groupByDay } from './grouping'
 import { applyFilters, matchingDayNotes, type SearchFilters } from './search'
+import { dayKey } from './time'
 import type { DayNote, Entry } from './types'
 
 const day = '2026-12-28'
@@ -52,6 +53,57 @@ describe('每日备注', () => {
       merged: [before[0], before[1], incoming[3], local, incoming[4]],
       added: 1, updated: 1, unchanged: 2, duplicates: 1,
     })
+  })
+})
+
+describe('每日备注日期范围', () => {
+  const marchEnd = new Date(2024, 3, 1).getTime() - 1
+  const newYear = new Date(2027, 0, 1).getTime()
+
+  it.each([
+    { preset: 'thisMonth', now: marchEnd, before: '2024-02-29', start: '2024-03-01', end: '2024-03-31', after: '2024-04-01' },
+    { preset: 'lastMonth', now: marchEnd, before: '2024-01-31', start: '2024-02-01', end: '2024-02-29', after: '2024-03-01' },
+    { preset: 'thisYear', now: newYear - 1, before: '2025-12-31', start: '2026-01-01', end: '2026-12-31', after: '2027-01-01' },
+    { preset: 'lastYear', now: newYear - 1, before: '2024-12-31', start: '2025-01-01', end: '2025-12-31', after: '2026-01-01' },
+    { preset: 'lastMonth', now: newYear, before: '2026-11-30', start: '2026-12-01', end: '2026-12-31', after: '2027-01-01' },
+  ] as const)('$preset 包含本地 $start 至 $end，排除相邻两天', ({ preset, now, before, start, end, after }) => {
+    const range = dayNotePresetRange(preset, now)
+    expect(range).toEqual({ start, end })
+    const rows = getDayNoteRows([before, start, end, after].map(day => ({ ...local, day, updatedAt: now })), [])
+    expect(filterDayNoteRows(rows, '', range).map(row => row.dayKey)).toEqual([end, start])
+  })
+
+  it('本地元旦零点切换月份和年份，范围包含当月和当年尚未到来的日期', () => {
+    expect(dayNotePresetRange('thisMonth', newYear)).toEqual({ start: '2027-01-01', end: '2027-01-31' })
+    expect(dayNotePresetRange('thisYear', newYear)).toEqual({ start: '2027-01-01', end: '2027-12-31' })
+    expect(dayNotePresetRange('lastYear', newYear)).toEqual({ start: '2026-01-01', end: '2026-12-31' })
+  })
+
+  it('全部不限制日期，自选跨年包含两端，起止相同只保留当天', () => {
+    const days = [new Date(2026, 11, 30).getTime(), newYear - 1, newYear, new Date(2027, 0, 2).getTime()]
+    const rows = getDayNoteRows(days.map(ms => ({ ...local, day: dayKey(ms) })), [], 'oldest')
+    const all = dayNotePresetRange('all', newYear)
+    expect(filterDayNoteRows(rows, '　', all).map(row => row.dayKey)).toEqual([
+      '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02',
+    ])
+    const start = '2026-12-31'
+    const end = '2027-01-01'
+    expect(filterDayNoteRows(rows, '', { start, end }).map(row => row.dayKey)).toEqual([start, end])
+    expect(filterDayNoteRows(rows, '', { start, end: start }).map(row => row.dayKey)).toEqual([start])
+  })
+
+  it.each(['newest', 'oldest'] as const)('范围与查找取交集，保持 %s 顺序和单行预览', order => {
+    const rows = getDayNoteRows([
+      { ...local, day: '2026-12-31', text: 'LOG 验收' },
+      { ...local, day: '2027-01-01', text: '发布' },
+      { ...local, day: '2027-01-02', text: 'WorkLog\n验收' },
+      { ...local, day: '2027-01-03', text: 'Log 验收完成' },
+    ], [], order)
+    const before = rows.map(row => ({ ...row }))
+    const matches = filterDayNoteRows(rows, ' log 验收 ', dayNotePresetRange('thisMonth', newYear))
+    const previews = ['WorkLog 验收', 'Log 验收完成']
+    expect(matches.map(row => row.preview)).toEqual(order === 'oldest' ? previews : previews.reverse())
+    expect(rows).toEqual(before)
   })
 })
 

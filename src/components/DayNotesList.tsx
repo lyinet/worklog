@@ -1,7 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows } from '../domain/dayNotes'
-import type { DayGroup, DayNote, Entry, ReviewOrder } from '../domain/types'
+import {
+  dayNotePresetRange, dayNotesMarkdown, dayNotesPlainText, filterDayNoteRows, getDayNoteRows,
+} from '../domain/dayNotes'
+import { isValidDayRange } from '../domain/time'
+import type { DayGroup, DayNote, DayRange, Entry, ReviewOrder } from '../domain/types'
 import { useCopyFeedback } from './clipboard'
+
+const rangeOptions = [
+  ['all', '全部'],
+  ['thisMonth', '本月'],
+  ['lastMonth', '上月'],
+  ['thisYear', '今年'],
+  ['lastYear', '去年'],
+  ['custom', '自选日期'],
+] as const
+type RangeOption = (typeof rangeOptions)[number][0]
+const dateFields = [['start', '开始日期'], ['end', '结束日期']] as const
 
 const exportFormats = [
   { format: 'markdown', copyLabel: '复制 Markdown', downloadLabel: '下载 Markdown', toText: dayNotesMarkdown },
@@ -9,6 +23,7 @@ const exportFormats = [
 ] as const
 export type DayNotesDownloadFormat = (typeof exportFormats)[number]['format']
 
+const optionButtonClass = 'min-h-10 min-w-0 rounded-lg text-[13px] text-[#9a9aa2] focus-visible:outline-2 focus-visible:outline-[#7ee2a8] aria-pressed:bg-[#14201a] aria-pressed:text-[#7ee2a8] aria-pressed:inset-ring-1 aria-pressed:inset-ring-[#2f4a3c]'
 const exportButtonClass = 'min-h-10 min-w-0 rounded-xl px-2 py-2 text-[14px] font-medium whitespace-normal break-all focus-visible:outline-2 focus-visible:outline-[#7ee2a8] disabled:cursor-not-allowed disabled:opacity-40'
 
 export interface DayNotesListOptions {
@@ -26,18 +41,49 @@ interface NoteEdit {
   error: string | null
 }
 
+function useDayNoteRange() {
+  const [range, setRange] = useState<{
+    selected: RangeOption
+    custom: DayRange | null
+    applied: DayRange | null
+  }>({ selected: 'all', custom: null, applied: null })
+
+  function select(value: RangeOption) {
+    if (value === 'custom') {
+      setRange(current => current.custom ? current : {
+        ...current, selected: value, custom: { start: '', end: '' },
+      })
+    } else {
+      setRange({ selected: value, custom: null, applied: dayNotePresetRange(value, Date.now()) })
+    }
+  }
+
+  function changeDate(field: keyof DayRange, value: string) {
+    setRange(current => {
+      if (!current.custom) return current
+      const custom = { ...current.custom, [field]: value }
+      // 输入无效时只更新草稿，列表和导出沿用最近一次有效范围。
+      return { ...current, custom, applied: isValidDayRange(custom) ? custom : current.applied }
+    })
+  }
+
+  const invalid = range.custom !== null && !isValidDayRange(range.custom)
+  return { ...range, select, changeDate, invalid }
+}
+
 export function useDayNotesList({
   dayNotes, groups, onSaveDayNote, onDownload, onCloseAll, onJumpToDay,
 }: DayNotesListOptions) {
   const [order, setOrder] = useState<ReviewOrder>('newest')
   const [query, setQuery] = useState('')
+  const range = useDayNoteRange()
   const [expandedDay, setExpandedDay] = useState<string | null>(null)
   const [edit, setEdit] = useState<NoteEdit | null>(null)
   const editInput = useRef<HTMLTextAreaElement>(null)
   const allRows = useMemo(() => getDayNoteRows(dayNotes, groups, order), [dayNotes, groups, order])
-  const rows = useMemo(() => filterDayNoteRows(allRows, query), [allRows, query])
+  const rows = useMemo(() => filterDayNoteRows(allRows, query, range.applied), [allRows, query, range.applied])
   const { copy, feedback } = useCopyFeedback(2000)
-  // 查找、排序或保存改变列表后，不再显示旧列表的复制结果。
+  // 筛选、排序或保存改变列表后，不再显示旧列表的复制结果。
   const copyKeys = useMemo(() => ({ markdown: Symbol(), plain: Symbol() }), [rows])
   const exportActions = exportFormats.map(({ format, copyLabel, downloadLabel, toText }) => {
     const key = copyKeys[format]
@@ -66,7 +112,7 @@ export function useDayNotesList({
     setEdit(error ? { ...edit, error } : null)
   }
 
-  // 查找只隐藏行。即使草稿不可见，Escape 和原生取消也应先退出编辑。
+  // 筛选只隐藏行。即使草稿不可见，Escape 和原生取消也应先退出编辑。
   const editor = edit ? {
     ...edit,
     input: editInput,
@@ -93,14 +139,16 @@ export function useDayNotesList({
   }
 
   return {
-    order, setOrder, query, setQuery, rows, hasNotes: allRows.length > 0,
+    order, setOrder, query, setQuery, range, rows, hasNotes: allRows.length > 0,
     expandedDay, select, startEdit, editor, onKeyDown, exportActions,
   }
 }
 
 export function DayNotesList({
-  order, setOrder, query, setQuery, rows, hasNotes, expandedDay, select, startEdit, editor, exportActions,
+  order, setOrder, query, setQuery, range, rows, hasNotes, expandedDay, select, startEdit, editor, exportActions,
 }: ReturnType<typeof useDayNotesList>) {
+  const { custom } = range
+  const showCount = hasNotes && (range.applied !== null || query.trim() !== '')
   const input = useRef<HTMLInputElement>(null)
   const expandedRow = useRef<HTMLLIElement>(null)
   useEffect(() => {
@@ -134,6 +182,41 @@ export function DayNotesList({
           </button>
         )}
       </div>
+      <div role="group" aria-label="备注日期范围" className="mb-2 grid min-w-0 shrink-0 grid-cols-3 gap-1">
+        {rangeOptions.map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={range.selected === value}
+            onClick={() => range.select(value)}
+            className={optionButtonClass}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {custom && (
+        <div className="mb-2 grid min-w-0 shrink-0 grid-cols-2 gap-2">
+          {dateFields.map(([field, label]) => (
+            <label key={field} className="min-w-0 text-[13px] text-[#9a9aa2]">
+              {label}
+              <input
+                type="date"
+                value={custom[field]}
+                min={field === 'end' ? custom.start || undefined : undefined}
+                aria-invalid={range.invalid}
+                onChange={event => range.changeDate(field, event.currentTarget.value)}
+                className="mt-1 block h-10 w-full min-w-0 rounded-lg border border-[#2f4a3c] bg-[#0b0b0c] px-2 text-[14px] text-[#e6e6e8] [color-scheme:dark] focus-visible:outline-2 focus-visible:outline-[#7ee2a8]"
+              />
+            </label>
+          ))}
+          {range.invalid && (
+            <p role="status" className="col-span-2 min-w-0 text-[13px] break-all text-[#e8b4b4]">
+              请选择有效日期，结束日期不能早于开始日期。
+            </p>
+          )}
+        </div>
+      )}
       <div role="group" aria-label="备注排序" className="mb-2 grid min-w-0 shrink-0 grid-cols-2 gap-1">
         {(['newest', 'oldest'] as const).map(value => (
           <button
@@ -141,12 +224,17 @@ export function DayNotesList({
             type="button"
             aria-pressed={order === value}
             onClick={() => setOrder(value)}
-            className="min-h-10 min-w-0 rounded-lg text-[13px] text-[#9a9aa2] focus-visible:outline-2 focus-visible:outline-[#7ee2a8] aria-pressed:bg-[#14201a] aria-pressed:text-[#7ee2a8] aria-pressed:inset-ring-1 aria-pressed:inset-ring-[#2f4a3c]"
+            className={optionButtonClass}
           >
             {value === 'newest' ? '从新到旧' : '从早到晚'}
           </button>
         ))}
       </div>
+      {showCount && (
+        <p role="status" className="mb-2 min-w-0 shrink-0 px-1 text-[13px] break-all text-[#9a9aa2]">
+          显示 {rows.length} 条备注
+        </p>
+      )}
       {!rows.length && (
         <p role="status" className="min-w-0 py-8 text-center text-[14px] break-all text-[#9a9aa2]">
           {hasNotes ? '没有匹配的备注' : '还没有每日备注'}

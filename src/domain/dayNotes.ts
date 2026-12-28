@@ -1,5 +1,5 @@
-import { isLocalDay } from './time'
-import type { DayGroup, DayNote, Entry, ReviewOrder } from './types'
+import { dayKey, isLocalDay } from './time'
+import type { DayGroup, DayNote, DayRange, Entry, ReviewOrder } from './types'
 
 const MAX_NOTE_LENGTH = 200
 
@@ -66,10 +66,40 @@ export function getDayNoteRows(
   return order === 'newest' ? rows.reverse() : rows
 }
 
-/** 查找只看单行预览，保留原文供编辑，也保留总览当前的排序。 */
-export function filterDayNoteRows(rows: ReturnType<typeof getDayNoteRows>, query: string) {
+/** 按本地日历取完整月份或年份，null 表示全部日期。 */
+export function dayNotePresetRange(
+  preset: 'all' | 'thisMonth' | 'lastMonth' | 'thisYear' | 'lastYear',
+  now: number,
+): DayRange | null {
+  if (preset === 'all') return null
+  const today = new Date(now)
+  const year = today.getFullYear()
+  const month = today.getMonth()
+  const key = (y: number, m: number, d: number) => dayKey(new Date(y, m, d).getTime())
+  switch (preset) {
+    case 'thisMonth':
+      return { start: key(year, month, 1), end: key(year, month + 1, 0) }
+    case 'lastMonth':
+      return { start: key(year, month - 1, 1), end: key(year, month, 0) }
+    case 'thisYear':
+      return { start: key(year, 0, 1), end: key(year, 11, 31) }
+    case 'lastYear':
+      return { start: key(year - 1, 0, 1), end: key(year - 1, 11, 31) }
+  }
+}
+
+/** 用备注日键和单行预览取交集，保留原文和总览当前的排序。 */
+export function filterDayNoteRows(
+  rows: ReturnType<typeof getDayNoteRows>,
+  query: string,
+  range: DayRange | null = null,
+) {
   const keyword = query.trim().toLowerCase()
-  return keyword ? rows.filter(row => row.preview.toLowerCase().includes(keyword)) : rows
+  if (!range && !keyword) return rows
+  return rows.filter(row =>
+    (!range || (row.dayKey >= range.start && row.dayKey <= range.end)) &&
+    (!keyword || row.preview.toLowerCase().includes(keyword)),
+  )
 }
 
 type DayNotePreview = { dayKey: string; preview: string }

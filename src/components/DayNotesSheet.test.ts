@@ -104,6 +104,11 @@ const changeDraft = (value: string) => (list: List) => list.editor!.change(value
 const save: Step = list => list.editor!.save()
 const clear: Step = list => list.editor!.clear()
 const search = (value: string) => (list: List) => list.setQuery(value)
+const chooseRange = (value: Parameters<List['range']['select']>[0]): Step => list => list.range.select(value)
+const changeDate = (field: 'start' | 'end', value: string): Step => list => list.range.changeDate(field, value)
+const customDates = (start: string, end: string) => [
+  chooseRange('custom'), changeDate('start', start), changeDate('end', end),
+]
 const today = '2026-12-28'
 const noteOnly = '2026-12-25'
 const newest = ['2026-12-28', '2026-12-27', '2026-12-26', '2026-12-25']
@@ -189,6 +194,7 @@ describe('每日备注面板', () => {
     expect(before).not.toContain('清空查找备注')
     const hit = renderList(props, search('  布 验  '))
     expect(rowDays(hit)).toEqual([today])
+    expect(hit).toContain('显示 1 条备注')
     expect(hit).toContain('发布 验收')
     expect(hit).not.toMatch(/联调计划|被筛选隐藏|只有备注/)
     const miss = renderList(props, search('布  验'))
@@ -201,6 +207,7 @@ describe('每日备注面板', () => {
     expect(reset).not.toContain('清空查找备注')
     const blank = renderList(props, search('发布'), search(' 　'))
     expect(rowDays(blank)).toEqual(newest)
+    expect(blank).not.toMatch(/显示 \d+ 条备注/)
     expect(blank).toContain('清空查找备注')
     expect(renderSheet()).toBe(before)
     expect(props.onSaveDayNote).not.toHaveBeenCalled()
@@ -287,6 +294,149 @@ describe('每日备注面板', () => {
   })
 })
 
+describe('每日备注总览日期范围', () => {
+  const warning = '请选择有效日期，结束日期不能早于开始日期。'
+  const acrossYears = [
+    ...notes,
+    { day: '2025-12-31', text: '去年总结', updatedAt: now },
+    { day: '2026-11-30', text: '上月发布', updatedAt: now },
+    { day: '2027-01-01', text: '元旦计划', updatedAt: now },
+  ]
+
+  it('390px 下六个选项分三列，日期输入和条数可收缩，默认全部且不显示条数', () => {
+    const html = renderSheet()
+    const group = html.match(/<div[^>]*aria-label="备注日期范围"[^>]*>[\s\S]*?<\/div>/)?.[0]
+    expect(group).toMatch(/grid min-w-0[^>]*grid-cols-3/)
+    const buttons = group?.match(/<button\b[^>]*>[^<]*<\/button>/g) ?? []
+    expect(buttons.map(button => button.match(/>([^<]*)<\/button>/)?.[1])).toEqual([
+      '全部', '本月', '上月', '今年', '去年', '自选日期',
+    ])
+    for (const [index, button] of buttons.entries()) {
+      expect(button).toContain('min-w-0')
+      expect(button).toContain(index === 0 ? 'aria-pressed="true"' : 'aria-pressed="false"')
+    }
+    expect(html).not.toMatch(/type="date"|显示 \d+ 条备注/)
+    const custom = renderList(sheetProps(), ...customDates(noteOnly, today))
+    expect(custom).toMatch(/aria-pressed="true"[^>]*>自选日期<\/button>/)
+    expect(custom).toMatch(/<label[^>]*min-w-0[^>]*>开始日期<input[^>]*type="date"[^>]*value="2026-12-25"/)
+    expect(custom).toMatch(/<label[^>]*min-w-0[^>]*>结束日期<input[^>]*type="date"[^>]*min="2026-12-25"[^>]*value="2026-12-28"/)
+    expect(custom.match(/<input[^>]*type="date"[^>]*w-full min-w-0/g)).toHaveLength(2)
+    expect(custom).toMatch(/<p[^>]*min-w-0[^>]*break-all[^>]*>显示 4 条备注<\/p>/)
+  })
+
+  it.each([
+    { preset: 'thisMonth', days: newest },
+    { preset: 'lastMonth', days: ['2026-11-30'] },
+    { preset: 'thisYear', days: [...newest, '2026-11-30'] },
+    { preset: 'lastYear', days: ['2025-12-31'] },
+  ] as const)('本地年末选择 $preset 只显示并统计范围内的备注，切回全部撤销筛选', ({ preset, days }) => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2027, 0, 1).getTime() - 1)
+    const props = sheetProps(acrossYears)
+    const filtered = renderList(props, chooseRange(preset))
+    expect(rowDays(filtered)).toEqual(days)
+    expect(filtered).toContain('显示 ' + days.length + ' 条备注')
+    expect(renderList(props, chooseRange(preset), chooseRange('all'))).toBe(renderList(props))
+  })
+
+  it.each([
+    { start: '', end: today },
+    { start: noteOnly, end: '' },
+    { start: '2026-02-30', end: today },
+    { start: '2026-02-01', end: '2026-02-30' },
+    { start: today, end: noteOnly },
+  ])('自选 $start 至 $end 无效时沿用上月，修正后立即应用单日范围', ({ start, end }) => {
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    const props = sheetProps(acrossYears)
+    const steps = [chooseRange('lastMonth'), ...customDates(start, end)]
+    const invalid = renderList(props, ...steps)
+    expect(invalid).toContain(warning)
+    expect(invalid.match(/aria-invalid="true"/g)).toHaveLength(2)
+    expect(rowDays(invalid)).toEqual(['2026-11-30'])
+    expect(invalid).toContain('显示 1 条备注')
+    const valid = renderList(props, ...steps, changeDate('start', today), changeDate('end', today))
+    expect(valid).not.toContain(warning)
+    expect(valid.match(/aria-invalid="false"/g)).toHaveLength(2)
+    expect(rowDays(valid)).toEqual([today])
+  })
+
+  it('从全部进入空自选时不显示条数，查找仍生效，切回预设后移除提示', () => {
+    const props = sheetProps()
+    const custom = chooseRange('custom')
+    const blank = renderList(props, custom)
+    expect(blank).toContain(warning)
+    expect(rowDays(blank)).toEqual(newest)
+    expect(blank).not.toMatch(/显示 \d+ 条备注/)
+    const hit = renderList(props, custom, search('发布'))
+    expect(rowDays(hit)).toEqual([today])
+    expect(hit).toContain('显示 1 条备注')
+    expect(renderList(props, custom, search('发布'), chooseRange('all'))).toBe(renderList(props, search('发布')))
+  })
+
+  it.each([
+    { field: 'start', value: '' },
+    { field: 'end', value: '' },
+    { field: 'start', value: '2026-02-30' },
+    { field: 'end', value: noteOnly },
+  ] as const)('自选生效后把 $field 改为「$value」仍保留最近一次有效结果，改正后立即更新', ({ field, value }) => {
+    const props = sheetProps()
+    const steps = [...customDates(noteOnly, today), changeDate('start', '2026-12-27'), changeDate(field, value)]
+    const invalid = renderList(props, ...steps)
+    expect(invalid).toContain(warning)
+    expect(rowDays(invalid)).toEqual([today, '2026-12-27'])
+    expect(invalid).toContain('显示 2 条备注')
+    const singleDay = field === 'start' ? today : '2026-12-27'
+    const fixed = renderList(props, ...steps, changeDate(field, singleDay))
+    expect(fixed).not.toContain(warning)
+    expect(rowDays(fixed)).toEqual([singleDay])
+    expect(fixed).toContain('显示 1 条备注')
+  })
+
+  it('清空自选的一端后按最近有效的自选范围继续查找、排序和导出', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    const props = sheetProps([...acrossYears, { day: '2026-12-24', text: '发布准备', updatedAt: now }])
+    const html = renderList(props, chooseRange('thisYear'), ...customDates('2026-12-24', today),
+      changeDate('end', ''), search('发布'), list => list.setOrder('oldest'),
+      list => list.exportActions[1]!.download())
+    expect(html).toContain(warning)
+    expect(rowDays(html)).toEqual(['2026-12-24', today])
+    expect(html).toContain('显示 2 条备注')
+    expect(props.onDownload).toHaveBeenCalledExactlyOnceWith(
+      '每日备注\n\n2026-12-24 发布准备\n2026-12-28 发布 验收\n', 'plain',
+    )
+  })
+
+  it('从本月进入自选，选中上月的一天后再切回本月，恢复本月结果并收起输入', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    const props = sheetProps(acrossYears)
+    const month = chooseRange('thisMonth')
+    const pending = renderList(props, month, chooseRange('custom'))
+    expect(pending).toContain(warning)
+    expect(rowDays(pending)).toEqual(newest)
+    const steps = [month, ...customDates('2026-11-30', '2026-11-30')]
+    expect(rowDays(renderList(props, ...steps))).toEqual(['2026-11-30'])
+    const back = renderList(props, ...steps, month)
+    expect(back).toBe(renderList(props, month))
+    expect(back).not.toContain('type="date"')
+    expect(back).not.toContain(warning)
+  })
+
+  it('范围与查找只在本次打开生效，重新挂载后自选输入为空，不写备注或存储', () => {
+    const storage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() }
+    vi.stubGlobal('localStorage', storage)
+    const props = sheetProps()
+    const filtered = renderList(props, ...customDates(today, today), search('发布'))
+    expect(rowDays(filtered)).toEqual([today])
+    const reopened = renderList(props)
+    expect(reopened).toMatch(/aria-pressed="true"[^>]*>全部<\/button>/)
+    expect(reopened).toMatch(/aria-label="查找备注"[^>]*value=""/)
+    expect(reopened).not.toMatch(/type="date"|显示 \d+ 条备注/)
+    expect(rowDays(reopened)).toEqual(newest)
+    expect(renderList(props, chooseRange('custom')).match(/<input[^>]*type="date"[^>]*value=""/g)).toHaveLength(2)
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    for (const method of Object.values(storage)) expect(method).not.toHaveBeenCalled()
+  })
+})
+
 describe('导出当前显示的每日备注', () => {
   function exportButtons(html: string) {
     const group = html.match(/<div[^>]*aria-label="复制或下载当前显示的备注"[^>]*>[\s\S]*?<\/div>/)?.[0]
@@ -321,6 +471,55 @@ describe('导出当前显示的每日备注', () => {
     const buttons = exportButtons(hit)
     expect(buttons).toHaveLength(4)
     for (const button of buttons) expect(button).not.toContain('disabled=""')
+  })
+
+  it('范围或交集为空时显示 0 条，没有已存备注时不显示条数，均禁用导出', () => {
+    const steps = [...customDates(noteOnly, noteOnly), search('发布')]
+    const outside = renderList(sheetProps(), ...customDates('2027-01-01', '2027-01-01'))
+    const miss = renderList(sheetProps(), ...steps)
+    for (const html of [outside, miss]) {
+      expect(html).toContain('显示 0 条备注')
+      expect(html).toContain('没有匹配的备注')
+      expect(html).not.toContain('还没有每日备注')
+    }
+    const empty = renderList(sheetProps([]), ...steps)
+    expect(empty).toContain('还没有每日备注')
+    expect(empty).not.toMatch(/显示 \d+ 条备注|没有匹配的备注/)
+    for (const html of [outside, miss, empty]) {
+      expect(rows(html)).toHaveLength(0)
+      const buttons = exportButtons(html)
+      expect(buttons).toHaveLength(4)
+      for (const button of buttons) expect(button).toContain('disabled=""')
+    }
+  })
+
+  it.each(['newest', 'oldest'] as const)('按 %s 显示、复制和下载范围与查找的交集', async order => {
+    const props = sheetProps([
+      { day: '2026-12-24', text: '发布准备', updatedAt: now },
+      { day: noteOnly, text: '发布计划', updatedAt: now },
+      { day: '2026-12-27', text: '联调', updatedAt: now },
+      { day: today, text: '发布\n验收', updatedAt: now },
+      { day: '2026-12-29', text: '发布总结', updatedAt: now },
+    ])
+    const copied: string[] = []
+    vi.spyOn(clipboard, 'useCopyFeedback').mockReturnValue({
+      feedback: null, copy: async text => { copied.push(text) },
+    })
+    let actions!: List['exportActions']
+    const html = renderList(props, search(' 发布 '), ...customDates(noteOnly, today),
+      list => list.setOrder(order), list => { actions = list.exportActions })
+    expect(rowDays(html)).toEqual(order === 'newest' ? [today, noteOnly] : [noteOnly, today])
+    expect(html).toContain('显示 2 条备注')
+    for (const action of actions) {
+      await action.copy()
+      action.download()
+    }
+    const lines = ['2026-12-25 发布计划', '2026-12-28 发布 验收']
+    if (order === 'newest') lines.reverse()
+    const markdown = '# 每日备注\n\n- ' + lines.join('\n- ') + '\n'
+    const plain = '每日备注\n\n' + lines.join('\n') + '\n'
+    expect(copied).toEqual([markdown, plain])
+    expect(props.onDownload.mock.calls).toEqual([[markdown, 'markdown'], [plain, 'plain']])
   })
 
   it('复制和下载使用查找、排序后的同一份预览，不写入草稿，也不关闭面板', async () => {
@@ -440,6 +639,24 @@ describe('总览行内编辑', () => {
     const html = renderList(props, ...steps, search(''))
     expect(html).toContain('>未保存的草稿</textarea>')
     expect(props.onSaveDayNote).not.toHaveBeenCalled()
+  })
+
+  it('日期范围隐藏编辑行时保留草稿，Escape 只取消编辑，范围不变', () => {
+    const props = sheetProps()
+    const preventDefault = vi.fn()
+    const singleDay = customDates(noteOnly, noteOnly)
+    const html = renderList(props, editDay(today), changeDraft('未保存的草稿'), ...singleDay, list => {
+      expect(list.rows.map(row => row.dayKey)).toEqual([noteOnly])
+      expect(list.editor?.draft).toBe('未保存的草稿')
+      list.onKeyDown({
+        key: 'Escape', nativeEvent: { isComposing: false }, preventDefault: () => preventDefault(),
+      } as Parameters<List['onKeyDown']>[0])
+    }, list => expect(list.editor).toBeNull())
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(html).toEqual(renderList(props, ...singleDay))
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    expect(props.onClose).not.toHaveBeenCalled()
+    expect(props.onCloseAll).not.toHaveBeenCalled()
   })
 
   it('加载期间点击正在编辑的行只展开已存全文，保留草稿且不预约跳转', () => {
