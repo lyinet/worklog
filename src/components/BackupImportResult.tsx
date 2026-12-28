@@ -45,6 +45,13 @@ export function BackupImportResult({
               常用筛选新增 {feedback.summary.filterPresets.added} 个
             </span>
           )}
+          {feedback.summary.dayNotes?.status === 'failed' ? (
+            <span className="block text-[#e8b4b4]">每日备注读写失败，本机备注未变</span>
+          ) : feedback.summary.dayNotes && (
+            <span className="block">
+              每日备注新增 {feedback.summary.dayNotes.added} 条 · 更新 {feedback.summary.dayNotes.updated} 条
+            </span>
+          )}
         </p>
       )}
       {feedback.kind === 'result' && feedback.keptEntryIds.length > 0 && (

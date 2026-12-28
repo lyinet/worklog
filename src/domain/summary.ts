@@ -1,4 +1,5 @@
-import type { DayGroup, DayRange, Entry, ReviewOrder } from './types'
+import type { DayGroup, DayNote, DayRange, Entry, ReviewOrder } from './types'
+import { indexDayNotes, singleLineNote } from './dayNotes'
 import { selectedSearchTags, type SearchDateRange, type SearchFilters } from './search'
 import { groupByDay } from './grouping'
 import { normalizeTag } from './tags'
@@ -211,17 +212,18 @@ function timedBody(entry: Entry, text = entry.text): string {
   return formatClock(entry.createdAt) + ' ' + body
 }
 
-export function dayToMarkdown(group: DayGroup<Entry>): string {
-  return formatDay(group, 'markdown')
+export function dayToMarkdown(group: DayGroup<Entry>, note?: DayNote): string {
+  return formatDay(group, 'markdown', note)
 }
 
-export function dayToPlainText(group: DayGroup<Entry>): string {
-  return formatDay(group, 'plain')
+export function dayToPlainText(group: DayGroup<Entry>, note?: DayNote): string {
+  return formatDay(group, 'plain', note)
 }
 
-function formatDay(group: DayGroup<Entry>, format: 'markdown' | 'plain'): string {
+function formatDay(group: DayGroup<Entry>, format: 'markdown' | 'plain', note?: DayNote): string {
   const markdown = format === 'markdown'
   const lines = [(markdown ? '# ' : '') + '工作日报 · ' + group.label, '']
+  if (note?.day === group.key) lines.push('备注：' + singleLineNote(note), '')
   if (!group.entries.length) lines.push('当天没有记录。')
   for (const entry of [...group.entries].sort((a, b) => a.createdAt - b.createdAt)) {
     // 周报沿用原始空白，日报的纯空白条目只显示提示。
@@ -280,6 +282,7 @@ function formatSearchResults(
   filters: SearchFilters | undefined,
   format: SearchResultsFormat,
   order: ReviewOrder = 'newest',
+  dayNotes?: readonly DayNote[],
 ): string {
   if (!entries.length) return ''
 
@@ -290,9 +293,12 @@ function formatSearchResults(
     if (description) lines.push(description, '')
   }
 
+  const notes = dayNotes && indexDayNotes(dayNotes)
   for (const group of groupByDay(entries, undefined, order)) {
     lines.push(markdown ? '## ' + group.key : group.key)
     if (markdown) lines.push('')
+    const note = notes?.get(group.key)
+    if (note) lines.push('备注：' + singleLineNote(note))
     for (const entry of group.entries) {
       const timed = markdown
         ? timedBody(entry)
@@ -316,8 +322,9 @@ export function formatSearchResultsPlainText(
   entries: readonly Entry[],
   filters?: SearchFilters,
   order?: ReviewOrder,
+  dayNotes?: readonly DayNote[],
 ): string {
-  return formatSearchResults(entries, filters, 'plain', order)
+  return formatSearchResults(entries, filters, 'plain', order, dayNotes)
 }
 
 export function formatSelectedEntriesMarkdown(entries: readonly Entry[]): string {

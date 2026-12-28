@@ -1,0 +1,72 @@
+import { isLocalDay } from './time'
+import type { DayNote } from './types'
+
+const MAX_NOTE_LENGTH = 200
+
+function tooLong(text: string): boolean {
+  // 长文本先按 UTF-16 长度排除，避免为整段粘贴内容分配数组。
+  return text.length > MAX_NOTE_LENGTH * 2 || [...text].length > MAX_NOTE_LENGTH
+}
+
+export function dayNoteFields({ day, text, updatedAt }: DayNote): DayNote {
+  return { day, text, updatedAt }
+}
+
+export function storedDayNote(value: unknown): DayNote | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const { day, text, updatedAt } = value as Record<string, unknown>
+  if (!isLocalDay(day) || typeof text !== 'string' ||
+    typeof updatedAt !== 'number' || !Number.isFinite(updatedAt)) return null
+  const trimmed = text.trim()
+  return trimmed && !tooLong(trimmed) ? { day, text: trimmed, updatedAt } : null
+}
+
+export function updateDayNote(
+  notes: readonly DayNote[],
+  day: string,
+  value: string,
+  updatedAt: number,
+): { notes: DayNote[] } | { error: string } {
+  if (!isLocalDay(day)) return { error: '日期无效。' }
+  const text = value.trim()
+  if (tooLong(text)) return { error: '备注最多 200 个字。' }
+  if (!Number.isFinite(updatedAt)) return { error: '更新时间无效。' }
+  const next = notes.filter(note => note.day !== day)
+  if (text) next.push({ day, text, updatedAt })
+  return { notes: next }
+}
+
+export function singleLineNote(note: DayNote): string {
+  return note.text.replace(/[\r\n\u2028\u2029]+/g, ' ')
+}
+
+/** 同日只保留最新版本，时间相同取先出现的。 */
+export function indexDayNotes(notes: readonly DayNote[]): Map<string, DayNote> {
+  const byDay = new Map<string, DayNote>()
+  for (const note of notes) {
+    const current = byDay.get(note.day)
+    if (!current || note.updatedAt > current.updatedAt) byDay.set(note.day, note)
+  }
+  return byDay
+}
+
+export function mergeDayNotes(local: readonly DayNote[], incoming: readonly DayNote[]) {
+  const byDay = indexDayNotes(local)
+  const latest = indexDayNotes(incoming)
+  let added = 0
+  let updated = 0
+  for (const [day, note] of latest) {
+    const current = byDay.get(day)
+    if (current && current.updatedAt >= note.updatedAt) continue
+    byDay.set(day, note)
+    if (current) updated++
+    else added++
+  }
+  return {
+    merged: [...byDay.values()],
+    added,
+    updated,
+    unchanged: latest.size - added - updated,
+    duplicates: incoming.length - latest.size,
+  }
+}

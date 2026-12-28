@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Entry } from '../domain/types'
+import type { DayNote, Entry } from '../domain/types'
 import {
   batchSetDateInEntries, batchSetPinnedInEntries, createEntry, duplicateEntry, editEntry,
   sortNewestFirst, toggleEntryPin, undoDateInEntries,
@@ -29,6 +29,7 @@ import {
 } from './importBackup'
 import { applyTransition, RemovalWriter } from './removalEffects'
 import { saveNotificationEntry, type NotificationEntrySource } from './notificationEntries'
+import { useDayNotes } from './useDayNotes'
 
 export type LoadStatus = 'loading' | 'ready' | 'error'
 
@@ -36,6 +37,7 @@ export const CLEAR_UNDO_WINDOW_MS = IMPORT_UNDO_WINDOW_MS
 
 export interface ClearUndoWindow {
   readonly count: number
+  readonly noteCount?: number
   readonly deadline: number
 }
 
@@ -52,6 +54,9 @@ interface BatchCounts {
 
 export interface UseEntries {
   entries: Entry[]
+  dayNotes: readonly DayNote[]
+  dayNotesUnsaved: boolean
+  saveDayNote: (day: string, text: string) => string | null
   status: LoadStatus
   error: string | null
   add: (text: string, source?: NotificationEntrySource) => Promise<Entry | null>
@@ -94,7 +99,12 @@ function useBatchUndo<W extends ClearUndoWindow>(
   restore: (plan: RestorePlan) => Promise<boolean>,
 ) {
   const [pending, setPending] = useState<W | null>(null)
-  const snapshot = useRef<{ window: W; plan: RestorePlan; timer: ReturnType<typeof setTimeout> } | null>(null)
+  const snapshot = useRef<{
+    window: W
+    plan: RestorePlan
+    afterRestore?: () => void
+    timer: ReturnType<typeof setTimeout>
+  } | null>(null)
 
   const discard = useCallback(() => {
     if (!snapshot.current) return
@@ -108,12 +118,12 @@ function useBatchUndo<W extends ClearUndoWindow>(
     snapshot.current = null
   }, [])
 
-  const open = useCallback((window: W, plan: RestorePlan) => {
+  const open = useCallback((window: W, plan: RestorePlan, afterRestore?: () => void) => {
     if (snapshot.current) clearTimeout(snapshot.current.timer)
     const timer = setTimeout(() => {
       if (snapshot.current?.window === window) discard()
     }, CLEAR_UNDO_WINDOW_MS)
-    snapshot.current = { window, plan, timer }
+    snapshot.current = { window, plan, afterRestore, timer }
     setPending(window)
   }, [discard])
 
@@ -127,6 +137,7 @@ function useBatchUndo<W extends ClearUndoWindow>(
         return
       }
       const restored = await restore(requested.plan)
+      if (restored) requested.afterRestore?.()
       if (restored || Date.now() >= requested.window.deadline) discard()
     })
   }, [writer, restore, discard])
@@ -136,6 +147,7 @@ function useBatchUndo<W extends ClearUndoWindow>(
 
 export function useEntries(store: EntryStore): UseEntries {
   const [entries, setEntries] = useState<Entry[]>([])
+  const { notes: dayNotes, unsaved: dayNotesUnsaved, actions: noteActions } = useDayNotes()
   const [status, setStatus] = useState<LoadStatus>('loading')
   const [error, setError] = useState<string | null>(null)
   const [pendingRemoval, setPendingRemoval] = useState<RemovalWindow | null>(null)
@@ -428,7 +440,8 @@ export function useEntries(store: EntryStore): UseEntries {
   const clearAll = useCallback(
     () => writer.run(async () => {
       const current = state.current
-      if (!current.entries.length) return false
+      const notes = noteActions.read()
+      if (!current.entries.length && !notes.length) return false
       // 只复制可见记录。成功清空会连同待删除窗口里的墓碑一起永久删除。
       const snapshot = current.entries.map(entry => ({ ...entry, tags: [...entry.tags] }))
       publish({ entries: [], pending: null })
@@ -439,17 +452,23 @@ export function useEntries(store: EntryStore): UseEntries {
         fail(cause)
         return false
       }
+      if (notes.length) noteActions.write([])
       if (!mounted.current) return true
-      openClearUndo({ count: snapshot.length, deadline: Date.now() + CLEAR_UNDO_WINDOW_MS }, all => {
+      const window: ClearUndoWindow = {
+        count: snapshot.length,
+        ...(notes.length ? { noteCount: notes.length } : {}),
+        deadline: Date.now() + CLEAR_UNDO_WINDOW_MS,
+      }
+      openClearUndo(window, all => {
         // 库中已有的 id（包括清空后产生的墓碑）都不能覆盖。
         const existing = new Set(all.map(entry => entry.id))
         const writes = snapshot.filter(entry => !existing.has(entry.id))
         return { next: [...all, ...writes], writes }
-      })
+      }, notes.length ? () => noteActions.restore(notes) : undefined)
       setError(null)
       return true
     }),
-    [store, writer, openClearUndo],
+    [store, writer, openClearUndo, noteActions],
   )
 
   // 菜单里的 entries 不含墓碑。预览也排在先前的写任务之后，读取最新的撤销窗口。
@@ -459,33 +478,42 @@ export function useEntries(store: EntryStore): UseEntries {
 
   const previewBackup = useCallback(
     (text: string) =>
-      writer.run(() => readBackupPreview(store, text, pendingIds())),
-    [store, writer],
+      writer.run(() => readBackupPreview(store, text, pendingIds(), undefined, undefined, noteActions.backupStorage)),
+    [store, writer, noteActions],
   )
 
   const importBackup = useCallback(
     (parsed: ParsedBackup) =>
       writer.run(async () => {
-        const summary = await applyParsedBackup(store, parsed, pendingIds())
+        const summary = await applyParsedBackup(store, parsed, pendingIds(), undefined, undefined, noteActions.backupStorage)
+        if (summary.dayNotes && summary.dayNotes.status !== 'failed') {
+          noteActions.syncAfterBackup(summary.undo?.dayNotes?.after)
+        }
         await refreshFromStore()
         return summary
       }),
-    [store, writer, refreshFromStore],
+    [store, writer, refreshFromStore, noteActions],
   )
 
   const undoImport = useCallback(
     (token: ImportUndoToken) =>
       writer.run(async () => {
-        const result = await undoBackup(store, token, pendingIds())
+        const result = await undoBackup(store, token, pendingIds(), undefined, undefined, noteActions.backupStorage)
+        if (result?.dayNotes && result.dayNotes !== 'failed') {
+          noteActions.syncAfterBackup(result.dayNotes === 'restored' ? token.dayNotes?.before : undefined)
+        }
         if (result) await refreshFromStore()
         return result
       }),
-    [store, writer, refreshFromStore],
+    [store, writer, refreshFromStore, noteActions],
   )
 
   return useMemo(
     () => ({
       entries,
+      dayNotes,
+      dayNotesUnsaved,
+      saveDayNote: noteActions.save,
       status,
       error,
       add,
@@ -512,6 +540,9 @@ export function useEntries(store: EntryStore): UseEntries {
     }),
     [
       entries,
+      dayNotes,
+      dayNotesUnsaved,
+      noteActions,
       status,
       error,
       add,

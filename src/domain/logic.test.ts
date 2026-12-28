@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { Entry } from './types'
 import { applyFilters, filterByTag, matchesQuery, type SearchFilters } from './search'
 import { summarize } from './stats'
+import { groupByDay } from './grouping'
+import { dayKey } from './time'
 import {
   groupByTag,
   toFilteredMarkdown,
@@ -13,7 +15,9 @@ import {
   toPlainText,
   toPlainTextByTag,
 } from './export'
-import { describeSearchFilters, formatSearchResultsMarkdown, formatSearchResultsPlainText } from './summary'
+import {
+  dayToMarkdown, dayToPlainText, describeSearchFilters, formatSearchResultsMarkdown, formatSearchResultsPlainText,
+} from './summary'
 
 function entry(partial: Partial<Entry> & Pick<Entry, 'id' | 'text'>): Entry {
   const at = partial.createdAt ?? new Date(2026, 4, 6, 10, 0).getTime()
@@ -22,6 +26,59 @@ function entry(partial: Partial<Entry> & Pick<Entry, 'id' | 'text'>): Entry {
 
 const api = entry({ id: '1', text: '调通 #api 的鉴权', tags: ['api'] })
 const bug = entry({ id: '2', text: '修了登录的 bug', tags: ['bug'] })
+
+describe('每日备注的复制与文件导出', () => {
+  const previous = entry({ id: '3', text: '准备', createdAt: new Date(2026, 4, 5, 18).getTime() })
+  const notes = [
+    { day: '2026-05-06', text: '出差\r\n版本发布', updatedAt: 1 },
+    { day: '2026-05-05', text: '行前会', updatedAt: 2 },
+    { day: '2026-05-04', text: '无记录的备注', updatedAt: 3 },
+  ]
+
+  it('日报两种格式把单行备注放在标题和升序记录之间，没备注时逐字不变', () => {
+    const late = entry({ id: '4', text: '晚', createdAt: new Date(2026, 4, 6, 20).getTime() })
+    const group = groupByDay([late, bug])[0]!
+    const title = '工作日报 · 5月6日 周三\n\n'
+    const md = '- 10:00 修了登录的 bug\n- 20:00 晚\n'
+    const plain = '10:00 修了登录的 bug\n20:00 晚\n'
+    expect(dayToMarkdown(group)).toBe('# ' + title + md)
+    expect(dayToPlainText(group)).toBe(title + plain)
+    expect(dayToMarkdown(group, notes[0])).toBe('# ' + title + '备注：出差 版本发布\n\n' + md)
+    expect(dayToPlainText(group, notes[0])).toBe(title + '备注：出差 版本发布\n\n' + plain)
+    expect(dayToMarkdown(group, notes[1])).toBe(dayToMarkdown(group))
+  })
+
+  it('按天的 Markdown 和纯文本仅导出结果中出现的日期，搜索结果复制不变', () => {
+    const all = [previous, bug]
+    const filters = { query: '登录', tag: null }
+    const md = '## 2026-05-06\n\n备注：出差 版本发布\n\n- 10:00 修了登录的 bug #bug\n'
+    const plain = '2026-05-06\n备注：出差 版本发布\n10:00 修了登录的 bug\n'
+    expect(toMarkdown(all, notes)).toBe('# 工作记录\n\n' + md + '\n## 2026-05-05\n\n备注：行前会\n\n- 18:00 准备\n')
+    expect(toPlainText(all, notes)).toBe(plain + '\n2026-05-05\n备注：行前会\n18:00 准备\n')
+    expect(toFilteredMarkdown([bug], filters, notes)).toBe('# 工作记录（筛选结果）\n筛选：关键词 "登录" · 共 1 条\n\n' + md)
+    expect(toFilteredPlainText([bug], filters, notes)).toBe('筛选：关键词 "登录" · 共 1 条\n\n' + plain)
+    expect(toFilteredPlainText([], filters, notes)).toBe('')
+    expect(toFilteredMarkdown([], filters, notes)).not.toContain('备注：')
+    expect(formatSearchResultsPlainText(all)).not.toContain('备注：')
+    expect(formatSearchResultsMarkdown(all)).not.toContain('备注：')
+  })
+
+  it('跨 UTC 午夜时按本地 dayKey 匹配，不使用 UTC 日期', () => {
+    // 在纽约为 12 月 28 日 21:00，在 UTC 为 12 月 29 日 02:00。
+    const createdAt = Date.UTC(2026, 11, 29, 2)
+    const local = new Date(createdAt)
+    const day = local.getDate() === 28 ? '2026-12-28' : '2026-12-29'
+    const note = { day, text: '本地日', updatedAt: createdAt }
+    const other = { ...note, day: local.getDate() === 28 ? '2026-12-29' : '2026-12-28', text: '隔日' }
+    const list = [entry({ id: 'n', text: '跨日', createdAt })]
+    const group = groupByDay(list)[0]!
+    expect(dayKey(createdAt)).toBe(day)
+    expect(group.key).toBe(day)
+    expect(dayToPlainText(group, note)).toContain('备注：本地日')
+    expect(toMarkdown(list, [note, other])).toContain('## ' + day + '\n\n备注：本地日\n')
+    expect(toPlainText(list, [note, other])).not.toContain('隔日')
+  })
+})
 
 describe('matchesQuery', () => {
   it('matches Chinese substrings without tokenizing', () => {

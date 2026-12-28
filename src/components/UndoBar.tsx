@@ -32,9 +32,12 @@ export function UndoBar({ pending, onUndo }: UndoBarProps) {
   const ratio = remain / duration
   const seconds = Math.ceil(remain / 1000)
   const count = isRemoval ? pending.entries.length : pending.count
+  const cleared = isClear && pending.noteCount
+    ? (count ? `${count} 条记录和 ` : '') + `${pending.noteCount} 条每日备注`
+    : `${count} 条`
   const label = isDateChange
     ? `已把 ${count} 条改到 ${pending.targetDate}`
-    : isClear ? `已清空 ${count} 条` : count > 1 ? `已删除 ${count} 条` : '已删除'
+    : isClear ? `已清空 ${cleared}` : count > 1 ? `已删除 ${count} 条` : '已删除'
 
   return (
     <div className="animate-undo-in pointer-events-auto flex w-full max-w-[420px] items-center gap-3 rounded-2xl border border-[#303036] bg-[#1b1b1f] px-3 py-2.5 shadow-[0_8px_30px_rgba(0,0,0,0.55)]">

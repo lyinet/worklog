@@ -24,6 +24,20 @@ export interface EntryDraft {
   createdAt?: number
 }
 
+export interface DayNote {
+  day: string
+  text: string
+  updatedAt: number
+}
+
+export interface DayNoteDiff {
+  added: number
+  updated: number
+  unchanged: number
+  duplicates: number
+  invalid: number
+}
+
 export interface SnippetDiff {
   added: number
   updated: number
@@ -62,6 +76,8 @@ export interface BackupDiff {
   snippets?: SnippetDiff | null
   /** 缺省表示备份没有常用筛选数组，null 表示本机常用筛选读取失败。 */
   filterPresets?: FilterPresetDiff | null
+  /** 缺省表示备份没有每日备注数组，null 表示本机备注读取失败。 */
+  dayNotes?: DayNoteDiff | null
 }
 
 /** 本地日历日 YYYY-MM-DD，包含起止两天。 */

@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
-import type { Entry } from '../domain/types'
+import type { DayNote, Entry } from '../domain/types'
 import type { FilterPreset } from '../domain/filterPresets'
 import type { Snippet } from '../domain/snippets'
 import { EMPTY_FILTERS, hasActiveFilters, type SearchFilters } from '../domain/search'
@@ -36,6 +36,7 @@ interface MenuSheetProps {
   filters?: SearchFilters
   snippets: SnippetManagerSheetProps['snippets']
   filterPresets?: readonly FilterPreset[]
+  dayNotes?: readonly DayNote[]
   onClose: () => void
   onClearAll: () => Promise<void>
   onOpenStats: () => void
@@ -125,31 +126,32 @@ interface TextDownloadOptions {
   entries: readonly Entry[]
   filtered: readonly Entry[]
   filters: SearchFilters
+  dayNotes?: readonly DayNote[]
   grouping?: ExportGrouping
   date?: Date
 }
 
 export function markdownDownload(
   filteredOnly: boolean,
-  { entries, filtered, filters, grouping = 'day', date = new Date() }: TextDownloadOptions,
+  { entries, filtered, filters, dayNotes, grouping = 'day', date = new Date() }: TextDownloadOptions,
 ): { filename: string; content: string } {
-  const format = grouping === 'tag' ? toMarkdownByTag : toMarkdown
-  const formatFiltered = grouping === 'tag' ? toFilteredMarkdownByTag : toFilteredMarkdown
+  const format: typeof toMarkdown = grouping === 'tag' ? toMarkdownByTag : toMarkdown
+  const formatFiltered: typeof toFilteredMarkdown = grouping === 'tag' ? toFilteredMarkdownByTag : toFilteredMarkdown
   return {
     filename: markdownFilename(filteredOnly, date),
-    content: filteredOnly ? formatFiltered(filtered, filters) : format(entries),
+    content: filteredOnly ? formatFiltered(filtered, filters, dayNotes) : format(entries, dayNotes),
   }
 }
 
 export function plainTextDownload(
   filteredOnly: boolean,
-  { entries, filtered, filters, grouping = 'day', date = new Date() }: TextDownloadOptions,
+  { entries, filtered, filters, dayNotes, grouping = 'day', date = new Date() }: TextDownloadOptions,
 ): { filename: string; content: string } {
-  const format = grouping === 'tag' ? toPlainTextByTag : toPlainText
-  const formatFiltered = grouping === 'tag' ? toFilteredPlainTextByTag : toFilteredPlainText
+  const format: typeof toPlainText = grouping === 'tag' ? toPlainTextByTag : toPlainText
+  const formatFiltered: typeof toFilteredPlainText = grouping === 'tag' ? toFilteredPlainTextByTag : toFilteredPlainText
   return {
     filename: plainTextFilename(filteredOnly, date),
-    content: filteredOnly ? formatFiltered(filtered, filters) : format(entries),
+    content: filteredOnly ? formatFiltered(filtered, filters, dayNotes) : format(entries, dayNotes),
   }
 }
 
@@ -158,23 +160,27 @@ interface JSONBackupDownloadOptions {
   filtered: readonly Entry[]
   snippets: readonly Snippet[]
   filterPresets: readonly FilterPreset[]
+  dayNotes?: readonly DayNote[]
   date?: Date
 }
 
 export function jsonBackupDownload(
   filteredOnly: boolean,
-  { entries, filtered, snippets, filterPresets, date = new Date() }: JSONBackupDownloadOptions,
+  { entries, filtered, snippets, filterPresets, dayNotes = [], date = new Date() }: JSONBackupDownloadOptions,
 ): { filename: string; content: string } {
   return {
     filename: jsonBackupFilename(filteredOnly, date),
     content: filteredOnly
       ? toJSON(filtered)
-      : toJSON(entries, snippets, filterPresets),
+      : toJSON(entries, snippets, filterPresets, dayNotes),
   }
 }
 
-export function clearConfirmationText(count: number): string {
-  return `清空全部 ${count} 条记录？清空后 ${CLEAR_UNDO_WINDOW_MS / 1000} 秒内可撤销。`
+export function clearConfirmationText(count: number, noteCount = 0): string {
+  const items: string[] = []
+  if (count || !noteCount) items.push(`${count} 条记录`)
+  if (noteCount) items.push(`${noteCount} 条每日备注`)
+  return `清空全部 ${items.join(' 和 ')}？清空后 ${CLEAR_UNDO_WINDOW_MS / 1000} 秒内可撤销。`
 }
 
 export function MenuSheet({
@@ -185,6 +191,7 @@ export function MenuSheet({
   filters = EMPTY_FILTERS,
   snippets,
   filterPresets = [],
+  dayNotes = [],
   onClose,
   onClearAll,
   onOpenStats,
@@ -270,7 +277,8 @@ export function MenuSheet({
     )
   }
 
-  const textOptions = { entries, filtered, filters, grouping }
+  const textOptions = { entries, filtered, filters, grouping, dayNotes }
+  const canClear = entries.length > 0 || dayNotes.length > 0
   const groupingHint = <span className="text-[12px] text-[#5d5d64]">{groupingLabels[grouping]}分组</span>
   const exportButtonClass = 'flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8] disabled:cursor-not-allowed disabled:opacity-40'
 
@@ -292,6 +300,7 @@ export function MenuSheet({
       filtered,
       snippets,
       filterPresets,
+      dayNotes,
     })
     downloadFile(filename, content, 'application/json')
     onClose()
@@ -476,28 +485,28 @@ export function MenuSheet({
                   ? `导出当前筛选结果的 JSON 备份，共 ${filtered.length} 条`
                   : '当前筛选没有匹配记录，无法导出 JSON 备份'}
                 onClick={() => downloadJSON(true)}
-                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8] disabled:cursor-not-allowed disabled:opacity-40"
+                className={exportButtonClass}
               >
                 当前筛选结果（{filtered.length} 条）
-                <span className="text-[12px] text-[#5d5d64]">仅记录，不含常用片段和筛选</span>
+                <span className="text-[12px] text-[#5d5d64]">仅记录，不含常用片段、筛选和每日备注</span>
               </button>
               <button
                 type="button"
                 aria-label="导出全部记录的 JSON 备份"
                 onClick={() => downloadJSON(false)}
-                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+                className={exportButtonClass}
               >
                 全部记录
-                <span className="text-[12px] text-[#5d5d64]">记录 · 常用片段 · 常用筛选</span>
+                <span className="text-[12px] text-[#5d5d64]">记录 · 常用片段 · 常用筛选 · 每日备注</span>
               </button>
             </>
           ) : (
             <button
               onClick={() => downloadJSON(false)}
-              className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+              className={exportButtonClass}
             >
               导出 JSON 备份
-              <span className="text-[12px] text-[#5d5d64]">记录 · 常用片段 · 常用筛选</span>
+              <span className="text-[12px] text-[#5d5d64]">记录 · 常用片段 · 常用筛选 · 每日备注</span>
             </button>
           )}
 
@@ -554,7 +563,7 @@ export function MenuSheet({
           {sheet === 'confirm-clear' ? (
             <div className="rounded-xl border border-[#5a2a2a] bg-[#1d1414] p-3">
               <p className="text-[14px] text-[#e8b4b4]">
-                {clearConfirmationText(entries.length)}
+                {clearConfirmationText(entries.length, dayNotes.length)}
               </p>
               <div className="mt-2 flex justify-end gap-2 text-[13px]">
                 <button
@@ -564,7 +573,7 @@ export function MenuSheet({
                   取消
                 </button>
                 <button
-                  disabled={!entries.length}
+                  disabled={!canClear}
                   onClick={() => {
                     void onClearAll()
                     setSheet(null)
@@ -579,7 +588,7 @@ export function MenuSheet({
           ) : (
             <button
               ref={triggers['confirm-clear']}
-              disabled={!entries.length}
+              disabled={!canClear}
               onClick={() => setSheet('confirm-clear')}
               className="w-full rounded-xl border border-[#232326] px-3 py-3 text-left text-[15px] text-[#c98b8b] disabled:opacity-40"
             >

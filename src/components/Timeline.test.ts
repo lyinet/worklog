@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { groupByDay } from '../domain/grouping'
-import type { Entry, ReviewOrder } from '../domain/types'
+import type { DayNote, Entry, ReviewOrder } from '../domain/types'
 import * as clipboard from './clipboard'
 import { Timeline, useDayCopy } from './Timeline'
 
@@ -13,9 +13,17 @@ function entry(day: number, hour: number, id: string): Entry {
   return { id, text: id, tags: [], createdAt, updatedAt: createdAt }
 }
 
-function renderTimeline(entries: Entry[], reviewOrder: ReviewOrder = 'newest') {
+function renderTimeline(
+  entries: Entry[],
+  reviewOrder: ReviewOrder = 'newest',
+  dayNotes: DayNote[] = [],
+  selectionMode = false,
+) {
   return renderToStaticMarkup(createElement(Timeline, {
     groups: groupByDay(entries, now, reviewOrder),
+    dayNotes,
+    onSaveDayNote: vi.fn(),
+    selectionMode,
     reviewOrder,
     onReviewOrderChange: vi.fn(),
     rankedTags: [],
@@ -34,9 +42,34 @@ function renderHeadings(days: number[]) {
 }
 
 function copyButtons(heading: string) {
-  const buttons = heading.matchAll(/<button\b[^>]*aria-label="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)
+  const buttons = heading.matchAll(/<button\b[^>]*aria-label="(复制 [^"]+)"[^>]*>([\s\S]*?)<\/button>/g)
   return Array.from(buttons, ([, label, content]) => [label, content?.replace(/<[^>]+>/g, '')])
 }
+
+describe('时间线每日备注', () => {
+  const entries = [entry(28, 17, '复盘'), entry(20, 9, '准备'), entry(28, 8, '联调')]
+  const note = { day: '2026-12-28', text: '出差\n版本发布', updatedAt: now }
+
+  it('按可见日期显示备注或编辑入口，正文在标题下，不计入记录条数', () => {
+    const html = renderTimeline(entries, 'newest', [note, { ...note, day: '2026-12-19', text: '隐藏日' }])
+    const headings = html.match(/<h2\b[^>]*>[\s\S]*?<\/h2>/g) ?? []
+    expect(headings).toHaveLength(2)
+    expect(headings[0]).toMatch(/>2 条<\/span>.*aria-label="编辑 2026-12-28 的备注"[^>]*>编辑<\/button>/)
+    expect(headings[1]).toMatch(/>1 条<\/span>.*aria-label="添加 2026-12-20 的备注"[^>]*>备注<\/button>/)
+    expect(html).toMatch(/<\/h2><p[^>]*break-all[^>]*>出差 版本发布<\/p>/)
+    expect(html).not.toContain('隐藏日')
+    expect(html).not.toContain('<textarea')
+    expect(renderTimeline(entries.slice(1, 2), 'newest', [note])).not.toContain('出差')
+    expect(renderTimeline(entries, 'oldest', [note])).toContain('出差 版本发布')
+  })
+
+  it('多选保留备注正文，隐藏添加和编辑入口', () => {
+    const html = renderTimeline(entries, 'newest', [note], true)
+    expect(html).toContain('出差 版本发布')
+    expect(html).not.toContain('的备注"')
+    expect(html).not.toContain('<textarea')
+  })
+})
 
 describe('时间线回看顺序', () => {
   const entries = [entry(28, 17, '复盘'), entry(20, 9, '准备'), entry(28, 8, '联调')]
@@ -69,6 +102,28 @@ describe('时间线回看顺序', () => {
 
 describe('时间线按天复制', () => {
   afterEach(() => { vi.restoreAllMocks() })
+
+  it('两种回看顺序都复制本日备注，记录从早到晚，同一时刻保持原先顺序', () => {
+    const entries = [entry(28, 17, '复盘'), entry(28, 8, '联调'), entry(28, 8, '同步')]
+    const note = { day: '2026-12-28', text: '出差\n发版', updatedAt: now }
+    const copy = vi.fn()
+    vi.spyOn(clipboard, 'useCopyFeedback').mockReturnValue({ copy, feedback: null })
+    function Probe({ order }: { order: ReviewOrder }) {
+      const actions = useDayCopy(order, new Map([[note.day, note]]))
+      const group = groupByDay(entries, now, order)[0]!
+      actions.copyMarkdown(group)
+      actions.copyPlainText(group)
+      return null
+    }
+    for (const order of ['newest', 'oldest'] as const) {
+      copy.mockClear()
+      renderToStaticMarkup(createElement(Probe, { order }))
+      expect(copy.mock.calls).toEqual([
+        ['# 工作日报 · 12月28日 周一\n\n备注：出差 发版\n\n- 08:00 联调\n- 08:00 同步\n- 17:00 复盘\n', note.day],
+        ['工作日报 · 12月28日 周一\n\n备注：出差 发版\n\n08:00 联调\n08:00 同步\n17:00 复盘\n', note.day + ':plain'],
+      ])
+    }
+  })
 
   it('切换回看顺序后两种日报逐字一致，时间升序且同一时刻保留原先的先后', () => {
     const entries = [

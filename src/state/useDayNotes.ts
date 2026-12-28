@@ -1,0 +1,64 @@
+import { useMemo, useRef, useState } from 'react'
+import { updateDayNote } from '../domain/dayNotes'
+import type { DayNote } from '../domain/types'
+import { loadDayNotes, saveDayNotes, tryLoadDayNotes, type DayNoteStorage } from '../storage/dayNotes'
+
+/** 时间线和备份共用会话里的备注，写入失败后不能用旧的持久化值覆盖。 */
+export function useDayNotes() {
+  const [state, setState] = useState(() => ({ notes: loadDayNotes(), unsaved: false }))
+  const current = useRef(state)
+
+  const actions = useMemo(() => {
+    function publish(notes: DayNote[], unsaved: boolean) {
+      current.current = { notes, unsaved }
+      setState(current.current)
+    }
+
+    function read() {
+      const { notes, unsaved } = current.current
+      return unsaved ? notes : tryLoadDayNotes() ?? notes
+    }
+
+    function write(notes: DayNote[]) {
+      publish(notes, !saveDayNotes(notes))
+    }
+
+    function save(day: string, text: string): string | null {
+      const result = updateDayNote(read(), day, text, Date.now())
+      if ('error' in result) return result.error
+      write(result.notes)
+      return null
+    }
+
+    function restore(snapshot: readonly DayNote[]) {
+      const notes = read()
+      const existing = new Set(notes.map(note => note.day))
+      const missing = snapshot.filter(note => !existing.has(note.day))
+      if (missing.length) write([...notes, ...missing])
+      else publish(notes, current.current.unsaved)
+    }
+
+    // 导入合并和撤回也要看到尚未写入的编辑。仅在实际写回成功后取消会话回退。
+    const backupStorage: DayNoteStorage = {
+      getItem(key) {
+        const { notes, unsaved } = current.current
+        return unsaved ? JSON.stringify(notes) : globalThis.localStorage.getItem(key)
+      },
+      setItem(key, value) {
+        globalThis.localStorage.setItem(key, value)
+      },
+    }
+
+    function syncAfterBackup(saved?: DayNote[]) {
+      if (saved) publish(saved, false)
+      else if (!current.current.unsaved) {
+        const notes = tryLoadDayNotes()
+        if (notes) publish(notes, false)
+      }
+    }
+
+    return { read, save, write, restore, backupStorage, syncAfterBackup }
+  }, [])
+
+  return { ...state, actions }
+}

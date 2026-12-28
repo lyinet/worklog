@@ -2,13 +2,14 @@ import type { FilterPreset } from './filterPresets'
 import { latestEntriesById } from './import'
 import type { Snippet } from './snippets'
 import { pendingIdSet, type PendingIds } from './removal'
-import type { Entry } from './types'
+import type { DayNote, Entry } from './types'
 
 export interface ImportUndoSnapshot {
   added: Entry[]
   updated: { before: Entry; after: Entry }[]
   snippets?: { before: Snippet[]; after: Snippet[] }
   filterPresets?: { before: FilterPreset[]; after: FilterPreset[] }
+  dayNotes?: { before: DayNote[]; after: DayNote[] }
 }
 
 export interface ImportUndoResult {
@@ -18,6 +19,7 @@ export interface ImportUndoResult {
   keptEntryIds: string[]
   snippets?: 'restored' | 'skipped' | 'failed'
   filterPresets?: 'restored' | 'skipped' | 'failed'
+  dayNotes?: 'restored' | 'skipped' | 'failed'
 }
 
 function copyEntry(entry: Entry): Entry {
@@ -95,6 +97,10 @@ export function sameFilterPresets(current: readonly unknown[], after: readonly F
   return sameStoredValue(current, after)
 }
 
+export function sameDayNotes(current: readonly unknown[], after: readonly DayNote[]): boolean {
+  return sameStoredValue(current, after)
+}
+
 export function formatImportUndoResult(result: ImportUndoResult | null): string {
   if (!result) return '没有可撤回的导入'
   let text = `已撤回本次导入：移除 ${result.removed} 条、恢复 ${result.restored} 条`
@@ -105,5 +111,8 @@ export function formatImportUndoResult(result: ImportUndoResult | null): string 
   if (result.filterPresets === 'restored') text += '。常用筛选已恢复'
   if (result.filterPresets === 'skipped') text += '。常用筛选有变动，已保留'
   if (result.filterPresets === 'failed') text += '。常用筛选读写失败，未恢复'
+  if (result.dayNotes === 'restored') text += '。每日备注已恢复'
+  if (result.dayNotes === 'skipped') text += '。每日备注有变动，已保留'
+  if (result.dayNotes === 'failed') text += '。每日备注读写失败，未恢复'
   return text
 }

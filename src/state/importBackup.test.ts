@@ -4,6 +4,7 @@ import { toJSON } from '../domain/export'
 import type { FilterPreset } from '../domain/filterPresets'
 import { moveSnippet } from '../domain/snippets'
 import type { Entry } from '../domain/types'
+import { DAY_NOTES_STORAGE_KEY, loadDayNotes, saveDayNotes } from '../storage/dayNotes'
 import { FILTER_PRESETS_STORAGE_KEY, loadFilterPresets, saveFilterPresets } from '../storage/filterPresets'
 import { loadSnippets, saveSnippets, SNIPPETS_STORAGE_KEY } from '../storage/snippets'
 import { MemoryStore } from '../storage/types'
@@ -291,6 +292,103 @@ describe('undoBackup', () => {
     expect(await undoBackup(store, { ...undo, added: [local] })).toBeNull()
     expect(await undoBackup(store, undo)).toMatchObject({ removed: 1 })
     expect(await store.all()).toEqual([local])
+  })
+})
+
+describe('每日备注备份', () => {
+  const local = { day: '2026-12-28', text: '本机', updatedAt: 2 }
+  const newer = { ...local, text: '发版', updatedAt: 3 }
+  const added = { ...local, day: '2026-12-29', text: '出差' }
+
+  function noteStorage() {
+    let raw = JSON.stringify([local])
+    return {
+      getItem: vi.fn(() => raw),
+      setItem: vi.fn((_key: string, value: string) => { raw = value }),
+    }
+  }
+
+  it('预览只读，确认重读本机，备注单独生成冻结的撤回快照', async () => {
+    const store = new MemoryStore()
+    const storage = noteStorage()
+    const json = JSON.stringify({ version: 1, entries: [], dayNotes: [local, newer, added, null] })
+    const { parsed, diff } = await previewBackup(store, json, null, undefined, undefined, storage)
+    expect(diff.dayNotes).toEqual({ added: 1, updated: 1, unchanged: 0, duplicates: 1, invalid: 1 })
+    expect(storage.setItem).not.toHaveBeenCalled()
+    const edited = { ...local, text: '确认前编辑', updatedAt: 4 }
+    saveDayNotes([edited], storage)
+    const result = await applyParsedBackup(store, parsed, null, undefined, undefined, storage)
+    expect(result.dayNotes).toEqual({ status: 'saved', added: 1, updated: 0, unchanged: 1, duplicates: 1, invalid: 1 })
+    expect(loadDayNotes(storage)).toEqual([edited, added])
+    expect(result.undo?.dayNotes).toEqual({ before: [edited], after: [edited, added] })
+    expect(() => result.undo?.dayNotes?.after.pop()).toThrow(TypeError)
+    expect(Object.isFrozen(result.undo?.dayNotes?.before[0])).toBe(true)
+    for (const note of parsed.dayNotes ?? []) note.text = '修改备份对象'
+    expect(await undoBackup(store, result.undo, null, undefined, undefined, storage))
+      .toMatchObject({ removed: 0, restored: 0, dayNotes: 'restored' })
+    expect(loadDayNotes(storage)).toEqual([edited])
+  })
+
+  it('备份较新时更新，撤回同时恢复本机备注并删除导入的记录', async () => {
+    const store = new MemoryStore()
+    const storage = noteStorage()
+    const json = toJSON([makeEntry('a', '新增')], undefined, undefined, [newer])
+    const result = await applyBackup(store, json, null, undefined, undefined, storage)
+    expect(result.dayNotes).toMatchObject({ status: 'saved', updated: 1 })
+    expect(loadDayNotes(storage)).toEqual([newer])
+    expect(await undoBackup(store, result.undo, null, undefined, undefined, storage))
+      .toMatchObject({ removed: 1, dayNotes: 'restored' })
+    expect(loadDayNotes(storage)).toEqual([local])
+    expect(await store.all()).toEqual([])
+  })
+
+  it('旧备份、字段损坏、空数组、无变化时，导入和撤回都不写备注', async () => {
+    for (const dayNotes of [undefined, {}, [], [null], [{ ...local, text: '同一时间' }]]) {
+      const store = new MemoryStore()
+      const storage = noteStorage()
+      const json = JSON.stringify({ version: 1, entries: [makeEntry('a', '新增')], dayNotes })
+      const result = await applyBackup(store, json, null, undefined, undefined, storage)
+      expect(result.undo).not.toHaveProperty('dayNotes')
+      if (!Array.isArray(dayNotes)) expect(storage.getItem).not.toHaveBeenCalled()
+      expect(await undoBackup(store, result.undo, null, undefined, undefined, storage)).not.toHaveProperty('dayNotes')
+      expect(storage.setItem).not.toHaveBeenCalled()
+      expect(loadDayNotes(storage)).toEqual([local])
+    }
+  })
+
+  it('导入后改动原始备注，即使只是空格也整组保留，记录照常撤回', async () => {
+    const store = new MemoryStore()
+    const storage = noteStorage()
+    const json = toJSON([makeEntry('a', '新增')], undefined, undefined, [newer, added])
+    const { undo } = await applyBackup(store, json, null, undefined, undefined, storage)
+    const changed = JSON.stringify([newer, { ...added, text: ' 出差' }])
+    storage.setItem(DAY_NOTES_STORAGE_KEY, changed)
+    expect(await undoBackup(store, undo, null, undefined, undefined, storage))
+      .toMatchObject({ removed: 1, dayNotes: 'skipped' })
+    expect(storage.getItem()).toBe(changed)
+  })
+
+  it('损坏的本机 JSON 可由备份恢复，导入后再次损坏则撤回不覆盖', async () => {
+    const store = new MemoryStore()
+    const storage = noteStorage()
+    storage.setItem(DAY_NOTES_STORAGE_KEY, '{')
+    const result = await applyBackup(store, toJSON([], undefined, undefined, [added]), null, undefined, undefined, storage)
+    expect(loadDayNotes(storage)).toEqual([added])
+    storage.setItem(DAY_NOTES_STORAGE_KEY, '[')
+    expect(await undoBackup(store, result.undo, null, undefined, undefined, storage))
+      .toMatchObject({ dayNotes: 'failed' })
+    expect(storage.getItem()).toBe('[')
+  })
+
+  it.each(['getItem', 'setItem'] as const)('备注 %s 异常不影响记录，也不为备注创建快照', async method => {
+    const store = new MemoryStore()
+    const storage = noteStorage()
+    storage[method].mockImplementationOnce(() => { throw new Error('不可用') })
+    const json = toJSON([makeEntry('a', '新增')], undefined, undefined, [newer])
+    const result = await applyBackup(store, json, null, undefined, undefined, storage)
+    expect(result).toMatchObject({ added: 1, dayNotes: { status: 'failed' } })
+    expect(result.undo).not.toHaveProperty('dayNotes')
+    expect(loadDayNotes(storage)).toEqual([local])
   })
 })
 

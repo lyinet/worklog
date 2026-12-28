@@ -14,7 +14,7 @@ import {
 } from '../domain/export'
 import { EMPTY_FILTERS } from '../domain/search'
 import { createSummary, summaryToPlainText } from '../domain/summary'
-import type { Entry } from '../domain/types'
+import type { DayNote, Entry } from '../domain/types'
 import {
   clearConfirmationText,
   jsonBackupDownload,
@@ -48,9 +48,12 @@ vi.mock('react', async (importOriginal) => {
   }
 })
 
-function renderMenu(filters = EMPTY_FILTERS, filtered: readonly Entry[] = [], entries: readonly Entry[] = [], open = true) {
+function renderMenu(
+  filters = EMPTY_FILTERS, filtered: readonly Entry[] = [], entries: readonly Entry[] = [], open = true,
+  dayNotes: readonly DayNote[] = [],
+) {
   return renderToStaticMarkup(createElement(MenuSheet, {
-    open, entries, filtered, filters, snippets: [], importFeedback: null, onUndoImport: vi.fn(),
+    open, entries, filtered, filters, dayNotes, snippets: [], importFeedback: null, onUndoImport: vi.fn(),
     onViewKept: vi.fn(), onDismissImportResult: vi.fn(),
     onClose: vi.fn(), onClearAll: vi.fn(), onOpenStats: vi.fn(), onPreviewBackup: vi.fn(),
     onImportBackup: vi.fn(), onRenameTag: vi.fn(), onAddSnippet: vi.fn(),
@@ -83,6 +86,16 @@ it('没有可见记录时禁用清空全部数据', () => {
   expect(renderMenu()).toMatch(/<button[^>]*disabled=""[^>]*>清空全部数据<\/button>/)
 })
 
+it('仅剩每日备注时也能清空，确认文案单独列出备注数', () => {
+  const notes = [{ day: '2026-12-28', text: '出差', updatedAt: 1 }]
+  const html = renderMenu(EMPTY_FILTERS, [], [], true, notes)
+  const button = html.match(/<button[^>]*>清空全部数据<\/button>/)?.[0]
+  expect(button).toBeDefined()
+  expect(button).not.toContain('disabled=""')
+  expect(clearConfirmationText(0, 1)).toBe('清空全部 1 条每日备注？清空后 12 秒内可撤销。')
+  expect(clearConfirmationText(3, 1)).toBe('清空全部 3 条记录 和 1 条每日备注？清空后 12 秒内可撤销。')
+})
+
 it('有记录时可清空全部数据，即使当前筛选没有命中', () => {
   const html = renderMenu({ ...EMPTY_FILTERS, query: '未命中' }, [], [
     { id: '1', text: '项目', tags: [], createdAt: 1, updatedAt: 1 },
@@ -97,6 +110,10 @@ it('清空确认文案包含记录数和撤销期限', () => {
   const text = clearConfirmationText(7)
   expect(text).toBe('清空全部 7 条记录？清空后 12 秒内可撤销。')
   expect(text).not.toContain('不可恢复')
+})
+
+it('只有记录、没有备注时，传入 0 条备注仍保留原清空文案', () => {
+  expect(clearConfirmationText(3, 0)).toBe('清空全部 3 条记录？清空后 12 秒内可撤销。')
 })
 
 it('导出分组默认按天，只有 Markdown 和纯文本按钮显示分组提示', () => {
@@ -198,7 +215,7 @@ it('有筛选时 JSON 备份提供当前结果和全部记录两个选项', () =
   expect(html).toContain('>导出 JSON 备份</p>')
   expect(html).toContain('导出当前筛选结果的 JSON 备份，共 1 条')
   expect(html).toContain('当前筛选结果（1 条）')
-  expect(html).toContain('仅记录，不含常用片段和筛选')
+  expect(html).toContain('仅记录，不含常用片段、筛选和每日备注')
   expect(html).toContain('导出全部记录的 JSON 备份')
   expect(html).toContain('记录 · 常用片段 · 常用筛选')
 })
@@ -310,6 +327,21 @@ it('Markdown 和纯文本下载默认按天，切换分组只改变内容，筛�
   expect(plainTextDownload(true, options).filename).toBe('worklog-筛选-20260102-0304.txt')
 })
 
+it('Markdown 和纯文本下载仅按天分组带备注，按标签的全部及筛选版本都不带', () => {
+  const createdAt = new Date(2026, 0, 1, 20).getTime()
+  const entries = [{ id: 'a', text: '联调 #项目', tags: ['项目'], createdAt, updatedAt: createdAt }]
+  const dayNotes = [{ day: '2026-01-01', text: '发布\n出差', updatedAt: 1 }]
+  const options = { entries, filtered: entries, filters: { ...EMPTY_FILTERS, query: '联调' }, dayNotes }
+  for (const download of [markdownDownload, plainTextDownload]) {
+    for (const filtered of [true, false]) {
+      expect(download(filtered, options).content).toContain('备注：发布 出差\n')
+      const tag = download(filtered, { ...options, grouping: 'tag' })
+      expect(tag.content).toContain('#项目')
+      expect(tag.content).not.toMatch(/备注：|发布|出差/)
+    }
+  }
+})
+
 it('JSON 下载纯函数按选择返回对应内容和文件名', () => {
   const date = new Date(2026, 0, 2, 3, 4)
   const entries: Entry[] = [
@@ -319,21 +351,23 @@ it('JSON 下载纯函数按选择返回对应内容和文件名', () => {
   const filtered = entries.slice(1)
   const snippets = [{ id: 's', label: '片段', body: '常用片段', createdAt: 1, updatedAt: 1 }]
   const filterPresets = [{ id: 'p', name: '接口', filter: { ...EMPTY_FILTERS, query: 'api' } }]
+  const dayNotes = [{ day: '2026-12-28', text: '出差', updatedAt: 1 }]
 
   vi.useFakeTimers({ now: date })
   try {
-    const all = jsonBackupDownload(false, { entries, filtered, snippets, filterPresets, date })
+    const all = jsonBackupDownload(false, { entries, filtered, snippets, filterPresets, dayNotes, date })
     expect(all.filename).toBe('worklog-20260102-0304.json')
-    expect(all.content).toBe(toJSON(entries, snippets, filterPresets))
+    expect(all.content).toBe(toJSON(entries, snippets, filterPresets, dayNotes))
     expect(all.content).toBe(JSON.stringify({
       version: 1, exportedAt: date.toISOString(), entries, snippets,
       filterPresets: [{
         id: 'p', name: '接口',
         filter: { query: 'api', tag: null, tags: [], tagMatchMode: 'any', dateRange: 'all' },
       }],
+      dayNotes,
     }, null, 2))
 
-    const selected = jsonBackupDownload(true, { entries, filtered, snippets, filterPresets, date })
+    const selected = jsonBackupDownload(true, { entries, filtered, snippets, filterPresets, dayNotes, date })
     expect(selected.filename).toBe('worklog-筛选-20260102-0304.json')
     expect(selected.content).toBe(toJSON(filtered))
     expect(selected.content).toBe(JSON.stringify({
@@ -341,6 +375,7 @@ it('JSON 下载纯函数按选择返回对应内容和文件名', () => {
     }, null, 2))
     expect(JSON.parse(selected.content)).not.toHaveProperty('snippets')
     expect(JSON.parse(selected.content)).not.toHaveProperty('filterPresets')
+    expect(JSON.parse(selected.content)).not.toHaveProperty('dayNotes')
   } finally {
     vi.useRealTimers()
   }

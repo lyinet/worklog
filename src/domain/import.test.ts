@@ -23,6 +23,42 @@ function backup(entries: unknown[], version: unknown = 1): string {
 }
 
 describe('parseBackup', () => {
+  it('完整备份往返保留全部每日备注，包括没有记录的日期，仅写入约定字段', () => {
+    const entries = [entry({ id: 'a' })]
+    const dayNotes = [
+      { day: '2026-05-05', text: '出差\n发版', updatedAt: now },
+      { day: '2026-05-01', text: '假期', updatedAt: now - DAY },
+    ]
+    const json = toJSON(entries, [], [], dayNotes.map(note => ({ ...note, extra: true })))
+    expect(JSON.parse(json)).toMatchObject({ version: 1, entries, snippets: [], filterPresets: [] })
+    expect(JSON.parse(json).dayNotes).toStrictEqual(dayNotes)
+    expect(parseBackup(json, now)).toMatchObject({ entries, invalid: 0, dayNotes, dayNotesInvalid: 0 })
+    expect(parseBackup(toJSON([], [], [], []), now).dayNotes).toEqual([])
+  })
+
+  it('旧备份、筛选备份或非数组每日备注不影响记录，也不补空数组', () => {
+    const entries = [entry({ id: 'a' })]
+    expect(JSON.parse(toJSON(entries))).not.toHaveProperty('dayNotes')
+    for (const dayNotes of [undefined, {}, '坏字段', null]) {
+      const json = JSON.stringify({ version: 1, entries, dayNotes })
+      expect(parseBackup(json, now)).toStrictEqual({ entries, invalid: 0 })
+    }
+  })
+
+  it('每日备注损坏逐项跳过，单独计数，不影响合法记录、片段和筛选', () => {
+    const entries = [entry({ id: 'a' })]
+    const good = { day: '2026-05-05', text: '发版', updatedAt: now }
+    const dayNotes = [
+      null, {}, { ...good, day: '2026-02-30' }, { ...good, text: 3 }, { ...good, text: '\n' },
+      { ...good, updatedAt: '早' }, { ...good, text: '长'.repeat(201) }, { ...good, text: ' 发版 ' },
+    ]
+    const json = JSON.stringify({ version: 1, entries, snippets: [], filterPresets: [], dayNotes })
+    expect(parseBackup(json, now)).toEqual({
+      entries, invalid: 0, snippets: [], snippetsInvalid: 0, filterPresets: [], filterPresetsInvalid: 0,
+      dayNotes: [good], dayNotesInvalid: 7,
+    })
+  })
+
   it('改到未来的记录时间可通过 JSON 备份往返', () => {
     const original = entry({ id: 'a', pinned: true })
     const edited = editEntry(original, original.text, now, now + 60_000)

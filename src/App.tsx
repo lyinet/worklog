@@ -65,6 +65,9 @@ export default function App() {
   const store = useMemo(makeStore, [])
   const {
     entries,
+    dayNotes,
+    dayNotesUnsaved,
+    saveDayNote,
     status,
     error,
     add,
@@ -478,6 +481,12 @@ export default function App() {
         </p>
       )}
 
+      {dayNotesUnsaved && (
+        <p role="alert" className="mx-4 mb-2 text-[13px] text-[#e8b4b4]">
+          每日备注写入失败，改动仅在本次会话有效。
+        </p>
+      )}
+
       {error && (
         <div className="mx-4 mb-2 rounded-xl border border-[#5a2a2a] bg-[#1d1414] px-3 py-2 text-[12px] text-[#e8b4b4]">
           存储出错：{error}
@@ -506,6 +515,8 @@ export default function App() {
           <Timeline
             ref={timelineRef}
             groups={groups}
+            dayNotes={dayNotes}
+            onSaveDayNote={saveDayNote}
             reviewOrder={reviewOrder}
             onReviewOrderChange={(order) => setReviewOrder(saveReviewOrder(order))}
             rankedTags={rankedTags}
@@ -598,6 +609,7 @@ export default function App() {
         filters={filters}
         snippets={snippets.snippets}
         filterPresets={filterPresets.presets}
+        dayNotes={dayNotes}
         onClose={() => setMenuOpen(false)}
         onClearAll={handleClearAll}
         onPreviewBackup={previewBackup}

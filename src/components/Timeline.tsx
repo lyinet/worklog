@@ -1,11 +1,13 @@
 import { useEffect, useImperativeHandle, useMemo, type Ref } from 'react'
+import { indexDayNotes } from '../domain/dayNotes'
 import { dayToMarkdown, dayToPlainText } from '../domain/summary'
 import type { TagSuggestion } from '../domain/tagSuggest'
-import type { DayGroup, Entry, ReviewOrder } from '../domain/types'
+import type { DayGroup, DayNote, Entry, ReviewOrder } from '../domain/types'
 import type { EditDraft } from '../storage/editDraft'
 import { useCopyFeedback } from './clipboard'
+import { DayHeading } from './DayHeading'
 import { DayJumpBar } from './DayJumpBar'
-import { createEntryJump, dayHeadingId, entryRowId } from './entryJump'
+import { createEntryJump, entryRowId } from './entryJump'
 import { EntryRow } from './EntryRow'
 import { PinnedStrip } from './PinnedStrip'
 
@@ -22,6 +24,8 @@ export interface TimelineHandle {
 interface TimelineProps {
   ref?: Ref<TimelineHandle>
   groups: DayGroup<Entry>[]
+  dayNotes?: readonly DayNote[]
+  onSaveDayNote?: (day: string, text: string) => string | null
   reviewOrder: ReviewOrder
   onReviewOrderChange: (order: ReviewOrder) => void
   rankedTags: readonly TagSuggestion[]
@@ -39,7 +43,7 @@ interface TimelineProps {
   onRestoredEdit?: (id: string) => void
 }
 
-export function useDayCopy(reviewOrder: ReviewOrder) {
+export function useDayCopy(reviewOrder: ReviewOrder, notes?: ReadonlyMap<string, DayNote>) {
   const { copy, feedback } = useCopyFeedback(1800)
 
   // 日报会稳定地按时间升序排列，先还原同一时刻记录的原始先后。
@@ -49,14 +53,18 @@ export function useDayCopy(reviewOrder: ReviewOrder) {
 
   return {
     feedback,
-    copyMarkdown: (group: DayGroup<Entry>) => void copy(dayToMarkdown(dayForCopy(group)), group.key),
-    copyPlainText: (group: DayGroup<Entry>) => void copy(dayToPlainText(dayForCopy(group)), group.key + ':plain'),
+    copyMarkdown: (group: DayGroup<Entry>) =>
+      void copy(dayToMarkdown(dayForCopy(group), notes?.get(group.key)), group.key),
+    copyPlainText: (group: DayGroup<Entry>) =>
+      void copy(dayToPlainText(dayForCopy(group), notes?.get(group.key)), group.key + ':plain'),
   }
 }
 
 export function Timeline({
   ref,
   groups,
+  dayNotes,
+  onSaveDayNote,
   reviewOrder,
   onReviewOrderChange,
   rankedTags,
@@ -73,7 +81,8 @@ export function Timeline({
   restoredEdit,
   onRestoredEdit,
 }: TimelineProps) {
-  const { copyMarkdown, copyPlainText, feedback } = useDayCopy(reviewOrder)
+  const notes = useMemo(() => indexDayNotes(dayNotes ?? []), [dayNotes])
+  const { copyMarkdown, copyPlainText, feedback } = useDayCopy(reviewOrder, notes)
   const { jump, jumpToDay, clear } = useMemo(createEntryJump, [])
   useImperativeHandle(ref, () => ({ jump }), [jump])
   useEffect(() => clear, [clear])
@@ -123,18 +132,11 @@ export function Timeline({
       )}
       {groups.map((group) => (
         <section key={group.key}>
-          <h2
-            id={dayHeadingId(group.key)}
-            tabIndex={-1}
-            className="sticky top-0 z-10 -mx-4 flex items-center gap-1.5 bg-[#0b0b0c]/95 px-4 backdrop-blur focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8] data-[highlighted]:bg-[#14201a] data-[highlighted]:inset-ring-1 data-[highlighted]:inset-ring-[#7ee2a8]"
+          <DayHeading
+            group={group}
+            note={notes.get(group.key)}
+            onSave={selectionMode ? undefined : onSaveDayNote}
           >
-            <span className="truncate text-[13px] font-medium text-[#c9c9ce]">
-              {group.relative ?? group.label}
-            </span>
-            {group.relative && <span className="truncate text-[12px] text-[#4a4a50]">{group.label}</span>}
-            <span className="ml-auto shrink-0 text-[12px] tabular-nums text-[#6b6b72]">
-              {group.entries.length} 条
-            </span>
             <button
               type="button"
               aria-label={`复制 ${group.label} 的记录`}
@@ -159,7 +161,7 @@ export function Timeline({
                 )}
               </span>
             </button>
-          </h2>
+          </DayHeading>
           <div className="divide-y divide-[#17171a]">
             {group.entries.map((entry) => (
               <div

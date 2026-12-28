@@ -1,8 +1,10 @@
 import { backupDiff, planBackup } from '../domain/backupDiff'
+import { dayNoteFields, mergeDayNotes } from '../domain/dayNotes'
 import { filterPresetFields, mergeFilterPresets } from '../domain/filterPresets'
 import { parseBackup, type ImportSummary, type ParsedBackup } from '../domain/import'
 import {
   planImportUndo,
+  sameDayNotes,
   sameFilterPresets,
   sameSnippets,
   snapshotImport,
@@ -11,7 +13,8 @@ import {
 } from '../domain/importUndo'
 import type { PendingIds } from '../domain/removal'
 import { mergeSnippets, snippetFields } from '../domain/snippets'
-import type { Entry, FilterPresetDiff, SnippetDiff } from '../domain/types'
+import type { DayNoteDiff, Entry, FilterPresetDiff, SnippetDiff } from '../domain/types'
+import { saveDayNotes, tryLoadDayNotes, tryLoadRawDayNotes, type DayNoteStorage } from '../storage/dayNotes'
 import {
   saveFilterPresets,
   tryLoadFilterPresets,
@@ -45,12 +48,13 @@ function issueImportUndo(store: EntryStore, snapshot: ImportUndoSnapshot): Impor
     Object.freeze(pair)
   }
   Object.freeze(snapshot.updated)
-  if (snapshot.snippets) {
-    for (const list of [snapshot.snippets.before, snapshot.snippets.after]) {
+  for (const pair of [snapshot.snippets, snapshot.dayNotes]) {
+    if (!pair) continue
+    for (const list of [pair.before, pair.after]) {
       list.forEach(Object.freeze)
       Object.freeze(list)
     }
-    Object.freeze(snapshot.snippets)
+    Object.freeze(pair)
   }
   if (snapshot.filterPresets) {
     for (const list of [snapshot.filterPresets.before, snapshot.filterPresets.after]) {
@@ -79,6 +83,7 @@ type SaveResult<T> = (T & { status: 'saved' | 'unchanged' }) | { status: 'failed
 export interface BackupImportSummary extends ImportSummary {
   snippets?: SaveResult<SnippetDiff>
   filterPresets?: SaveResult<FilterPresetDiff>
+  dayNotes?: SaveResult<DayNoteDiff>
   undo?: ImportUndoToken
 }
 
@@ -98,6 +103,14 @@ function planFilterPresets(parsed: ParsedBackup, storage?: FilterPresetStorage) 
   return { local, merged, diff: { ...counts, invalid: parsed.filterPresetsInvalid ?? 0 } }
 }
 
+function planDayNotes(parsed: ParsedBackup, storage?: DayNoteStorage) {
+  if (!parsed.dayNotes) return
+  const local = tryLoadDayNotes(storage)
+  if (!local) return { diff: null }
+  const { merged, ...counts } = mergeDayNotes(local, parsed.dayNotes)
+  return { local, merged, diff: { ...counts, invalid: parsed.dayNotesInvalid ?? 0 } }
+}
+
 /** 先校验，再只读全量记录（含墓碑）。保留解析结果，确认时无需再读文件。 */
 export async function previewBackup(
   store: Pick<EntryStore, 'all'>,
@@ -105,6 +118,7 @@ export async function previewBackup(
   pendingIds: PendingIds,
   snippetStorage?: SnippetStorage,
   filterPresetStorage?: FilterPresetStorage,
+  dayNoteStorage?: DayNoteStorage,
 ) {
   const parsed = parseBackup(text)
   const diff = backupDiff(await store.all(), parsed, pendingIds)
@@ -112,6 +126,8 @@ export async function previewBackup(
   if (snippets) diff.snippets = snippets.diff
   const filterPresets = planFilterPresets(parsed, filterPresetStorage)
   if (filterPresets) diff.filterPresets = filterPresets.diff
+  const notes = planDayNotes(parsed, dayNoteStorage)
+  if (notes) diff.dayNotes = notes.diff
   return { parsed, diff }
 }
 
@@ -122,6 +138,7 @@ export async function applyParsedBackup(
   pendingIds: PendingIds,
   snippetStorage?: SnippetStorage,
   filterPresetStorage?: FilterPresetStorage,
+  dayNoteStorage?: DayNoteStorage,
 ): Promise<BackupImportSummary> {
   const { summary, snapshot } = await applyEntryChanges(store, (existing) => {
     const { writes, summary } = planBackup(existing, parsed, pendingIds)
@@ -164,6 +181,20 @@ export async function applyParsedBackup(
     }
   }
 
+  const notes = planDayNotes(parsed, dayNoteStorage)
+  if (notes) {
+    const { local, merged, diff } = notes
+    if (diff && !diff.added && !diff.updated) {
+      result.dayNotes = { ...diff, status: 'unchanged' }
+    } else if (!diff || !saveDayNotes(merged, dayNoteStorage)) {
+      result.dayNotes = { status: 'failed' }
+    } else {
+      result.dayNotes = { ...diff, status: 'saved' }
+      undo ??= { added: [], updated: [] }
+      undo.dayNotes = { before: local.map(dayNoteFields), after: merged.map(dayNoteFields) }
+    }
+  }
+
   if (undo) result.undo = issueImportUndo(store, undo)
   return result
 }
@@ -175,6 +206,7 @@ export async function undoBackup(
   pendingIds: PendingIds = null,
   snippetStorage?: SnippetStorage,
   filterPresetStorage?: FilterPresetStorage,
+  dayNoteStorage?: DayNoteStorage,
 ): Promise<ImportUndoResult | null> {
   if (!undo) return null
   const id = tokenIds.get(undo)
@@ -192,7 +224,7 @@ export async function undoBackup(
     result.keptEntryIds = plan.keptEntryIds
   }
 
-  // 记录落库期间片段和筛选也可能被编辑，紧挨着写回再同步读取和比较。
+  // 记录落库期间本机数据也可能被编辑，紧挨着写回再同步读取和比较。
   if (undo.snippets) {
     const current = tryLoadRawSnippets(snippetStorage)
     if (!current) result.snippets = 'failed'
@@ -205,6 +237,12 @@ export async function undoBackup(
     else if (!sameFilterPresets(current, undo.filterPresets.after)) result.filterPresets = 'skipped'
     else result.filterPresets = saveFilterPresets(undo.filterPresets.before, filterPresetStorage) ? 'restored' : 'failed'
   }
+  if (undo.dayNotes) {
+    const current = tryLoadRawDayNotes(dayNoteStorage)
+    if (!current) result.dayNotes = 'failed'
+    else if (!sameDayNotes(current, undo.dayNotes.after)) result.dayNotes = 'skipped'
+    else result.dayNotes = saveDayNotes(undo.dayNotes.before, dayNoteStorage) ? 'restored' : 'failed'
+  }
   return result
 }
 
@@ -214,6 +252,7 @@ export async function applyBackup(
   pendingIds: PendingIds,
   snippetStorage?: SnippetStorage,
   filterPresetStorage?: FilterPresetStorage,
+  dayNoteStorage?: DayNoteStorage,
 ): Promise<BackupImportSummary> {
-  return applyParsedBackup(store, parseBackup(text), pendingIds, snippetStorage, filterPresetStorage)
+  return applyParsedBackup(store, parseBackup(text), pendingIds, snippetStorage, filterPresetStorage, dayNoteStorage)
 }

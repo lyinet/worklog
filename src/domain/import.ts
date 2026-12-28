@@ -1,7 +1,8 @@
 import { sortNewestFirst } from './entries'
+import { storedDayNote } from './dayNotes'
 import { storedFilterPreset, type FilterPreset } from './filterPresets'
 import { storedSnippet, type Snippet } from './snippets'
-import type { Entry } from './types'
+import type { DayNote, Entry } from './types'
 
 /**
  * JSON 备份恢复。全是纯函数：不碰 DOM、不碰存储，外部 JSON 一律先当 unknown
@@ -18,6 +19,8 @@ export interface ParsedBackup {
   snippetsInvalid?: number
   filterPresets?: FilterPreset[]
   filterPresetsInvalid?: number
+  dayNotes?: DayNote[]
+  dayNotesInvalid?: number
 }
 
 export interface MergeResult {
@@ -119,6 +122,10 @@ export function parseBackup(json: string, now = Date.now()): ParsedBackup {
   if (Array.isArray(data.filterPresets)) {
     parsed.filterPresets = data.filterPresets.map(storedFilterPreset).filter((item) => item !== null)
     parsed.filterPresetsInvalid = data.filterPresets.length - parsed.filterPresets.length
+  }
+  if (Array.isArray(data.dayNotes)) {
+    parsed.dayNotes = data.dayNotes.map(storedDayNote).filter((item) => item !== null)
+    parsed.dayNotesInvalid = data.dayNotes.length - parsed.dayNotes.length
   }
   return parsed
 }

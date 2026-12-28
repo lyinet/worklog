@@ -2,6 +2,7 @@ import { createElement, useEffect, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Entry } from '../domain/types'
+import { DAY_NOTES_STORAGE_KEY, loadDayNotes, saveDayNotes } from '../storage/dayNotes'
 import { IndexedDBStore } from '../storage/idb'
 import { MemoryStore, type EntryStore } from '../storage/types'
 import { CLEAR_UNDO_WINDOW_MS, useEntries, type UseEntries } from './useEntries'
@@ -97,6 +98,7 @@ describe('useEntries 批量改日期和清空撤销', () => {
   afterEach(() => {
     vi.mocked(useState).mockReset()
     vi.mocked(useEffect).mockClear()
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
     vi.useRealTimers()
   })
@@ -114,7 +116,7 @@ describe('useEntries 批量改日期和清空撤销', () => {
     let index = 0
     vi.mocked(useState).mockImplementation((initial?: unknown) => {
       const slot = index++
-      if (!(slot in values)) values[slot] = initial
+      if (!(slot in values)) values[slot] = typeof initial === 'function' ? initial() : initial
       return [values[slot], (next: unknown) => { values[slot] = next }]
     })
     const api = await loadEntries(store)
@@ -123,8 +125,112 @@ describe('useEntries 批量改日期和清空撤销', () => {
       const { entries, pendingClear, pendingDateChange, pendingRemoval, error } = renderEntries(store)
       return { entries, pendingClear, pendingDateChange, pendingRemoval, error }
     }
-    return { api, store, view }
+    function noteView() {
+      index = 0
+      const { dayNotes, dayNotesUnsaved } = renderEntries(store)
+      return { dayNotes, dayNotesUnsaved }
+    }
+    return { api, store, view, noteView }
   }
+
+  describe('每日备注会话和清空撤销', () => {
+    const first = { day: '2026-12-27', text: '出差', updatedAt: 10 }
+    const second = { day: '2026-12-28', text: '发版', updatedAt: 20 }
+
+    function stubNotes() {
+      let raw: string | null = null
+      const storage = {
+        getItem: (key: string) => key === DAY_NOTES_STORAGE_KEY ? raw : null,
+        setItem: vi.fn((key: string, value: string) => {
+          if (key === DAY_NOTES_STORAGE_KEY) raw = value
+        }),
+      }
+      vi.stubGlobal('localStorage', storage)
+      saveDayNotes([first, second])
+      return storage
+    }
+
+    it('超长不写；写入失败保留会话修改，继续编辑时不会读取旧值覆盖', async () => {
+      const storage = stubNotes()
+      const { api, noteView, view } = await setup()
+      storage.setItem.mockClear()
+      expect(api.saveDayNote(second.day, '🚀'.repeat(201))).toBe('备注最多 200 个字。')
+      expect(storage.setItem).not.toHaveBeenCalled()
+      storage.setItem.mockImplementationOnce(() => { throw new Error('空间不足') })
+      expect(api.saveDayNote(second.day, '  会话\n修改  ')).toBeNull()
+      const edited = { ...second, text: '会话\n修改', updatedAt: Date.now() }
+      expect(noteView()).toEqual({ dayNotes: [first, edited], dayNotesUnsaved: true })
+      expect(loadDayNotes()).toEqual([first, second])
+      expect(api.saveDayNote(first.day, '\n ')).toBeNull()
+      expect(noteView()).toEqual({ dayNotes: [edited], dayNotesUnsaved: false })
+      expect(loadDayNotes()).toEqual([edited])
+      expect(view().entries).toEqual(original)
+    })
+
+    it('确认导入和撤回同步更新会话；撤回不覆盖之后未写入成功的备注', async () => {
+      const storage = stubNotes()
+      const { api, noteView } = await setup()
+      const incoming = { ...second, text: '备份', updatedAt: 21 }
+      const parsed = { entries: [], invalid: 0, dayNotes: [incoming] }
+      const result = await api.importBackup(parsed)
+      expect(noteView().dayNotes).toEqual([first, incoming])
+      await api.undoImport(result.undo!)
+      expect(noteView().dayNotes).toEqual([first, second])
+      const again = await api.importBackup(parsed)
+      storage.setItem.mockImplementationOnce(() => { throw new Error('不可用') })
+      api.saveDayNote(second.day, '会话新内容')
+      expect(await api.undoImport(again.undo!)).toMatchObject({ dayNotes: 'skipped' })
+      expect(noteView().dayNotes[1]?.text).toBe('会话新内容')
+      expect(noteView().dayNotesUnsaved).toBe(true)
+    })
+
+    it('清空与撤销同时处理记录和全部备注，清空后新写的日期优先，不比较更新时间', async () => {
+      stubNotes()
+      const { api, view, noteView } = await setup()
+      expect(await api.clearAll()).toBe(true)
+      expect(view().pendingClear).toMatchObject({ count: original.length, noteCount: 2 })
+      expect(noteView().dayNotes).toEqual([])
+      expect(loadDayNotes()).toEqual([])
+      const edited = { ...second, text: '清空后重写', updatedAt: 1 }
+      const added = { ...first, day: '2026-12-29' }
+      saveDayNotes([edited, added])
+      await api.undoClear()
+      expect(view().entries).toStrictEqual(original)
+      expect(noteView().dayNotes).toEqual([edited, added, first])
+      expect(loadDayNotes()).toEqual([edited, added, first])
+    })
+
+    it('没有记录仍可清空及撤销备注，窗口过期后不再恢复', async () => {
+      stubNotes()
+      const { api, view, noteView } = await setup([])
+      expect(await api.clearAll()).toBe(true)
+      expect(view().pendingClear).toMatchObject({ count: 0, noteCount: 2 })
+      expect(loadDayNotes()).toEqual([])
+      await api.undoClear()
+      expect(noteView().dayNotes).toEqual([first, second])
+      expect(loadDayNotes()).toEqual([first, second])
+      await api.clearAll()
+      vi.advanceTimersByTime(CLEAR_UNDO_WINDOW_MS)
+      await api.undoClear()
+      expect(noteView().dayNotes).toEqual([])
+      expect(loadDayNotes()).toEqual([])
+    })
+
+    it('清库失败不动备注；撤销记录写回失败时等重试成功才恢复备注', async () => {
+      stubNotes()
+      const { api, store, noteView } = await setup()
+      vi.spyOn(store, 'clear').mockRejectedValueOnce(new Error('清空失败'))
+      expect(await api.clearAll()).toBe(false)
+      expect(loadDayNotes()).toEqual([first, second])
+      await api.clearAll()
+      vi.spyOn(store, 'putMany').mockRejectedValueOnce(new Error('写回失败'))
+      await api.undoClear()
+      expect(noteView().dayNotes).toEqual([])
+      await api.undoClear()
+      expect(noteView().dayNotes).toEqual([first, second])
+      expect(loadDayNotes()).toEqual([first, second])
+    })
+  })
 
   describe('批量改日期', () => {
     const target = '2026-12-01'

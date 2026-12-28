@@ -126,6 +126,21 @@ export function BackupImportPreview({ diff, busy, onCancel, onConfirm }: BackupI
             </section>
           )}
 
+          {diff.dayNotes === null && (
+            <p className="px-1 text-[#e8b4b4]">无法读取本机每日备注，确认时会重试</p>
+          )}
+          {diff.dayNotes && (
+            <section className="space-y-1 rounded-xl bg-[#1b1b1f] px-3 py-2.5">
+              <h3 className="font-medium text-[#7ee2a8]">每日备注</h3>
+              <p className="tabular-nums">
+                新增 {diff.dayNotes.added} · 更新 {diff.dayNotes.updated} · 无变化 {diff.dayNotes.unchanged}
+              </p>
+              <p className="text-[#bdbdc4]">同一天保留较新的备注，时间相同保留本机。</p>
+              {diff.dayNotes.duplicates > 0 && <p>重复备注 {diff.dayNotes.duplicates} 条，已忽略</p>}
+              {diff.dayNotes.invalid > 0 && <p>无效备注 {diff.dayNotes.invalid} 条，已忽略</p>}
+            </section>
+          )}
+
           {diff.addedSamples.length > 0 && (
             <section className="space-y-2">
               <h3 className="px-1 font-medium text-[#7ee2a8]">新增样例</h3>

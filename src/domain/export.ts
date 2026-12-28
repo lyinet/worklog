@@ -1,4 +1,5 @@
-import type { Entry } from '../domain/types'
+import type { DayNote, Entry } from '../domain/types'
+import { dayNoteFields, indexDayNotes, singleLineNote } from './dayNotes'
 import { formatClock, dayKey } from '../domain/time'
 import { stripTags } from '../domain/tags'
 import { filterPresetFields, type FilterPreset } from './filterPresets'
@@ -51,7 +52,8 @@ function markdownText(entry: Entry, tags = entry.tags): string {
   return (stripTags(entry.text) || entry.text) + suffix
 }
 
-function markdownBody(entries: readonly Entry[]): string[] {
+function markdownBody(entries: readonly Entry[], dayNotes: readonly DayNote[] = []): string[] {
+  const notes = indexDayNotes(dayNotes)
   const byDay = new Map<string, Entry[]>()
   for (const entry of entries) {
     const key = dayKey(entry.createdAt)
@@ -65,6 +67,8 @@ function markdownBody(entries: readonly Entry[]): string[] {
 
   for (const [key, list] of days) {
     lines.push(`## ${key}`, '')
+    const note = notes.get(key)
+    if (note) lines.push('备注：' + singleLineNote(note), '')
     for (const entry of [...list].sort((a, b) => a.createdAt - b.createdAt)) {
       lines.push(`- ${formatClock(entry.createdAt)} ${markdownText(entry)}`)
     }
@@ -92,20 +96,25 @@ function tagBody(entries: readonly Entry[], format: 'markdown' | 'plain'): strin
   return sections
 }
 
-function formatMarkdown(entries: readonly Entry[], grouping: 'day' | 'tag', filters?: SearchFilters): string {
+function formatMarkdown(
+  entries: readonly Entry[],
+  grouping: 'day' | 'tag',
+  filters?: SearchFilters,
+  dayNotes?: readonly DayNote[],
+): string {
   const heading = filters
     ? ['# 工作记录（筛选结果）', describeSearchFilters(filters, entries.length) ?? `筛选：共 ${entries.length} 条`]
     : ['# 工作记录']
-  const body = grouping === 'tag' ? tagBody(entries, 'markdown') : markdownBody(entries)
+  const body = grouping === 'tag' ? tagBody(entries, 'markdown') : markdownBody(entries, dayNotes)
   return [...heading, '', ...body].join('\n').trimEnd() + '\n'
 }
 
-export function toMarkdown(entries: readonly Entry[]): string {
-  return formatMarkdown(entries, 'day')
+export function toMarkdown(entries: readonly Entry[], dayNotes?: readonly DayNote[]): string {
+  return formatMarkdown(entries, 'day', undefined, dayNotes)
 }
 
-export function toFilteredMarkdown(entries: readonly Entry[], filters: SearchFilters): string {
-  return formatMarkdown(entries, 'day', filters)
+export function toFilteredMarkdown(entries: readonly Entry[], filters: SearchFilters, dayNotes?: readonly DayNote[]): string {
+  return formatMarkdown(entries, 'day', filters, dayNotes)
 }
 
 export function toMarkdownByTag(entries: readonly Entry[]): string {
@@ -116,12 +125,12 @@ export function toFilteredMarkdownByTag(entries: readonly Entry[], filters: Sear
   return formatMarkdown(entries, 'tag', filters)
 }
 
-export function toPlainText(entries: readonly Entry[]): string {
-  return formatSearchResultsPlainText(entries)
+export function toPlainText(entries: readonly Entry[], dayNotes?: readonly DayNote[]): string {
+  return formatSearchResultsPlainText(entries, undefined, 'newest', dayNotes)
 }
 
-export function toFilteredPlainText(entries: readonly Entry[], filters: SearchFilters): string {
-  return formatSearchResultsPlainText(entries, filters)
+export function toFilteredPlainText(entries: readonly Entry[], filters: SearchFilters, dayNotes?: readonly DayNote[]): string {
+  return formatSearchResultsPlainText(entries, filters, 'newest', dayNotes)
 }
 
 export function toPlainTextByTag(entries: readonly Entry[]): string {
@@ -139,6 +148,7 @@ export function toJSON(
   entries: readonly Entry[],
   snippets?: readonly Snippet[],
   filterPresets?: readonly FilterPreset[],
+  dayNotes?: readonly DayNote[],
 ): string {
   return JSON.stringify({
     version: 1,
@@ -146,5 +156,6 @@ export function toJSON(
     entries,
     snippets: snippets?.map(snippetFields),
     filterPresets: filterPresets?.map(filterPresetFields),
+    dayNotes: dayNotes?.map(dayNoteFields),
   }, null, 2)
 }
