@@ -23,6 +23,8 @@ interface SearchBarProps {
   onTagChange: (tag: string | null) => void
   dateRange: SearchDateRange
   onDateRangeChange: (range: SearchDateRange) => void
+  pinnedOnly: boolean
+  onPinnedOnlyChange: (value: boolean) => void
   matchCount: number
   totalCount: number
   hasActiveFilter: boolean
@@ -37,6 +39,8 @@ export function SearchBar({
   onTagChange,
   dateRange,
   onDateRangeChange,
+  pinnedOnly,
+  onPinnedOnlyChange,
   matchCount,
   totalCount,
   hasActiveFilter,
@@ -71,18 +75,28 @@ export function SearchBar({
           </>
         )}
       </div>
-      <div role="group" aria-label="按时间筛选" className="mt-2 grid max-w-sm grid-cols-4 gap-1.5">
-        {DATE_RANGES.map(([range, label]) => (
-          <button
-            key={range}
-            type="button"
-            aria-pressed={dateRange === range}
-            onClick={() => onDateRangeChange(range)}
-            className={chipClass(dateRange === range)}
-          >
-            {label}
-          </button>
-        ))}
+      <div className="mt-2 flex max-w-sm gap-1.5">
+        <div role="group" aria-label="按时间筛选" className="grid flex-1 grid-cols-4 gap-1.5">
+          {DATE_RANGES.map(([range, label]) => (
+            <button
+              key={range}
+              type="button"
+              aria-pressed={dateRange === range}
+              onClick={() => onDateRangeChange(range)}
+              className={chipClass(dateRange === range)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          aria-pressed={pinnedOnly}
+          onClick={() => onPinnedOnlyChange(!pinnedOnly)}
+          className={chipClass(pinnedOnly)}
+        >
+          仅看置顶
+        </button>
       </div>
       {tags.length > 0 && (
         <div

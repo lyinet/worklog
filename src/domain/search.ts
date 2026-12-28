@@ -1,12 +1,14 @@
+import { isEntryPinned } from './entries'
 import { startOfDay, startOfMonth, startOfWeek } from './time'
 import type { Entry } from './types'
 
 export type SearchDateRange = 'all' | 'today' | 'thisWeek' | 'thisMonth'
 
-interface SearchFilters {
+export interface SearchFilters {
   query: string
   tag: string | null
   dateRange?: SearchDateRange
+  pinnedOnly?: boolean
 }
 
 export function getSearchDateRangeStart(range: SearchDateRange, now = Date.now()): number | null {
@@ -31,8 +33,13 @@ export function matchesDateRange(entry: Entry, range: SearchDateRange, now?: num
   return createdSince(entry, getSearchDateRangeStart(range, now))
 }
 
-export function hasActiveFilters({ query, tag, dateRange = 'all' }: SearchFilters): boolean {
-  return query.trim().length > 0 || tag !== null || dateRange !== 'all'
+export function hasActiveFilters({
+  query,
+  tag,
+  dateRange = 'all',
+  pinnedOnly = false,
+}: SearchFilters): boolean {
+  return pinnedOnly || query.trim().length > 0 || Boolean(tag) || dateRange !== 'all'
 }
 
 /**
@@ -55,10 +62,14 @@ export function filterByTag(entries: readonly Entry[], tag: string | null): Entr
 
 export function applyFilters(
   entries: readonly Entry[],
-  { query, tag, dateRange = 'all', now }: SearchFilters & { now?: number },
+  { query, tag, dateRange = 'all', pinnedOnly = false, now }: SearchFilters & { now?: number },
 ): Entry[] {
   const start = getSearchDateRangeStart(dateRange, now)
   return entries.filter(
-    (e) => createdSince(e, start) && (!tag || e.tags.includes(tag)) && matchesQuery(e, query),
+    (e) =>
+      (!pinnedOnly || isEntryPinned(e)) &&
+      createdSince(e, start) &&
+      (!tag || e.tags.includes(tag)) &&
+      matchesQuery(e, query),
   )
 }

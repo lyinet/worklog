@@ -43,6 +43,7 @@ export default function App() {
     error,
     add,
     update,
+    togglePin,
     remove,
     undoRemove,
     pendingRemoval,
@@ -72,6 +73,7 @@ export default function App() {
   const [query, setQuery] = useState('')
   const [activeTag, setActiveTag] = useState<string | null>(null)
   const [dateRange, setDateRange] = useState<SearchDateRange>('all')
+  const [pinnedOnly, setPinnedOnly] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   // 仅开发期：?stats=1 直接展开统计面板，方便截图自查
   const [statsOpen, setStatsOpen] = useState(
@@ -81,8 +83,8 @@ export default function App() {
   const summary = useMemo(() => summarize(entries), [entries])
   const stats = useMemo(() => computeStats(entries), [entries])
   const filters = useMemo(
-    () => ({ query, tag: activeTag, dateRange }),
-    [query, activeTag, dateRange],
+    () => ({ query, tag: activeTag, dateRange, pinnedOnly }),
+    [query, activeTag, dateRange, pinnedOnly],
   )
   const filtered = useMemo(() => applyFilters(entries, filters), [entries, filters])
   const groups = useMemo(() => groupByDay(filtered), [filtered])
@@ -92,6 +94,7 @@ export default function App() {
     setQuery('')
     setActiveTag(null)
     setDateRange('all')
+    setPinnedOnly(false)
   }
 
   return (
@@ -117,6 +120,8 @@ export default function App() {
           onTagChange={setActiveTag}
           dateRange={dateRange}
           onDateRangeChange={setDateRange}
+          pinnedOnly={pinnedOnly}
+          onPinnedOnlyChange={setPinnedOnly}
           matchCount={filtered.length}
           totalCount={summary.total}
           hasActiveFilter={hasFilter}
@@ -141,7 +146,11 @@ export default function App() {
           <p className="py-16 text-center text-[13px] text-[#4a4a50]">加载中…</p>
         ) : hasFilter && filtered.length === 0 ? (
           <div className="py-16 text-center">
-            <p className="text-[14px] text-[#5d5d64]">没有匹配的记录</p>
+            <p className="text-[14px] text-[#8b8b90]">
+              {pinnedOnly && !hasActiveFilters({ ...filters, pinnedOnly: false })
+                ? '还没有置顶记录'
+                : '没有匹配的记录'}
+            </p>
             <button
               type="button"
               onClick={clearFilters}
@@ -154,6 +163,7 @@ export default function App() {
           <Timeline
             groups={groups}
             onUpdate={update}
+            onTogglePin={togglePin}
             onDelete={remove}
             onTagClick={(tag) => {
               setSearching(true)

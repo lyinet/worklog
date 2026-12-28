@@ -7,7 +7,7 @@ import type { Entry } from './types'
  */
 
 export interface ParsedBackup {
-  /** 校验通过的条目，只保留 Entry 的五个字段。 */
+  /** 校验通过的条目，不含本机的待删除标记。 */
   entries: Entry[]
   /** 字段不合法、被跳过的条目数。 */
   invalid: number
@@ -73,9 +73,10 @@ function toEntry(raw: unknown, now: number): Entry | null {
   }
   if (!isTimestamp(createdAt, now) || !isTimestamp(updatedAt, now)) return null
   if (updatedAt < createdAt) return null
-  // 只留五个字段：备份里可能带着 deleteAfter 之类的额外字段，恢复时不能把
-  // 「待删除」标记一起带回来。
-  return { id, text, tags: tagList, createdAt, updatedAt }
+  // 逐字段恢复，避免把 deleteAfter 等本机状态带回来。
+  const entry: Entry = { id, text, tags: tagList, createdAt, updatedAt }
+  if (raw.pinned === true) entry.pinned = true
+  return entry
 }
 
 /** 解析并校验 `{ version: 1, entries: [...] }`；坏条目跳过，整体结构不对则抛错。 */

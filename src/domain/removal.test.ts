@@ -30,6 +30,19 @@ function seed(ids: string[]) {
 }
 
 describe('hideRemoval / undoRemoval', () => {
+  it.each([false, true])('撤销后保留置顶状态和原始时间戳（重开页面 %s）', (reload) => {
+    const pinned = { ...entry('a'), pinned: true }
+    const hidden = hideRemoval(initialRemovalState([pinned]), pinned.id, T0)
+    const stored = hidden.effects.markEntries
+    expect(stored).toStrictEqual([{ ...pinned, deleteAfter: T0 + REMOVAL_WINDOW_MS }])
+    const state = reload
+      ? reconcileRemovals(stored, tombstonesFrom(stored), T0 + 1000).state
+      : hidden.state
+    const undone = undoRemoval(state, T0 + REMOVAL_WINDOW_MS - 1)
+    expect(undone.state.entries).toStrictEqual([pinned])
+    expect(undone.effects.restoreEntries).toStrictEqual([pinned])
+  })
+
   it('从列表消失，撤销后原样恢复（id、时间戳、标签都不变）', () => {
     const state = seed(['a', 'b'])
     const a = state.entries.find((e) => e.id === 'a') as Entry

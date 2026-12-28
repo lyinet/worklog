@@ -20,9 +20,25 @@ export function createEntry(draft: EntryDraft, now = Date.now()): Entry {
   }
 }
 
+// 备份合并只接受更晚的版本，同毫秒操作或时钟回拨时也要递增。
+function nextUpdatedAt(entry: Entry, now: number): number {
+  return Math.max(now, entry.updatedAt + 1, entry.createdAt)
+}
+
 export function editEntry(entry: Entry, text: string, now = Date.now()): Entry {
   const next = text.trim()
-  return { ...entry, text: next, tags: parseTags(next), updatedAt: now }
+  return { ...entry, text: next, tags: parseTags(next), updatedAt: nextUpdatedAt(entry, now) }
+}
+
+export function isEntryPinned(entry: Entry): boolean {
+  return entry.pinned === true
+}
+
+export function toggleEntryPin(entry: Entry, now = Date.now()): Entry {
+  const next = { ...entry, updatedAt: nextUpdatedAt(entry, now) }
+  if (isEntryPinned(entry)) delete next.pinned
+  else next.pinned = true
+  return next
 }
 
 export function sortNewestFirst(entries: readonly Entry[]): Entry[] {

@@ -7,8 +7,10 @@ export interface Entry {
   tags: string[]
   /** Epoch milliseconds, local wall-clock moment of capture. */
   createdAt: number
-  /** Epoch milliseconds, last edit. */
+  /** Epoch milliseconds, last edit or pin change. */
   updatedAt: number
+  /** 仅 true 表示置顶，旧记录默认未置顶。 */
+  pinned?: boolean
   /**
    * 待删除标记的到期时间。存在时记录仍在库里、只是从列表隐藏；
    * 撤销时去掉这个字段，到点才真正 delete。见 domain/removal.ts。

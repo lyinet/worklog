@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { Entry } from '../domain/types'
 import type { ImportSummary } from '../domain/import'
-import { downloadFile, toJSON, toMarkdown } from '../domain/export'
+import { toJSON, toMarkdown } from '../domain/export'
 import { CaptureNotificationSetting } from './CaptureNotificationSetting'
 import { SummarySheet } from './SummarySheet'
 
@@ -15,6 +15,16 @@ interface MenuSheetProps {
 }
 
 type ImportResult = { kind: 'ok'; summary: ImportSummary } | { kind: 'error'; message: string }
+
+function downloadFile(filename: string, content: string, mime: string): void {
+  const blob = new Blob([content], { type: `${mime};charset=utf-8` })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
 /** 文件名精确到分钟（本地时区），连续导出也不会互相覆盖。 */
 function minuteStamp(): string {

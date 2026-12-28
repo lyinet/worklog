@@ -97,6 +97,45 @@ describe('applyFilters', () => {
   ]
   const filters = { query: '登录', tag: 'api' }
 
+  it('filters only pinned entries in input order and defaults to showing all', () => {
+    const a = { ...older, pinned: true }
+    const b = { ...first, pinned: true }
+    const list = [a, second, { ...entry('d', now), pinned: false }, b]
+    const empty = { query: '', tag: null }
+    expect(applyFilters(list, { ...empty, pinnedOnly: true })).toEqual([a, b])
+    expect(applyFilters(list, { ...empty, pinnedOnly: false })).toEqual(list)
+    expect(applyFilters(list, empty)).toEqual(list)
+    expect(applyFilters(entries, { ...empty, pinnedOnly: true })).toEqual([])
+  })
+
+  it('intersects pins with the keyword, tag and local date range', () => {
+    const list = entries.map((e) => ({ ...e, pinned: e !== first, updatedAt: now }))
+    const today = { ...filters, dateRange: 'today', now, pinnedOnly: true } as const
+    expect(applyFilters(list, today).map((e) => e.id)).toEqual(['b'])
+    expect(applyFilters(list, { ...today, dateRange: 'all' }).map((e) => e.id)).toEqual(['b', 'c'])
+    expect(applyFilters(list, { ...today, pinnedOnly: false }).map((e) => e.id)).toEqual(['a', 'b'])
+  })
+
+  it('keeps a pin-only filter active at zero hits and clears it independently', () => {
+    const onlyPins = { query: '  ', tag: null, dateRange: 'all', pinnedOnly: true } as const
+    expect(hasActiveFilters(onlyPins)).toBe(true)
+    expect(applyFilters([], onlyPins)).toEqual([])
+    expect(applyFilters(entries, onlyPins)).toEqual([])
+    const cleared = { ...onlyPins, pinnedOnly: false }
+    expect(hasActiveFilters(cleared)).toBe(false)
+    expect(applyFilters(entries, cleared)).toEqual(entries)
+  })
+
+  it('keeps a tag query and date range active when the last matching pin is removed', () => {
+    const list = [{ ...older, pinned: true }, { ...second, pinned: false }]
+    const active = { query: ' #API ', tag: 'api', dateRange: 'today', now, pinnedOnly: true } as const
+    expect(hasActiveFilters(active)).toBe(true)
+    expect(applyFilters(list, active)).toEqual([])
+    const withoutPins = { ...active, pinnedOnly: false }
+    expect(hasActiveFilters(withoutPins)).toBe(true)
+    expect(applyFilters(list, withoutPins)).toEqual([list[1]])
+  })
+
   it('combines all three filters, counting only matches in input order', () => {
     const matches = applyFilters(entries, { ...filters, dateRange: 'today', now })
     expect(matches).toHaveLength(2)
@@ -121,6 +160,11 @@ describe('applyFilters', () => {
 describe('hasActiveFilters', () => {
   it.each([
     [{ query: '', tag: null }, false],
+    [{ query: ' ', tag: null, pinnedOnly: false }, false],
+    [{ query: '', tag: '', pinnedOnly: false }, false],
+    [{ query: '', tag: null, pinnedOnly: true }, true],
+    [{ query: '', tag: null, dateRange: 'all', pinnedOnly: true }, true],
+    [{ query: '', tag: 'api', pinnedOnly: false }, true],
     [{ query: '  ', tag: null, dateRange: 'all' }, false],
     [{ query: ' 登录 ', tag: null }, true],
     [{ query: '', tag: 'api' }, true],

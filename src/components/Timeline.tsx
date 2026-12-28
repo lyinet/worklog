@@ -6,12 +6,20 @@ import { EntryRow } from './EntryRow'
 interface TimelineProps {
   groups: DayGroup<Entry>[]
   onUpdate: (id: string, text: string) => Promise<void>
+  onTogglePin: (id: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
   onTagClick: (tag: string) => void
   onTryRecord: () => void
 }
 
-export function Timeline({ groups, onUpdate, onDelete, onTagClick, onTryRecord }: TimelineProps) {
+export function Timeline({
+  groups,
+  onUpdate,
+  onTogglePin,
+  onDelete,
+  onTagClick,
+  onTryRecord,
+}: TimelineProps) {
   const { copy, feedback } = useCopyFeedback(1800)
 
   if (groups.length === 0) {
@@ -63,6 +71,7 @@ export function Timeline({ groups, onUpdate, onDelete, onTagClick, onTryRecord }
                 key={entry.id}
                 entry={entry}
                 onUpdate={onUpdate}
+                onTogglePin={onTogglePin}
                 onDelete={onDelete}
                 onTagClick={onTagClick}
               />

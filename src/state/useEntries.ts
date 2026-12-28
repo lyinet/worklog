@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Entry } from '../domain/types'
-import { createEntry, editEntry, sortNewestFirst } from '../domain/entries'
+import { createEntry, editEntry, sortNewestFirst, toggleEntryPin } from '../domain/entries'
 import type { ImportSummary } from '../domain/import'
 import {
   commitRemoval,
@@ -25,6 +25,7 @@ export interface UseEntries {
   error: string | null
   add: (text: string, source?: NotificationEntrySource) => Promise<Entry | null>
   update: (id: string, text: string) => Promise<void>
+  togglePin: (id: string) => Promise<void>
   /** 删除：先隐藏 + 写墓碑，5 秒内可撤销，不立刻落库删除。 */
   remove: (id: string) => Promise<void>
   /** 撤销上一条待删除记录，原样恢复。 */
@@ -169,22 +170,38 @@ export function useEntries(store: EntryStore): UseEntries {
     [store, writer],
   )
 
+  // 编辑和置顶都不改变 createdAt，原位替换即可。回滚时保留期间新增的其他记录。
+  function replaceEntry(entry: Entry) {
+    const entries = state.current.entries.map((e) => (e.id === entry.id ? entry : e))
+    publish({ ...state.current, entries })
+  }
+
+  const changeEntry = useCallback(
+    (id: string, change: (entry: Entry) => Entry) =>
+      writer.run(async () => {
+        const current = state.current.entries.find((e) => e.id === id)
+        if (!current) return
+        const next = change(current)
+        replaceEntry(next)
+        try {
+          await store.put(next)
+          if (mounted.current) setError(null)
+        } catch (cause) {
+          replaceEntry(current)
+          fail(cause)
+        }
+      }),
+    [store, writer],
+  )
+
   const update = useCallback(
-    async (id: string, text: string) => {
-      const current = state.current.entries.find((e) => e.id === id)
-      if (!current) return
-      const next = editEntry(current, text)
-      const list = sortNewestFirst(state.current.entries.map((e) => (e.id === id ? next : e)))
-      state.current = { ...state.current, entries: list }
-      setEntries(list)
-      try {
-        await writer.run(() => store.put(next))
-      } catch (cause) {
-        fail(cause)
-        await reload()
-      }
-    },
-    [store, writer, reload],
+    (id: string, text: string) => changeEntry(id, (entry) => editEntry(entry, text)),
+    [changeEntry],
+  )
+
+  const togglePin = useCallback(
+    (id: string) => changeEntry(id, toggleEntryPin),
+    [changeEntry],
   )
 
   const remove = useCallback(
@@ -248,6 +265,7 @@ export function useEntries(store: EntryStore): UseEntries {
       error,
       add,
       update,
+      togglePin,
       remove,
       undoRemove,
       pendingRemoval,
@@ -261,6 +279,7 @@ export function useEntries(store: EntryStore): UseEntries {
       error,
       add,
       update,
+      togglePin,
       remove,
       undoRemove,
       pendingRemoval,
