@@ -1,6 +1,6 @@
 import { findHighlightRanges, splitHighlightRanges } from './highlight'
 import { dayKey, isLocalDay } from './time'
-import type { DayGroup, DayNote, DayRange, Entry, ReviewOrder } from './types'
+import type { DayGroup, DayNote, DayNoteLineFilter, DayRange, Entry, ReviewOrder } from './types'
 
 const MAX_NOTE_LENGTH = 200
 
@@ -148,24 +148,29 @@ export function dayNotePresetRange(
   }
 }
 
-/** 用备注日键和单行预览取交集，保留原文和总览当前的排序。 */
+/** 日期、预览关键词和原文行数取交集，保留总览当前的排序。 */
 export function filterDayNoteRows(
   rows: ReturnType<typeof getDayNoteRows>,
   query: string,
   range: DayRange | null = null,
+  lineFilter: DayNoteLineFilter = 'all',
 ) {
   const keyword = query.trim().toLowerCase()
-  if (!range && !keyword) return rows
-  return rows.filter(row =>
-    (!range || (row.dayKey >= range.start && row.dayKey <= range.end)) &&
-    (!keyword || row.preview.toLowerCase().includes(keyword)),
-  )
+  if (!range && !keyword && lineFilter === 'all') return rows
+  return rows.filter(row => {
+    if (range && (row.dayKey < range.start || row.dayKey > range.end)) return false
+    if (keyword && !row.preview.toLowerCase().includes(keyword)) return false
+    if (lineFilter === 'all') return true
+    const count = dayNoteLineCount(row.text)
+    return lineFilter === 'single' ? count === 1 : count > 1
+  })
 }
 
 type DayNoteExportRow = { dayKey: string; preview: string; text?: string }
 type DayNoteExportOptions = NoteFormatOptions & {
   range?: DayRange | null
   query?: string
+  lineFilter?: DayNoteLineFilter
   separateByNote?: boolean
 }
 
@@ -173,13 +178,14 @@ function formatDayNoteRows(
   rows: readonly DayNoteExportRow[],
   title: string,
   prefix: string,
-  { range, query = '', preserveLineBreaks = false, separateByNote = false }: DayNoteExportOptions = {},
+  { range, query = '', lineFilter = 'all', preserveLineBreaks = false, separateByNote = false }: DayNoteExportOptions = {},
 ): string {
   if (!rows.length) return ''
   const keyword = query.trim()
   const filters: string[] = []
   if (range) filters.push(`范围：${range.start} ~ ${range.end}`)
   if (keyword) filters.push(`查找：${keyword}`)
+  if (lineFilter !== 'all') filters.push(lineFilter === 'single' ? '行数：单行' : '行数：多行')
   const description = filters.length ? `\n${filters.join('；')}` : ''
   // Markdown 续行与列表项内容对齐，空行也保留这两个空格。
   const continuation = prefix ? '\n  ' : '\n'

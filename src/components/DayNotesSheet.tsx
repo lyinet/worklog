@@ -5,8 +5,8 @@ interface DayNotesSheetProps extends DayNotesListOptions {
   dayNotesUnsaved: boolean
 }
 
-export function DayNotesSheet({ dayNotesUnsaved, ...options }: DayNotesSheetProps) {
-  const { onClose } = options
+export function DayNotesSheet(options: DayNotesSheetProps) {
+  const { onClose, dayNotesUnsaved } = options
   const dialog = useRef<HTMLDialogElement>(null)
   const list = useDayNotesList(options)
 

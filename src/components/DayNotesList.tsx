@@ -4,7 +4,7 @@ import {
   filterDayNoteRows, getDayNoteRows, parseDayNoteInput,
 } from '../domain/dayNotes'
 import { dayKey, isValidDayRange } from '../domain/time'
-import type { DayGroup, DayNote, DayRange, Entry, ReviewOrder } from '../domain/types'
+import type { DayGroup, DayNote, DayNoteLineFilter, DayRange, Entry, ReviewOrder } from '../domain/types'
 import type { UseEntries } from '../state/useEntries'
 import { AddDayNoteForm } from './AddDayNoteForm'
 import { useCopyFeedback } from './clipboard'
@@ -19,6 +19,7 @@ const rangeOptions = [
 ] as const
 type RangeOption = (typeof rangeOptions)[number][0]
 const dateFields = [['start', '开始日期'], ['end', '结束日期']] as const
+const lineOptions = [['all', '全部行数'], ['single', '单行'], ['multi', '多行']] as const
 
 const exportFormats = [
   { format: 'markdown', copyLabel: '复制 Markdown', downloadLabel: '下载 Markdown', toText: dayNotesMarkdown },
@@ -34,6 +35,7 @@ const rowActionClass = 'h-10 shrink-0 rounded-lg px-2 text-[13px] whitespace-now
 
 export interface DayNotesListOptions {
   dayNotes: readonly DayNote[]
+  dayNotesUnsaved?: boolean
   groups: readonly DayGroup<Entry>[]
   onSaveDayNote: UseEntries['saveDayNote']
   onDownload: (content: string, format: DayNotesDownloadFormat) => void
@@ -81,12 +83,13 @@ function useDayNoteRange(onChange: () => void) {
 }
 
 export function useDayNotesList({
-  dayNotes, groups, onSaveDayNote, onDownload, onClose, onCloseAll, onJumpToDay,
+  dayNotes, dayNotesUnsaved, groups, onSaveDayNote, onDownload, onClose, onCloseAll, onJumpToDay,
 }: DayNotesListOptions) {
   const [order, setOrder] = useState<ReviewOrder>('newest')
   const [query, changeQuery] = useState('')
-  const [savedDay, setSavedDay] = useState<string | null>(null)
-  const range = useDayNoteRange(() => setSavedDay(null))
+  const [lineFilter, changeLineFilter] = useState<DayNoteLineFilter>('all')
+  const [savedNote, setSavedNote] = useState<Pick<DayNote, 'day' | 'text'> | null>(null)
+  const range = useDayNoteRange(() => setSavedNote(null))
   const [hintDay, setHintDay] = useState<string | null>(null)
   const [fullTextDay, setFullTextDay] = useState<string | null>(null)
   const [active, setActive] = useState<NoteEdit | null>(null)
@@ -94,13 +97,19 @@ export function useDayNotesList({
   const adding = active?.kind === 'add' ? active : null
   const editInput = useRef<HTMLTextAreaElement>(null)
   const allRows = useMemo(() => getDayNoteRows(dayNotes, groups, order), [dayNotes, groups, order])
-  const rows = useMemo(() => filterDayNoteRows(allRows, query, range.applied), [allRows, query, range.applied])
+  const rows = useMemo(
+    () => filterDayNoteRows(allRows, query, range.applied, lineFilter),
+    [allRows, query, range.applied, lineFilter],
+  )
   // 只在展开的行实际消失时收起，排序和仍能匹配的筛选保留全文。
   if (fullTextDay !== null && !rows.some(row => row.dayKey === fullTextDay)) {
     setFullTextDay(null)
   }
-  const savedHidden = savedDay !== null && !rows.some(row => row.dayKey === savedDay) &&
-    allRows.some(row => row.dayKey === savedDay)
+  // 提示只跟随这次成功写入的原文，另一页改写同一天后不能沿用旧提示。
+  const savedHidden = savedNote !== null && !dayNotesUnsaved &&
+    !rows.some(row => row.dayKey === savedNote.day) &&
+    allRows.some(row => row.dayKey === savedNote.day && row.text === savedNote.text)
+  if (savedNote && !savedHidden) setSavedNote(null)
   const [preserveLineBreaks, setPreserveLineBreaks] = useState(false)
   const [separateByNote, setSeparateByNote] = useState(false)
   const { copy, feedback } = useCopyFeedback(2000)
@@ -109,7 +118,7 @@ export function useDayNotesList({
   const exportActions = exportFormats.map(({ format, copyLabel, downloadLabel, toText }) => {
     const key = copyKeys[format]
     const copied = feedback?.key === key ? feedback.ok : null
-    const content = () => toText(rows, { range: range.applied, query, preserveLineBreaks, separateByNote })
+    const content = () => toText(rows, { range: range.applied, query, lineFilter, preserveLineBreaks, separateByNote })
     return {
       format, downloadLabel,
       copyLabel: copied === null ? copyLabel : copied ? '已复制' : '复制失败，请重试',
@@ -139,8 +148,13 @@ export function useDayNotesList({
   }, [edit?.dayKey])
 
   function setQuery(value: string) {
-    setSavedDay(null)
+    setSavedNote(null)
     changeQuery(value)
+  }
+
+  function setLineFilter(value: DayNoteLineFilter) {
+    setSavedNote(null)
+    changeLineFilter(value)
   }
 
   function toggleFullText(day: string) {
@@ -148,7 +162,7 @@ export function useDayNotesList({
   }
 
   function startEdit(row: (typeof rows)[number]) {
-    setSavedDay(null)
+    setSavedNote(null)
     if (fullTextDay === row.dayKey) setFullTextDay(null)
     setActive({ kind: 'inline', dayKey: row.dayKey, draft: row.text, error: null })
   }
@@ -156,11 +170,12 @@ export function useDayNotesList({
   function save(text: string) {
     if (!edit) return
     const error = onSaveDayNote(edit.dayKey, text)
+    if (!error && lineFilter !== 'all') setSavedNote({ day: edit.dayKey, text: text.trim() })
     setActive(error ? { ...edit, error } : null)
   }
 
   function toggleAdd() {
-    setSavedDay(null)
+    setSavedNote(null)
     setActive(adding ? null : {
       kind: 'add', dayKey: dayKey(Date.now()), draft: '', error: null, existing: null,
     })
@@ -187,7 +202,7 @@ export function useDayNotesList({
       return
     }
     if (fullTextDay === adding.dayKey) setFullTextDay(null)
-    setSavedDay(adding.dayKey)
+    setSavedNote({ day: adding.dayKey, text: input.text })
     setActive(null)
   }
 
@@ -238,7 +253,7 @@ export function useDayNotesList({
   }
 
   return {
-    order, setOrder, query, setQuery, range, rows, hasNotes: allRows.length > 0,
+    order, setOrder, query, setQuery, range, lineFilter, setLineFilter, rows, hasNotes: allRows.length > 0,
     hintDay, select, fullTextDay, toggleFullText, startEdit, editor, toggleAdd, addForm, savedHidden,
     onKeyDown, onCancel, preserveLineBreaks, setPreserveLineBreaks, separateByNote, setSeparateByNote,
     exportActions, copyRow, rowFeedback: copyTarget && rowFeedback,
@@ -246,12 +261,13 @@ export function useDayNotesList({
 }
 
 export function DayNotesList({
-  order, setOrder, query, setQuery, range, rows, hasNotes, hintDay, select, fullTextDay, toggleFullText,
+  order, setOrder, query, setQuery, range, lineFilter, setLineFilter, rows, hasNotes,
+  hintDay, select, fullTextDay, toggleFullText,
   startEdit, editor, toggleAdd, addForm, savedHidden, preserveLineBreaks, setPreserveLineBreaks,
   separateByNote, setSeparateByNote, exportActions, copyRow, rowFeedback,
 }: ReturnType<typeof useDayNotesList>) {
   const { custom } = range
-  const showCount = hasNotes && (range.applied !== null || query.trim() !== '')
+  const showCount = lineFilter !== 'all' || (hasNotes && (range.applied !== null || query.trim() !== ''))
   const input = useRef<HTMLInputElement>(null)
   const hintRow = useRef<HTMLLIElement>(null)
   const fullText = useRef<HTMLParagraphElement>(null)
@@ -338,6 +354,19 @@ export function DayNotesList({
           )}
         </div>
       )}
+      <div role="group" aria-label="备注行数" className="mb-2 grid min-w-0 shrink-0 grid-cols-3 gap-1">
+        {lineOptions.map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={lineFilter === value}
+            onClick={() => setLineFilter(value)}
+            className={optionButtonClass}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <div role="group" aria-label="备注排序" className="mb-2 grid min-w-0 shrink-0 grid-cols-2 gap-1">
         {(['newest', 'oldest'] as const).map(value => (
           <button

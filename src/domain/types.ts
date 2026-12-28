@@ -30,6 +30,8 @@ export interface DayNote {
   updatedAt: number
 }
 
+export type DayNoteLineFilter = 'all' | 'single' | 'multi'
+
 export interface DayNoteDiff {
   added: number
   updated: number

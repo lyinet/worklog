@@ -444,13 +444,21 @@ it('纯文本文件名按筛选状态区分并沿用本地分钟时间戳', () =
   expect(plainTextFilename(true, date)).toBe('worklog-筛选-20260102-0304.txt')
 })
 
-it('从已勾选保留换行的菜单打开总览，分段下载仍用原来的本地分钟文件名', async () => {
-  const notes = [{ day: '2026-01-02', text: '联调\r\n验收', updatedAt: 1 }]
+it.each([
+  { filter: '全部行数', expected: '每日备注\n\n2026-01-03\n排期\n\n2026-01-02\n联调\n验收\n' },
+  { filter: '单行', expected: '每日备注\n行数：单行\n\n2026-01-03\n排期\n' },
+  { filter: '多行', expected: '每日备注\n行数：多行\n\n2026-01-02\n联调\n验收\n' },
+])('从已勾选保留换行的菜单打开总览，$filter 分段下载仍用原来的本地分钟文件名', async ({ filter, expected }) => {
+  const notes = [
+    { day: '2026-01-02', text: '联调\r\n验收', updatedAt: 1 },
+    { day: '2026-01-03', text: '排期', updatedAt: 2 },
+  ]
   function Overview(props: DayNotesListOptions) {
     const view = DayNotesList(useDayNotesList(props))
     const { input, change, click } = noteExportControls(view)
     expect(input('保留换行').checked).toBe(false)
     if (!input('按备注分段').checked) {
+      if (filter !== '全部行数') click(filter)
       change('按备注分段', true)
     } else {
       click('下载 Markdown')
@@ -472,8 +480,8 @@ it('从已勾选保留换行的菜单打开总览，分段下载仍用原来的�
   }
   const files = await captureMenuDownloads(() => renderMenu(EMPTY_FILTERS, [], [], true, notes, Probe))
   expect(files).toEqual([
-    { filename: '每日备注-20260104-0809.md', content: '# 每日备注\n\n2026-01-02\n联调\n验收\n' },
-    { filename: '每日备注-20260104-0809.txt', content: '每日备注\n\n2026-01-02\n联调\n验收\n' },
+    { filename: '每日备注-20260104-0809.md', content: '# ' + expected },
+    { filename: '每日备注-20260104-0809.txt', content: expected },
   ])
 })
 

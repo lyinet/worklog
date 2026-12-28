@@ -134,6 +134,60 @@ describe('每日备注日期范围', () => {
   })
 })
 
+describe('每日备注按原文行数筛选', () => {
+  it.each(['\n', '\r\n', '\r', '\u2028', '\u2029'])('预览相同时仍按原文中的 %j 区分单行和多行', separator => {
+    const rows = getDayNoteRows([
+      { ...local, text: '联调 验收' },
+      { ...local, day: '2026-12-27', text: '联调' + separator + '验收' },
+    ], [])
+    expect(rows.map(row => row.preview)).toEqual(['联调 验收', '联调 验收'])
+    expect(filterDayNoteRows(rows, '', null, 'single')).toEqual([rows[0]])
+    expect(filterDayNoteRows(rows, '', null, 'multi')).toEqual([rows[1]])
+  })
+
+  it('全部行数沿用原列表，长单行和带内部空行的备注分开显示', () => {
+    const rows = getDayNoteRows([
+      { ...local, text: '甲'.repeat(200) },
+      { ...local, day: '2026-12-27', text: '甲\n\n乙' },
+    ], [])
+    expect(filterDayNoteRows(rows, '')).toBe(rows)
+    expect(filterDayNoteRows(rows, '　', null, 'all')).toBe(rows)
+    expect(filterDayNoteRows(rows, '', null, 'single')).toEqual([rows[0]])
+    expect(filterDayNoteRows(rows, '', null, 'multi')).toEqual([rows[1]])
+  })
+
+  it.each(['newest', 'oldest'] as const)('按 %s 取日期、关键词与行数的交集，含两端且不改原列表', order => {
+    const range = { start: '2026-12-25', end: day }
+    const rows = getDayNoteRows([
+      { ...local, day: '2026-12-24', text: 'LOG\n验收' },
+      { ...local, day: range.start, text: 'LOG\r\n验收' },
+      { ...local, day: '2026-12-26', text: 'Log 验收' },
+      { ...local, day: '2026-12-27', text: 'LOG\n复盘' },
+      { ...local, day: range.end, text: 'Log\n\n验收完成' },
+      { ...local, day: '2026-12-29', text: 'LOG\n验收' },
+    ], [], order)
+    const before = rows.map(row => ({ ...row }))
+    const keyword = ' log 验收　'
+    const all = filterDayNoteRows(rows, keyword, range)
+    expect(filterDayNoteRows(rows, keyword, range, 'all')).toEqual(all)
+    expect(all).toHaveLength(3)
+    const single = filterDayNoteRows(rows, keyword, range, 'single')
+    const multi = filterDayNoteRows(rows, keyword, range, 'multi')
+    expect(single.map(row => row.dayKey)).toEqual(['2026-12-26'])
+    expect(multi.map(row => row.dayKey)).toEqual(order === 'oldest' ? [range.start, day] : [day, range.start])
+    expect(rows).toEqual(before)
+  })
+
+  it('空输入、仅有另一种行数或关键词无匹配时返回空列表', () => {
+    const rows = getDayNoteRows([local], [])
+    for (const filter of ['all', 'single', 'multi'] as const) {
+      expect(filterDayNoteRows([], '', null, filter)).toEqual([])
+    }
+    expect(filterDayNoteRows(rows, '', null, 'multi')).toEqual([])
+    expect(filterDayNoteRows(rows, '复盘', null, 'single')).toEqual([])
+  })
+})
+
 describe('每日备注导出的筛选说明', () => {
   const rows = [{ dayKey: '2026-11-15', preview: '出差上海 WorkLog' }]
   const november = { start: '2026-11-01', end: '2026-11-30' }
@@ -155,18 +209,58 @@ describe('每日备注导出的筛选说明', () => {
     const options = { range, query, preserveLineBreaks: true }
     expect(dayNotesMarkdown(rows, options)).toBe(markdown)
     expect(dayNotesPlainText(rows, options)).toBe(plain)
+    expect(dayNotesMarkdown(rows, { range, query, lineFilter: 'all' })).toBe(markdown)
+    expect(dayNotesPlainText(rows, { range, query, lineFilter: 'all' })).toBe(plain)
   })
 
   it.each(['', ' \t\n　'])('全部日期且查找为 %j 时保留原格式', query => {
     const filters = { range: null, query }
     expect(dayNotesMarkdown(rows, filters)).toBe('# 每日备注\n\n- 2026-11-15 出差上海 WorkLog\n')
     expect(dayNotesPlainText(rows, filters)).toBe('每日备注\n\n2026-11-15 出差上海 WorkLog\n')
+    expect(dayNotesMarkdown(rows, { ...filters, lineFilter: 'all' })).toBe(dayNotesMarkdown(rows))
+    expect(dayNotesPlainText(rows, { ...filters, lineFilter: 'all' })).toBe(dayNotesPlainText(rows))
+  })
+
+  it.each([
+    { lineFilter: 'single', range: null, query: '', expected: '行数：单行' },
+    { lineFilter: 'multi', range: null, query: '　', expected: '行数：多行' },
+    { lineFilter: 'multi', range: november, query: '', expected: '范围：2026-11-01 ~ 2026-11-30；行数：多行' },
+    { lineFilter: 'single', range: null, query: ' 上海 ', expected: '查找：上海；行数：单行' },
+    { lineFilter: 'multi', range: november, query: ' 上海 ', expected: '范围：2026-11-01 ~ 2026-11-30；查找：上海；行数：多行' },
+  ] as const)('两种格式都以行数结束筛选说明「$expected」', ({ lineFilter, range, query, expected }) => {
+    const text = lineFilter === 'multi' ? '出差上海\nWorkLog' : '出差上海 WorkLog'
+    const notes = getDayNoteRows([{ ...local, day: '2026-11-15', text }], [])
+    const options = { lineFilter, range, query }
+    expect(dayNotesMarkdown(notes, options)).toBe('# 每日备注\n' + expected + '\n\n- 2026-11-15 出差上海 WorkLog\n')
+    expect(dayNotesPlainText(notes, options)).toBe('每日备注\n' + expected + '\n\n2026-11-15 出差上海 WorkLog\n')
+  })
+
+  it('保留换行和按备注分段只改变正文，行数说明仍在标题下方', () => {
+    const notes = getDayNoteRows([
+      { ...local, text: '计划\r\n\n验收' },
+      { ...local, day: '2026-12-27', text: '计划\u2028复盘' },
+    ], [])
+    const header = '每日备注\n查找：计划；行数：多行\n\n'
+    const options = { lineFilter: 'multi', query: '计划', preserveLineBreaks: true } as const
+    expect(dayNotesMarkdown(notes, options)).toBe('# ' + header + '- 2026-12-28 计划\n  \n  验收\n- 2026-12-27 计划\n  复盘\n')
+    expect(dayNotesPlainText(notes, options)).toBe(header + '2026-12-28 计划\n\n验收\n2026-12-27 计划\n复盘\n')
+    const separated = { ...options, separateByNote: true }
+    const body = '2026-12-28\n计划\n\n验收\n\n2026-12-27\n计划\n复盘\n'
+    expect(dayNotesMarkdown(notes, separated)).toBe('# ' + header + body)
+    expect(dayNotesPlainText(notes, separated)).toBe(header + body)
+    for (const separateByNote of [false, true]) {
+      const format = { preserveLineBreaks: true, separateByNote }
+      expect(dayNotesMarkdown(notes, { ...format, lineFilter: 'all' })).toBe(dayNotesMarkdown(notes, format))
+      expect(dayNotesPlainText(notes, { ...format, lineFilter: 'all' })).toBe(dayNotesPlainText(notes, format))
+    }
   })
 
   it('空列表即使有范围和查找也不导出标题或说明', () => {
     const filters = { range: november, query: '北京' }
     expect(dayNotesMarkdown([], filters)).toBe('')
     expect(dayNotesPlainText([], filters)).toBe('')
+    expect(dayNotesMarkdown([], { ...filters, lineFilter: 'multi' })).toBe('')
+    expect(dayNotesPlainText([], { ...filters, lineFilter: 'single' })).toBe('')
   })
 })
 

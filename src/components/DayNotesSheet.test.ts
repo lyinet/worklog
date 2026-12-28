@@ -145,6 +145,7 @@ const changeDraft = (value: string) => (list: List) => list.editor!.change(value
 const save: Step = list => list.editor!.save()
 const clear: Step = list => list.editor!.clear()
 const search = (value: string) => (list: List) => list.setQuery(value)
+const chooseLines = (value: List['lineFilter']): Step => list => list.setLineFilter(value)
 const chooseRange = (value: Parameters<List['range']['select']>[0]): Step => list => list.range.select(value)
 const changeDate = (field: 'start' | 'end', value: string): Step => list => list.range.changeDate(field, value)
 const customDates = (start: string, end: string) => [
@@ -154,6 +155,7 @@ const today = '2026-12-28'
 const noteOnly = '2026-12-25'
 const newest = ['2026-12-28', '2026-12-27', '2026-12-26', '2026-12-25']
 const hint = '这一天在当前时间线里没有记录'
+const hiddenAfterSave = '备注已保存，但被当前筛选隐藏。'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -489,6 +491,82 @@ describe('每日备注总览行数', () => {
     expect(frames).toHaveLength(1)
     frames[0]!(16)
     expect(props.onJumpToDay).toHaveBeenCalledExactlyOnceWith(today)
+  })
+})
+
+describe('每日备注总览按行数筛选', () => {
+  it('390px 下备注行数有名称，三个按钮等宽可收缩，默认仅选中全部行数', () => {
+    const html = renderSheet()
+    const group = html.match(/<div[^>]*role="group"[^>]*aria-label="备注行数"[^>]*>[\s\S]*?<\/div>/)?.[0]
+    expect(group).toMatch(/grid min-w-0[^>]*grid-cols-3/)
+    const buttons = group?.match(/<button\b[^>]*>[^<]*<\/button>/g) ?? []
+    expect(buttons.map(button => button.match(/>([^<]*)<\/button>/)?.[1])).toEqual(['全部行数', '单行', '多行'])
+    for (const [index, button] of buttons.entries()) {
+      expect(button).toContain('min-w-0')
+      expect(button).toContain(index === 0 ? 'aria-pressed="true"' : 'aria-pressed="false"')
+    }
+    expect(html).not.toMatch(/显示 \d+ 条备注/)
+    expect(rowDays(html)).toEqual(newest)
+  })
+
+  it('从单行切到多行再恢复全部，按当前排序更新日期、选中状态和条数', () => {
+    const props = sheetProps()
+    const single: ControlStep = ({ click }) => click('单行')
+    const multi: ControlStep = ({ click }) => click('多行')
+    const oldest: ControlStep = ({ click }) => click('从早到晚')
+    const first = renderControls(props, single)
+    expect(first).toMatch(/aria-pressed="true"[^>]*>单行<\/button>/)
+    expect(first).toContain('显示 2 条备注')
+    expect(rowDays(first)).toEqual(['2026-12-27', '2026-12-26'])
+    const next = renderControls(props, single, oldest, multi)
+    expect(next).toMatch(/aria-pressed="true"[^>]*>多行<\/button>/)
+    expect(next).toMatch(/aria-pressed="false"[^>]*>单行<\/button>/)
+    expect(next).toContain('显示 2 条备注')
+    expect(rowDays(next)).toEqual([noteOnly, today])
+    const all = renderControls(props, single, oldest, multi, ({ click }) => click('全部行数'))
+    expect(rowDays(all)).toEqual([...newest].reverse())
+    expect(all).not.toMatch(/显示 \d+ 条备注/)
+  })
+
+  it('展开的行仍匹配时保留全文，被行数筛选隐藏后再显示则收起', () => {
+    const props = sheetProps()
+    const opened = [toggleFullText(today), chooseLines('multi')]
+    expect(rows(renderList(props, ...opened))[0]).toContain('>收起</button>')
+    expect(rowDays(renderList(props, ...opened, chooseLines('single')))).not.toContain(today)
+    const restored = renderList(props, ...opened, chooseLines('single'), chooseLines('multi'))
+    expect(rows(restored)[0]).toContain('>展开</button>')
+    expect(rows(restored)[0]).toContain('>2 行</span>')
+  })
+
+  it('草稿改成单行后仍按已存多行筛选，隐藏再恢复保留草稿，取消不写入也不提示', () => {
+    const props = sheetProps()
+    const steps = [chooseLines('multi'), editDay(today), changeDraft('未保存的草稿'), chooseLines('single')]
+    const filtered = renderList(props, ...steps)
+    expect(rowDays(filtered)).not.toContain(today)
+    expect(filtered).not.toMatch(/<textarea|未保存的草稿/)
+    const restored = renderList(props, ...steps, chooseLines('multi'))
+    expect(restored).toContain('>未保存的草稿</textarea>')
+    expect(restored).not.toContain(hiddenAfterSave)
+    const cancelled = renderList(props, ...steps, chooseLines('multi'), list => list.editor!.cancel())
+    expect(cancelled).toBe(renderList(props, chooseLines('multi')))
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+  })
+
+  it('关闭后重新挂载恢复全部行数，切换过程中不读写存储', () => {
+    const storage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() }
+    vi.stubGlobal('localStorage', storage)
+    const props = sheetProps()
+    const filtered = renderList(props, chooseLines('multi'), list => {
+      list.onCancel({ preventDefault: () => {} } as Parameters<List['onCancel']>[0])
+    })
+    expect(rowDays(filtered)).toEqual([today, noteOnly])
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+    const reopened = renderList(props)
+    expect(reopened).toMatch(/aria-pressed="true"[^>]*>全部行数<\/button>/)
+    expect(reopened).not.toMatch(/显示 \d+ 条备注/)
+    expect(rowDays(reopened)).toEqual(newest)
+    expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    for (const method of Object.values(storage)) expect(method).not.toHaveBeenCalled()
   })
 })
 
@@ -929,6 +1007,91 @@ describe('导出当前显示的每日备注', () => {
     return exportGroup(html).match(/<button\b[^>]*>[^<]*<\/button>/g) ?? []
   }
 
+  it('行数筛选无结果时显示 0 条并禁用四个批量操作，切换后恢复可用', () => {
+    const props = sheetProps([{ day: today, text: longText, updatedAt: now }])
+    const filtered = renderControls(props, ({ click }) => click('多行'))
+    expect(filtered).toContain('没有匹配的备注')
+    const empty = renderList(sheetProps([]), chooseLines('single'))
+    expect(empty).toContain('还没有每日备注')
+    const miss = renderList(sheetProps(), ...customDates(today, today), search('验收'), chooseLines('single'))
+    for (const html of [filtered, empty, miss]) {
+      expect(rowDays(html)).toEqual([])
+      expect(html).toContain('显示 0 条备注')
+      const buttons = exportButtons(html)
+      expect(buttons).toHaveLength(4)
+      for (const button of buttons) expect(button).toContain('disabled=""')
+    }
+    const restored = renderList(props, chooseLines('multi'), chooseLines('single'))
+    expect(restored).toContain('显示 1 条备注')
+    expect(rowDays(restored)).toEqual([today])
+    for (const button of exportButtons(restored)) expect(button).not.toContain('disabled=""')
+  })
+
+  it.each([
+    {
+      filter: '单行', days: ['2026-12-26'], copyDay: '2026-12-26', original: '计划 验收',
+      markdownBody: '- 2026-12-26 计划 验收\n',
+      plainBody: '2026-12-26 计划 验收\n',
+    },
+    {
+      filter: '多行', days: [noteOnly, today], copyDay: today, original: '计划\r\n验收',
+      markdownBody: '- 2026-12-25 计划\n  复核\n- 2026-12-28 计划\n  验收\n',
+      plainBody: '2026-12-25 计划\n复核\n2026-12-28 计划\n验收\n',
+    },
+  ])('$filter 与查找、已生效日期取交集，四个批量操作保留换行和排序，复制这条只含日期和原文', ({
+    filter, days, copyDay, original, markdownBody, plainBody,
+  }) => {
+    const props = sheetProps([
+      { day: '2026-12-24', text: '计划\n准备', updatedAt: now },
+      { day: noteOnly, text: '计划\u2028复核', updatedAt: now },
+      { day: '2026-12-26', text: '计划 验收', updatedAt: now },
+      { day: '2026-12-27', text: '发布\n验收', updatedAt: now },
+      { day: today, text: '计划\r\n验收', updatedAt: now },
+    ])
+    const copy = vi.fn()
+    vi.spyOn(clipboard, 'useCopyFeedback').mockReturnValue({ feedback: null, copy })
+    const html = renderControls(props,
+      ({ click }) => click('自选日期'),
+      ({ change }) => change('开始日期', noteOnly),
+      ({ change }) => change('结束日期', today),
+      ({ change }) => change('结束日期', ''),
+      ({ change }) => change('查找备注', ' 计划 '),
+      ({ click }) => click(filter),
+      ({ click }) => click('从早到晚'),
+      ({ change }) => change('保留换行', true),
+      ({ click }) => {
+        click('复制 Markdown')
+        click('复制纯文本')
+        click('下载 Markdown')
+        click('下载纯文本')
+        click('复制这条备注（' + copyDay + '）')
+      },
+    )
+    expect(rowDays(html)).toEqual(days)
+    expect(html).toContain('显示 ' + days.length + ' 条备注')
+    expect(html).toContain('请选择有效日期')
+    const header = '每日备注\n范围：2026-12-25 ~ 2026-12-28；查找：计划；行数：' + filter + '\n\n'
+    const markdown = '# ' + header + markdownBody
+    const plain = header + plainBody
+    expect(copy.mock.calls.map(([text]) => text)).toEqual([markdown, plain, copyDay + '\n' + original])
+    expect(props.onDownload.mock.calls).toEqual([[markdown, 'markdown'], [plain, 'plain']])
+  })
+
+  it('单行筛选只改变说明时也清除批量复制反馈，回到全部行数恢复原格式', () => {
+    const props = sheetProps([{ day: today, text: '确认', updatedAt: now }])
+    mockCopyFeedback(() => true)
+    const copied: Step = list => { void list.exportActions[0]!.copy() }
+    expect(exportButtons(renderList(props, copied))[0]).toContain('>已复制</button>')
+    const download: Step = list => list.exportActions[0]!.download()
+    const filtered = renderList(props, copied, chooseLines('single'), download)
+    expect(exportButtons(filtered)[0]).toContain('>复制 Markdown</button>')
+    renderList(props, chooseLines('single'), chooseLines('all'), download)
+    expect(props.onDownload.mock.calls).toEqual([
+      ['# 每日备注\n行数：单行\n\n- 2026-12-28 确认\n', 'markdown'],
+      ['# 每日备注\n\n- 2026-12-28 确认\n', 'markdown'],
+    ])
+  })
+
   it('按备注分段默认关闭，筛选排序后四个按钮只导出可见日期，复制这条保留原文', () => {
     const props = sheetProps([
       { day: '2026-12-24', text: '发布 验收准备', updatedAt: now },
@@ -1320,7 +1483,52 @@ describe('总览新增每日备注', () => {
   const submit: Step = list => list.addForm!.save()
   const cancel: Step = list => list.addForm!.cancel()
   const replace: Step = list => list.addForm!.replace()
-  const hidden = '备注已保存，但被当前筛选隐藏。'
+  const hidden = hiddenAfterSave
+
+  it('单行筛选下新增多行备注后提示隐藏，切到多行后显示原文并清除提示', () => {
+    const { render, props } = setupSession([])
+    const steps = [chooseLines('single'), ...fill(today, '  初稿\n完成  '), submit]
+    const html = render(...steps)
+    expect(html).toContain(hidden)
+    expect(html).toContain('显示 0 条备注')
+    expect(html).not.toMatch(/<form|初稿/)
+    expect(props.onSaveDayNote).toHaveBeenCalledExactlyOnceWith(today, '初稿\n完成', null)
+    const restored = setupSession([]).render(...steps, chooseLines('multi'))
+    expect(restored).not.toContain(hidden)
+    expect(restored).toContain('>初稿 完成</span>')
+    expect(restored).toContain('显示 1 条备注')
+  })
+
+  it('替换前另一页把单行改为多行，重新确认隐藏的原文后才写入，并按新内容提示', () => {
+    const { render, writeFromAnotherTab, setItem } = setupSession([{ day: today, text: '初稿', updatedAt: now }])
+    const latest = { day: today, text: '另一页\n修改', updatedAt: now + 1 }
+    const html = render(chooseLines('single'), ...fill(today, '我的\n定稿'), submit, list => {
+      expect(list.addForm?.existing).toBe('初稿')
+      writeFromAnotherTab([latest])
+    }, replace, list => {
+      expect(list.rows).toEqual([])
+      expect(list.savedHidden).toBe(false)
+      expect(list.addForm).toMatchObject({ draft: '我的\n定稿', existing: latest.text })
+      expect(setItem).not.toHaveBeenCalled()
+      expect(loadDayNotes()).toEqual([latest])
+    }, replace)
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(loadDayNotes()[0]?.text).toBe('我的\n定稿')
+    expect(html).toContain(hidden)
+    expect(html).toContain('显示 0 条备注')
+    expect(html).not.toContain('<form')
+  })
+
+  it('行数筛选隐藏的同日备注仍需确认，替换后符合筛选就直接显示', () => {
+    const { render, props } = setupSession()
+    const html = render(chooseLines('single'), ...fill(today, '验收完成'), submit, list => {
+      expect(list.addForm?.existing).toBe('发布\r\n验收')
+      expect(props.onSaveDayNote).not.toHaveBeenCalled()
+    }, replace)
+    expect(rowDays(html)).toEqual([today, '2026-12-27', '2026-12-26'])
+    expect(html).toContain('显示 3 条备注')
+    expect(html).not.toContain(hidden)
+  })
 
   it('空列表也能打开，默认日期在每次打开时按本地午夜切换，跨日不修改已选日期', () => {
     const midnight = new Date(2027, 0, 1).getTime()
@@ -1716,6 +1924,77 @@ describe('总览新增每日备注', () => {
 })
 
 describe('总览行内编辑', () => {
+  it.each([
+    { filter: 'single', before: '初稿 复核', draft: '  初稿\n复核  ' },
+    { filter: 'multi', before: '初稿\n复核', draft: '  初稿 复核  ' },
+  ] as const)('$filter 筛选下保存后预览相同但行数改变，隐藏该行并提示', ({ filter, before, draft }) => {
+    const { render } = setupSession([{ day: today, text: before, updatedAt: now }])
+    const html = render(chooseLines(filter), editDay(today), changeDraft(draft), save)
+    expect(loadDayNotes()[0]?.text).toBe(draft.trim())
+    expect(rowDays(html)).toEqual([])
+    expect(html).toContain('显示 0 条备注')
+    expect(html).toContain(hiddenAfterSave)
+    expect(html).not.toContain('<textarea')
+  })
+
+  it('按修剪后实际保存的行数显示备注，仍可见或清除时不提示隐藏', () => {
+    const { render } = setupSession([{ day: today, text: '计划', updatedAt: now }])
+    const html = render(chooseLines('single'), editDay(today), changeDraft('\n 完成 \r\n'), save)
+    expect(rowDays(html)).toEqual([today])
+    expect(html).toContain('>完成</span>')
+    expect(html).not.toContain(hiddenAfterSave)
+    const cleared = render(chooseLines('single'), editDay(today), clear)
+    expect(cleared).toContain('还没有每日备注')
+    expect(cleared).not.toContain(hiddenAfterSave)
+  })
+
+  it('超长单行草稿保存失败后按原文筛选，切换回来仍能修改并显示错误', () => {
+    const { render, setItem } = setupSession()
+    const draft = '字'.repeat(201)
+    const html = render(chooseLines('multi'), editDay(today), changeDraft(draft), save,
+      chooseLines('single'), list => {
+        expect(list.rows.map(row => row.dayKey)).not.toContain(today)
+        expect(list.editor?.draft).toBe(draft)
+      }, chooseLines('multi'))
+    expect(rowDays(html)).toEqual([today, noteOnly])
+    expect(html).toContain('>' + draft + '</textarea>')
+    expect(html).toContain('备注最多 200 个字。')
+    expect(html).not.toContain(hiddenAfterSave)
+    expect(setItem).not.toHaveBeenCalled()
+  })
+
+  it('写入失败时筛选跟随会话值，保留失败警告，不提示已保存', () => {
+    const { render, props, setItem } = setupSession([{ day: today, text: '初稿', updatedAt: now }])
+    setItem.mockImplementationOnce(() => { throw new Error('空间不足') })
+    const html = render(chooseLines('single'), editDay(today), changeDraft('初稿\n更新'), save)
+    expect(props.dayNotesUnsaved).toBe(true)
+    expect(props.dayNotes[0]?.text).toBe('初稿\n更新')
+    expect(loadDayNotes()[0]?.text).toBe('初稿')
+    expect(html).toContain('显示 0 条备注')
+    expect(html).not.toContain(hiddenAfterSave)
+    const panel = renderToStaticMarkup(createElement(DayNotesSheet, props))
+    expect(panel).toContain('每日备注写入失败，改动仅在本次会话有效。')
+  })
+
+  it('同日内容被另一页改写后清除原保存提示，旧内容恢复也不再提示', () => {
+    const props = sheetProps([{ day: today, text: '初稿', updatedAt: now }])
+    const saved = { day: today, text: '初稿\n复核', updatedAt: now + 1 }
+    props.onSaveDayNote.mockImplementation(() => {
+      props.dayNotes = [saved]
+      return null
+    })
+    const html = renderList(props, chooseLines('single'), editDay(today), changeDraft(saved.text), save, list => {
+      expect(list.savedHidden).toBe(true)
+      props.dayNotes = [{ ...saved, text: '另一页\n修改', updatedAt: now + 2 }]
+    }, list => {
+      expect(list.savedHidden).toBe(false)
+      expect(list.rows).toEqual([])
+      props.dayNotes = [{ ...saved, updatedAt: now + 3 }]
+    })
+    expect(html).not.toContain(hiddenAfterSave)
+    expect(html).toContain('显示 0 条备注')
+  })
+
   it('开始编辑只收起该行，取消或保存后都不恢复展开', () => {
     const { render } = setupSession()
     const steps = [toggleFullText(today), editDay(today)]
