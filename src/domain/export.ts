@@ -1,6 +1,7 @@
 import type { Entry } from '../domain/types'
 import { formatClock, dayKey } from '../domain/time'
 import { stripTags } from '../domain/tags'
+import { snippetFields, type Snippet } from './snippets'
 
 /** Markdown by day, ready to paste into a report or a chat. */
 export function toMarkdown(entries: readonly Entry[]): string {
@@ -28,6 +29,11 @@ export function toMarkdown(entries: readonly Entry[]): string {
   return lines.join('\n').trimEnd() + '\n'
 }
 
-export function toJSON(entries: readonly Entry[]): string {
-  return JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), entries }, null, 2)
+export function toJSON(entries: readonly Entry[], snippets?: readonly Snippet[]): string {
+  return JSON.stringify({
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    entries,
+    snippets: snippets?.map(snippetFields),
+  }, null, 2)
 }

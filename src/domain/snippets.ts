@@ -127,7 +127,7 @@ export function deleteSnippet(snippets: readonly Snippet[], id: string): Snippet
   return { ok: true, snippets: snippets.filter((snippet) => snippet.id !== id) }
 }
 
-function storedSnippet(value: unknown): Snippet | null {
+export function storedSnippet(value: unknown): Snippet | null {
   if (!value || typeof value !== 'object') return null
   const item = value as Partial<Snippet>
   if (
@@ -148,11 +148,12 @@ function storedSnippet(value: unknown): Snippet | null {
   }
 }
 
-export function parseSnippets(raw: string | null | undefined): Snippet[] {
-  if (!raw) return []
+/** 缺少存储值表示还没有片段。已有值无法解析时返回 null，防止合并或刷新覆盖原数据。 */
+export function tryParseSnippets(raw: string | null | undefined): Snippet[] | null {
+  if (raw == null) return []
   try {
     const value: unknown = JSON.parse(raw)
-    if (!Array.isArray(value)) return []
+    if (!Array.isArray(value)) return null
     const result: Snippet[] = []
     const bodies = new Set<string>()
     const ids = new Set<string>()
@@ -166,18 +167,51 @@ export function parseSnippets(raw: string | null | undefined): Snippet[] {
     }
     return result
   } catch {
-    return []
+    return null
   }
 }
 
+export function parseSnippets(raw: string | null | undefined): Snippet[] {
+  return tryParseSnippets(raw) ?? []
+}
+
+export function snippetFields({ id, label, body, createdAt, updatedAt }: Snippet): Snippet {
+  return { id, label, body, createdAt, updatedAt }
+}
+
 export function serializeSnippets(snippets: readonly Snippet[]): string {
-  return JSON.stringify(snippets.map((snippet) => ({
-    id: snippet.id,
-    label: snippet.label,
-    body: snippet.body,
-    createdAt: snippet.createdAt,
-    updatedAt: snippet.updatedAt,
-  })))
+  return JSON.stringify(snippets.map(snippetFields))
+}
+
+/** 两边都已校验、规范化。备份内同 id 取最新，时间相同取第一条。 */
+export function mergeSnippets(existing: readonly Snippet[], incoming: readonly Snippet[]) {
+  const latest = new Map<string, Snippet>()
+  for (const snippet of incoming) {
+    const prev = latest.get(snippet.id)
+    if (!prev || snippet.updatedAt > prev.updatedAt) latest.set(snippet.id, snippet)
+  }
+
+  const merged = [...existing]
+  let added = 0
+  let updated = 0
+  let unchanged = 0
+  let skipped = incoming.length - latest.size
+  for (const snippet of latest.values()) {
+    const index = merged.findIndex((item) => item.id === snippet.id)
+    const local = merged[index]
+    if (local && snippet.updatedAt <= local.updatedAt) {
+      unchanged++
+    } else if ((!local && merged.length >= MAX_SNIPPETS) || hasDuplicateBody(merged, snippet.body, snippet.id)) {
+      skipped++
+    } else if (local) {
+      merged[index] = snippet
+      updated++
+    } else {
+      merged.push(snippet)
+      added++
+    }
+  }
+  return { merged, added, updated, unchanged, skipped }
 }
 
 function clampIndex(value: number, length: number): number | null {

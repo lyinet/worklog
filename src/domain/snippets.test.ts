@@ -7,8 +7,10 @@ import {
   MAX_SNIPPETS,
   MAX_SNIPPET_BODY_LENGTH,
   MAX_SNIPPET_LABEL_LENGTH,
+  mergeSnippets,
   parseSnippets,
   serializeSnippets,
+  tryParseSnippets,
   updateSnippet,
   type Snippet,
 } from './snippets'
@@ -82,6 +84,15 @@ describe('snippets', () => {
     expect(parseSnippets(JSON.stringify(many))).toHaveLength(MAX_SNIPPETS)
   })
 
+  it('合并前区分空列表和损坏数据，普通解析仍回退为空数组', () => {
+    expect(tryParseSnippets(null)).toEqual([])
+    expect(tryParseSnippets('[]')).toEqual([])
+    for (const raw of ['', '{bad', 'null', '{}']) {
+      expect(tryParseSnippets(raw)).toBeNull()
+      expect(parseSnippets(raw)).toEqual([])
+    }
+  })
+
   it('序列化是稳定字段顺序，序列化后可往返', () => {
     const values = [snippet('one', '内容', { label: '名称', createdAt: 10, updatedAt: 11 })]
     const serialized = serializeSnippets(values)
@@ -92,6 +103,75 @@ describe('snippets', () => {
   it('组合输入期间禁止插入，组合结束后允许插入', () => {
     expect(canInsertSnippet({ composing: true })).toBe(false)
     expect(canInsertSnippet({ composing: false })).toBe(true)
+  })
+})
+
+describe('mergeSnippets', () => {
+  it('原位更新严格较新的版本，保留本机独有、同时间和较新的版本，末尾追加新片段', () => {
+    const local = [snippet('a'), snippet('b'), snippet('c'), snippet('d')]
+    const newer = snippet('a', '新版', { updatedAt: 2 })
+    const added = snippet('e')
+    const incoming = [added, newer, snippet('c', '同时间'), snippet('d', '更旧', { updatedAt: 0 })]
+    const before = structuredClone({ local, incoming })
+    expect(mergeSnippets(local, incoming)).toEqual({
+      merged: [newer, ...local.slice(1), added], added: 1, updated: 1, unchanged: 2, skipped: 0,
+    })
+    expect({ local, incoming }).toEqual(before)
+  })
+
+  it('新增和更新都不能与其他片段正文重复，冲突时保留原片段', () => {
+    const local = [snippet('a'), snippet('b')]
+    const incoming = [snippet('a', 'b', { updatedAt: 2 }), snippet('c', 'a')]
+    expect(mergeSnippets(local, incoming)).toEqual({
+      merged: local, added: 0, updated: 0, unchanged: 0, skipped: 2,
+    })
+  })
+
+  it('备份内同 id 只算最新一条，时间相同优先第一条，重复正文跳过', () => {
+    const newest = snippet('a', '新版', { updatedAt: 2 })
+    const incoming = [snippet('a'), newest, snippet('a', '同时间', { updatedAt: 2 }), snippet('b', '新版')]
+    expect(mergeSnippets([], incoming)).toEqual({
+      merged: [newest], added: 1, updated: 0, unchanged: 0, skipped: 3,
+    })
+  })
+
+  it('同批新增与更新争用同一正文时，只保留先成功合并的一条', () => {
+    const local = snippet('a', '原文')
+    const update = snippet('a', '同一正文', { updatedAt: 2 })
+    const add = snippet('b', '同一正文')
+    expect(mergeSnippets([local], [add, update])).toEqual({
+      merged: [local, add], added: 1, updated: 0, unchanged: 0, skipped: 1,
+    })
+    expect(mergeSnippets([local], [update, add])).toEqual({
+      merged: [update], added: 0, updated: 1, unchanged: 0, skipped: 1,
+    })
+  })
+
+  it('每次更新都核对已合并的正文，旧正文可复用，新正文不可重复', () => {
+    const local = [snippet('a'), snippet('b'), snippet('c')]
+    const first = snippet('a', '新正文', { updatedAt: 2 })
+    const conflict = snippet('b', '新正文', { updatedAt: 3 })
+    const reuse = snippet('c', 'a', { updatedAt: 2 })
+    expect(mergeSnippets(local, [first, conflict, reuse])).toEqual({
+      merged: [first, local[1], reuse], added: 0, updated: 2, unchanged: 0, skipped: 1,
+    })
+  })
+
+  it('本机已有 30 条时仍可原位更新，新增不会挤掉本机片段', () => {
+    const local = Array.from({ length: MAX_SNIPPETS }, (_, i) => snippet(String(i)))
+    const updated = snippet('0', '新正文', { updatedAt: 2 })
+    expect(mergeSnippets(local, [snippet('超额'), updated])).toEqual({
+      merged: [updated, ...local.slice(1)], added: 0, updated: 1, unchanged: 0, skipped: 1,
+    })
+  })
+
+  it('达到上限后跳过新增，仍允许更新同 id 片段', () => {
+    const local = Array.from({ length: MAX_SNIPPETS - 1 }, (_, i) => snippet(String(i)))
+    const updated = snippet('0', '0', { label: '新名称', updatedAt: 2 })
+    const added = snippet('最后一个')
+    expect(mergeSnippets(local, [added, snippet('超额'), updated])).toEqual({
+      merged: [updated, ...local.slice(1), added], added: 1, updated: 1, unchanged: 0, skipped: 1,
+    })
   })
 })
 

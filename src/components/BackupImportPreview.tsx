@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { MAX_SNIPPETS } from '../domain/snippets'
 import type { BackupDiff, Entry } from '../domain/types'
 
 interface BackupImportPreviewProps {
@@ -58,7 +59,7 @@ export function BackupImportPreview({ diff, busy, onCancel, onConfirm }: BackupI
         <header className="mb-3 px-1">
           <h2 id="backup-preview-title" className="text-[17px] font-semibold">导入预览</h2>
           <p className="mt-1 text-[13px] leading-5 text-[#a1a1a8]">
-            按记录 ID 比较，正文和置顶状态一起合并。确认时会重新核对本机记录。
+            按记录 ID 比较，正文和置顶状态一起合并。确认时会重新核对本机记录{diff.snippets && '和片段'}。
           </p>
         </header>
 
@@ -81,6 +82,24 @@ export function BackupImportPreview({ diff, busy, onCancel, onConfirm }: BackupI
               {diff.blocked > 0 && <p>不会恢复 {diff.blocked} 条 · 本机已删除或正在等待撤销</p>}
               {diff.duplicates > 0 && <p>重复条目 {diff.duplicates} 条 · 备份内同一 ID 取最新一条，其余跳过</p>}
             </div>
+          )}
+
+          {diff.snippets === null && (
+            <p className="px-1 text-[#e8b4b4]">无法读取本机常用片段，确认时会重试</p>
+          )}
+          {diff.snippets && (
+            <section className="space-y-1 rounded-xl bg-[#1b1b1f] px-3 py-2.5">
+              <h3 className="font-medium text-[#7ee2a8]">常用片段</h3>
+              <p className="tabular-nums">
+                新增 {diff.snippets.added} · 更新 {diff.snippets.updated} · 无变化 {diff.snippets.unchanged}
+              </p>
+              {diff.snippets.skipped > 0 && (
+                <p className="text-[#bdbdc4]">跳过 {diff.snippets.skipped} 条（重复或已满 {MAX_SNIPPETS} 条）</p>
+              )}
+              {diff.snippets.invalid > 0 && (
+                <p className="text-[#bdbdc4]">无效片段 {diff.snippets.invalid} 条，已忽略</p>
+              )}
+            </section>
           )}
 
           {diff.addedSamples.length > 0 && (

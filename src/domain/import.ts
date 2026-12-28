@@ -1,4 +1,5 @@
 import { sortNewestFirst } from './entries'
+import { storedSnippet, type Snippet } from './snippets'
 import type { Entry } from './types'
 
 /**
@@ -11,6 +12,9 @@ export interface ParsedBackup {
   entries: Entry[]
   /** 字段不合法、被跳过的条目数。 */
   invalid: number
+  /** 仅备份带片段数组时提供，空数组也保留。 */
+  snippets?: Snippet[]
+  snippetsInvalid?: number
 }
 
 export interface MergeResult {
@@ -103,7 +107,15 @@ export function parseBackup(json: string, now = Date.now()): ParsedBackup {
     if (entry) entries.push(entry)
     else invalid++
   }
-  return { entries, invalid }
+  if (!Array.isArray(data.snippets)) return { entries, invalid }
+
+  // 保留全部有效项，重复和容量限制留到合并时按本机数据判断。
+  const snippets: Snippet[] = []
+  for (const raw of data.snippets) {
+    const snippet = storedSnippet(raw)
+    if (snippet) snippets.push(snippet)
+  }
+  return { entries, invalid, snippets, snippetsInvalid: data.snippets.length - snippets.length }
 }
 
 /** 同一 id 取更新时间最晚的版本。时间相同时保留先出现的条目。 */

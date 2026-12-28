@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import { toJSON } from '../domain/export'
 import type { Entry } from '../domain/types'
+import { loadSnippets, SNIPPETS_STORAGE_KEY } from '../storage/snippets'
 import { MemoryStore } from '../storage/types'
 import { applyBackup, applyParsedBackup, previewBackup } from './importBackup'
 
@@ -116,6 +118,121 @@ describe('previewBackup / applyParsedBackup', () => {
     await store.putMany([edited, deleted, makeEntry('d', '旧版', at - 1)])
     expect(await applyParsedBackup(store, parsed, 'c')).toEqual({ added: 0, updated: 1, skipped: 3 })
     expect(await store.all()).toEqual([edited, deleted, makeEntry('d', '备份')])
+  })
+})
+
+describe('常用片段备份', () => {
+  const local = { id: 'a', label: '站会', body: '进度', createdAt: 1, updatedAt: 2 }
+  const updated = { ...local, body: '新进度', updatedAt: 3 }
+  const added = { ...local, id: 'b', body: '计划' }
+
+  function snippetStorage() {
+    let raw = JSON.stringify([local])
+    return {
+      getItem: vi.fn(() => raw),
+      setItem: vi.fn((_key: string, value: string) => { raw = value }),
+    }
+  }
+
+  it('旧备份和非数组片段只导入记录，不访问片段存储', async () => {
+    const entries = [makeEntry('a', '记录')]
+    for (const snippets of [undefined, {}]) {
+      const storage = snippetStorage()
+      const store = new MemoryStore()
+      const text = JSON.stringify({ version: 1, entries, snippets })
+      const { parsed, diff } = await previewBackup(store, text, null, storage)
+      expect(diff).not.toHaveProperty('snippets')
+      expect(await applyParsedBackup(store, parsed, null, storage))
+        .toStrictEqual({ added: 1, updated: 0, skipped: 0 })
+      expect(await store.all()).toEqual(entries)
+      expect(storage.getItem).not.toHaveBeenCalled()
+      expect(storage.setItem).not.toHaveBeenCalled()
+      expect(loadSnippets(storage)).toEqual([local])
+    }
+  })
+
+  it('预览和确认的片段计数一致，规范化后重复的正文和坏片段分开计数', async () => {
+    const storage = snippetStorage()
+    const store = new MemoryStore()
+    const snippets = [updated, added, { ...added, id: 'c', body: '  计划  ' }, null]
+    const text = JSON.stringify({ version: 1, entries: [], snippets })
+    const { parsed, diff } = await previewBackup(store, text, null, storage)
+    const counts = { added: 1, updated: 1, unchanged: 0, skipped: 1, invalid: 1 }
+    expect(diff.snippets).toEqual(counts)
+    expect(storage.setItem).not.toHaveBeenCalled()
+    const result = await applyParsedBackup(store, parsed, null, storage)
+    expect(result).toEqual({ added: 0, updated: 0, skipped: 0, snippets: { ...counts, status: 'saved' } })
+    expect(storage.setItem).toHaveBeenCalledExactlyOnceWith(SNIPPETS_STORAGE_KEY, JSON.stringify([updated, added]))
+  })
+
+  it('确认时重读本机片段，保留预览之后的编辑', async () => {
+    const storage = snippetStorage()
+    const store = new MemoryStore()
+    const { parsed, diff } = await previewBackup(store, toJSON([], [updated, added]), null, storage)
+    expect(diff.snippets).toMatchObject({ added: 1, updated: 1 })
+    const edited = { ...local, body: '刚编辑', updatedAt: 4 }
+    storage.setItem(SNIPPETS_STORAGE_KEY, JSON.stringify([edited]))
+    const result = await applyParsedBackup(store, parsed, null, storage)
+    expect(result.snippets).toMatchObject({ added: 1, updated: 0, unchanged: 1, status: 'saved' })
+    expect(loadSnippets(storage)).toEqual([edited, added])
+  })
+
+  it('空数组、同版本和冲突项都不触发片段写入', async () => {
+    const storage = snippetStorage()
+    const store = new MemoryStore()
+    for (const snippets of [[], [local, { ...local, id: 'b' }]]) {
+      const result = await applyBackup(store, toJSON([], snippets), null, storage)
+      expect(result.snippets?.status).toBe('unchanged')
+    }
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(loadSnippets(storage)).toEqual([local])
+  })
+
+  it('本机片段读取失败时，仍导入记录，不覆盖未读到的片段', async () => {
+    const storage = snippetStorage()
+    storage.getItem.mockImplementation(() => { throw new Error('读取失败') })
+    const store = new MemoryStore()
+    const entries = [makeEntry('a', '记录')]
+    const { diff, parsed } = await previewBackup(store, toJSON(entries, [added]), null, storage)
+    expect(diff.snippets).toBeNull()
+    const result = await applyParsedBackup(store, parsed, null, storage)
+    expect(result.snippets).toEqual({ status: 'failed' })
+    expect(await store.all()).toEqual(entries)
+    expect(storage.setItem).not.toHaveBeenCalled()
+  })
+
+  it.each(['{bad', '{}'])('确认时本机片段损坏（%s），仍导入记录并保留原始存储', async (raw) => {
+    const storage = snippetStorage()
+    const store = new MemoryStore()
+    const entries = [makeEntry('a', '记录')]
+    const { parsed, diff } = await previewBackup(store, toJSON(entries, [added]), null, storage)
+    expect(diff.snippets?.added).toBe(1)
+    storage.getItem.mockReturnValue(raw)
+    expect(await applyParsedBackup(store, parsed, null, storage)).toStrictEqual({
+      added: 1, updated: 0, skipped: 0, snippets: { status: 'failed' },
+    })
+    expect(await store.all()).toEqual(entries)
+    expect(storage.setItem).not.toHaveBeenCalled()
+  })
+
+  it('片段写入失败时保留已导入的记录和原片段，单独报告失败', async () => {
+    const storage = snippetStorage()
+    storage.setItem.mockImplementation(() => { throw new Error('配额超限') })
+    const store = new MemoryStore()
+    const entries = [makeEntry('a', '记录')]
+    const result = await applyBackup(store, toJSON(entries, [updated]), null, storage)
+    expect(result).toMatchObject({ added: 1, updated: 0, skipped: 0, snippets: { status: 'failed' } })
+    expect(await store.all()).toEqual(entries)
+    expect(loadSnippets(storage)).toEqual([local])
+  })
+
+  it('记录写入失败时还没有改动片段', async () => {
+    const storage = snippetStorage()
+    const store = new MemoryStore()
+    vi.spyOn(store, 'put').mockRejectedValueOnce(new Error('记录写入失败'))
+    const text = toJSON([makeEntry('a', '记录')], [added])
+    await expect(applyBackup(store, text, null, storage)).rejects.toThrow('记录写入失败')
+    expect(storage.setItem).not.toHaveBeenCalled()
   })
 })
 

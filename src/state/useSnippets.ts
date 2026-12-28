@@ -7,10 +7,11 @@ import {
   type SnippetDraft,
   type SnippetMutationResult,
 } from '../domain/snippets'
-import { loadSnippets, saveSnippets, type SnippetStorage } from '../storage/snippets'
+import { loadSnippets, saveSnippets, tryLoadSnippets, type SnippetStorage } from '../storage/snippets'
 
 export interface UseSnippets {
   snippets: Snippet[]
+  reload: () => void
   add: (draft: SnippetDraft) => SnippetMutationResult
   update: (id: string, draft: SnippetDraft) => SnippetMutationResult
   remove: (id: string) => SnippetMutationResult
@@ -20,6 +21,13 @@ export function useSnippets(storage?: SnippetStorage): UseSnippets {
   const storageRef = useRef(storage)
   const [snippets, setSnippets] = useState<Snippet[]>(() => loadSnippets(storageRef.current))
   const state = useRef(snippets)
+
+  const reload = useCallback(() => {
+    const current = tryLoadSnippets(storageRef.current)
+    if (!current) return
+    state.current = current
+    setSnippets(current)
+  }, [])
 
   const publish = useCallback((result: SnippetMutationResult): SnippetMutationResult => {
     if (!result.ok) return result
@@ -48,5 +56,5 @@ export function useSnippets(storage?: SnippetStorage): UseSnippets {
     [publish],
   )
 
-  return { snippets, add, update, remove }
+  return { snippets, reload, add, update, remove }
 }

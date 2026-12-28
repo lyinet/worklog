@@ -200,7 +200,12 @@ export default function App() {
         onClose={() => setMenuOpen(false)}
         onClearAll={clearAll}
         onPreviewBackup={previewBackup}
-        onImportBackup={importBackup}
+        onImportBackup={async (parsed) => {
+          const summary = await importBackup(parsed)
+          // 预览后本机可能已被其他页面编辑，即使这次无需写入，也要同步最新内容。
+          if (summary.snippets && summary.snippets.status !== 'failed') snippets.reload()
+          return summary
+        }}
         onRenameTag={async (source, target) => {
           const result = await renameTag(source, target)
           setFilters((current) =>

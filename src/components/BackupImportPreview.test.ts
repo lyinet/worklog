@@ -5,6 +5,7 @@ import { backupDiff } from '../domain/backupDiff'
 import type { BackupDiff, Entry } from '../domain/types'
 import { applyParsedBackup, previewBackup } from '../state/importBackup'
 import type { UseEntries } from '../state/useEntries'
+import type { SnippetStorage } from '../storage/snippets'
 import { MemoryStore } from '../storage/types'
 import { BackupImportPreview } from './BackupImportPreview'
 import { nextImportResult } from './MenuSheet'
@@ -36,7 +37,44 @@ describe('BackupImportPreview', () => {
     expect(html).toContain('备份 · 新内容')
     expect(html).toContain('>确认导入</button>')
     expect(html).toContain('>取消</button>')
-    expect(html).not.toMatch(/坏条目|不会恢复|重复条目/)
+    expect(html).not.toMatch(/坏条目|不会恢复|重复条目|常用片段/)
+  })
+
+  it('展示常用片段变化和跳过原因', () => {
+    const snippets = { added: 2, updated: 3, unchanged: 4, skipped: 5, invalid: 1 }
+    const html = render({ ...preview.diff, snippets })
+    expect(html).toContain('常用片段')
+    expect(html).toContain('确认时会重新核对本机记录和片段')
+    expect(html).toContain('新增 2 · 更新 3 · 无变化 4')
+    expect(html).toContain('跳过 5 条（重复或已满 30 条）')
+    expect(html).toContain('无效片段 1 条，已忽略')
+  })
+
+  it('旧备份和非数组片段隐藏摘要，空数组显示零条变化', async () => {
+    const store = new MemoryStore()
+    const storage = { getItem: vi.fn(() => null), setItem: vi.fn() }
+    async function renderBackup(snippets?: unknown) {
+      const text = JSON.stringify({ version: 1, entries: [], snippets })
+      const { diff } = await previewBackup(store, text, null, storage)
+      return render(diff)
+    }
+    const legacy = await renderBackup()
+    expect(legacy).not.toContain('常用片段')
+    expect(await renderBackup({})).toBe(legacy)
+    expect(storage.getItem).not.toHaveBeenCalled()
+
+    const empty = await renderBackup([])
+    expect(empty).toContain('常用片段')
+    expect(empty).toContain('新增 0 · 更新 0 · 无变化 0')
+    expect(empty).not.toMatch(/重复或已满|无效片段/)
+    expect(storage.setItem).not.toHaveBeenCalled()
+  })
+
+  it('本机片段读取失败时提示重试，保留记录预览', () => {
+    const html = render({ ...preview.diff, snippets: null })
+    expect(html).toContain('无法读取本机常用片段，确认时会重试')
+    expect(html).toContain('新增内容')
+    expect(html).toContain('>确认导入</button>')
   })
 
   it('单列坏条目、不会恢复和重复行，无写入时不展示样例', () => {
@@ -67,6 +105,17 @@ describe('BackupImportPreview', () => {
 })
 
 describe('菜单导入流程', () => {
+  const at = Date.UTC(2025, 1, 1)
+  const existing = { ...local, createdAt: at, updatedAt: at }
+  const snippets = [{ id: 's', label: '站会', body: '进度', createdAt: 1, updatedAt: 2 }]
+
+  function storageCallbacks(store: MemoryStore, storage: SnippetStorage) {
+    return {
+      onPreviewBackup: vi.fn<UseEntries['previewBackup']>((text) => previewBackup(store, text, null, storage)),
+      onImportBackup: vi.fn<UseEntries['importBackup']>((data) => applyParsedBackup(store, data, null, storage)),
+    }
+  }
+
   function callbacks() {
     return {
       onPreviewBackup: vi.fn<UseEntries['previewBackup']>().mockResolvedValue(preview),
@@ -76,18 +125,16 @@ describe('菜单导入流程', () => {
 
   it('选文件只预览，取消后不能再提交，同一文件可重新预览', async () => {
     const store = new MemoryStore()
-    const at = Date.UTC(2025, 1, 1)
-    const existing = { ...local, createdAt: at, updatedAt: at }
     await store.put(existing)
     const before = structuredClone(await store.all())
-    const actions = {
-      onPreviewBackup: vi.fn<UseEntries['previewBackup']>((text) => previewBackup(store, text, null)),
-      onImportBackup: vi.fn<UseEntries['importBackup']>((data) => applyParsedBackup(store, data, null)),
-    }
+    const storage = { getItem: () => null, setItem: vi.fn() }
+    const actions = storageCallbacks(store, storage)
     const entries = [{ ...existing, text: '新版', updatedAt: at + 1 }, { ...existing, id: 'b' }]
-    const file = { text: async () => JSON.stringify({ version: 1, entries }) }
+    const file = { text: async () => JSON.stringify({ version: 1, entries, snippets }) }
     const first = await nextImportResult(null, file, actions)
-    expect(first).toMatchObject({ kind: 'preview', preview: { diff: { added: 1, updated: 1 } } })
+    expect(first).toMatchObject({
+      kind: 'preview', preview: { diff: { added: 1, updated: 1, snippets: { added: 1 } } },
+    })
     const cancelled = await nextImportResult(first, 'cancel', actions)
     expect(cancelled).toBeNull()
     expect(await store.all()).toEqual(before)
@@ -95,6 +142,23 @@ describe('菜单导入流程', () => {
     expect(await nextImportResult(cancelled, file, actions)).toEqual(first)
     expect(actions.onPreviewBackup).toHaveBeenCalledTimes(2)
     expect(actions.onImportBackup).not.toHaveBeenCalled()
+    expect(storage.setItem).not.toHaveBeenCalled()
+  })
+
+  it('片段保存失败时菜单仍报告记录导入成功，失败只标在片段上', async () => {
+    const store = new MemoryStore()
+    const file = { text: async () => JSON.stringify({ version: 1, entries: [existing], snippets }) }
+    const storage = {
+      getItem: () => null,
+      setItem: vi.fn(() => { throw new Error('配额超限') }),
+    }
+    const actions = storageCallbacks(store, storage)
+    const first = await nextImportResult(null, file, actions)
+    expect(await nextImportResult(first, 'confirm', actions)).toEqual({
+      kind: 'ok', summary: { added: 1, updated: 0, skipped: 0, snippets: { status: 'failed' } },
+    })
+    expect(await store.all()).toEqual([existing])
+    expect(storage.setItem).toHaveBeenCalledTimes(1)
   })
 
   it('确认传递同一个已解析对象，不再读取文件或解析', async () => {

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { Entry } from '../domain/types'
-import type { ImportSummary } from '../domain/import'
 import { toJSON, toMarkdown } from '../domain/export'
+import type { BackupImportSummary } from '../state/importBackup'
 import type { UseEntries } from '../state/useEntries'
 import { BackupImportPreview } from './BackupImportPreview'
 import { CaptureNotificationSetting } from './CaptureNotificationSetting'
@@ -26,7 +26,7 @@ interface MenuSheetProps {
 
 type ImportResult =
   | { kind: 'preview'; preview: Awaited<ReturnType<UseEntries['previewBackup']>> }
-  | { kind: 'ok'; summary: ImportSummary }
+  | { kind: 'ok'; summary: BackupImportSummary }
   | { kind: 'error'; message: string }
 
 type ImportAction = Pick<File, 'text'> | 'cancel' | 'confirm'
@@ -221,13 +221,13 @@ export function MenuSheet({
 
           <button
             onClick={() => {
-              downloadFile(`worklog-${minuteStamp()}.json`, toJSON(entries), 'application/json')
+              downloadFile(`worklog-${minuteStamp()}.json`, toJSON(entries, snippets), 'application/json')
               onClose()
             }}
             className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
           >
             导出 JSON 备份
-            <span className="text-[12px] text-[#5d5d64]">完整数据 · 精确到分钟</span>
+            <span className="text-[12px] text-[#5d5d64]">记录 · 常用片段</span>
           </button>
 
           <div className="rounded-xl border border-[#232326] p-3">
@@ -269,6 +269,13 @@ export function MenuSheet({
               <p role="status" data-testid="import-result" className="mt-2 rounded-lg bg-[#14201a] px-3 py-2 text-[13px] text-[#7ee2a8]">
                 导入完成 · 新增 {importResult.summary.added} 条 · 更新 {importResult.summary.updated} 条 · 跳过{' '}
                 {importResult.summary.skipped} 条
+                {importResult.summary.snippets?.status === 'failed' ? (
+                  <span className="block text-[#e8b4b4]">常用片段保存失败，本机片段未变</span>
+                ) : importResult.summary.snippets && (
+                  <span className="block">
+                    片段新增 {importResult.summary.snippets.added} 条 · 更新 {importResult.summary.snippets.updated} 条
+                  </span>
+                )}
               </p>
             )}
             {importResult?.kind === 'error' && (

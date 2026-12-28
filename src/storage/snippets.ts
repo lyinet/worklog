@@ -1,4 +1,4 @@
-import { parseSnippets, serializeSnippets, type Snippet } from '../domain/snippets'
+import { serializeSnippets, tryParseSnippets, type Snippet } from '../domain/snippets'
 
 export const SNIPPETS_STORAGE_KEY = 'worklog.snippets.v1'
 
@@ -15,13 +15,18 @@ function browserStorage(): SnippetStorage | undefined {
   }
 }
 
-export function loadSnippets(storage: SnippetStorage | undefined = browserStorage()): Snippet[] {
-  if (!storage) return []
+/** 合并前需要区分读取失败和本机确实没有片段，避免覆盖没读到的内容。 */
+export function tryLoadSnippets(storage: SnippetStorage | undefined = browserStorage()): Snippet[] | null {
+  if (!storage) return null
   try {
-    return parseSnippets(storage.getItem(SNIPPETS_STORAGE_KEY))
+    return tryParseSnippets(storage.getItem(SNIPPETS_STORAGE_KEY))
   } catch {
-    return []
+    return null
   }
+}
+
+export function loadSnippets(storage?: SnippetStorage): Snippet[] {
+  return tryLoadSnippets(storage) ?? []
 }
 
 export function saveSnippets(

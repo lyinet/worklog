@@ -24,6 +24,15 @@ export interface EntryDraft {
   createdAt?: number
 }
 
+export interface SnippetDiff {
+  added: number
+  updated: number
+  unchanged: number
+  /** 备份内重复 id、正文冲突或超过容量的片段数。 */
+  skipped: number
+  invalid: number
+}
+
 /** 预览按 id 计数，坏条目和同 id 多出的备份行另计。 */
 export interface BackupDiff {
   /** 本机没有，导入时新增。 */
@@ -42,6 +51,8 @@ export interface BackupDiff {
   skipped: number
   addedSamples: Entry[]
   updatedSamples: { local: Entry; incoming: Entry }[]
+  /** 缺省表示备份没有片段数组，null 表示本机片段读取失败。 */
+  snippets?: SnippetDiff | null
 }
 
 export type DayGroup<T> = {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Entry } from '../domain/types'
 import { createEntry, editEntry, sortNewestFirst, toggleEntryPin } from '../domain/entries'
-import type { ImportSummary, ParsedBackup } from '../domain/import'
+import type { ParsedBackup } from '../domain/import'
 import { renameTagInEntries, type TagRenamePreview } from '../domain/tagManage'
 import {
   commitRemoval,
@@ -38,7 +38,7 @@ export interface UseEntries {
   /** 只读预览，解析或结构错误交给菜单显示。 */
   previewBackup: (text: string) => ReturnType<typeof readBackupPreview>
   /** 确认后合并已校验的备份，写入成功后刷新列表。 */
-  importBackup: (parsed: ParsedBackup) => Promise<ImportSummary>
+  importBackup: (parsed: ParsedBackup) => ReturnType<typeof applyParsedBackup>
   reload: () => Promise<void>
 }
 

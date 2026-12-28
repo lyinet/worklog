@@ -28,9 +28,50 @@ describe('parseBackup', () => {
     const unpinned = entry({ id: 'c', pinned: false })
     const json = toJSON([legacy, pinned, unpinned])
     expect(JSON.parse(json)).toMatchObject({ version: 1, entries: [legacy, pinned, unpinned] })
+    expect(JSON.parse(json)).not.toHaveProperty('snippets')
     expect(parseBackup(json, now)).toStrictEqual({
       entries: [legacy, pinned, entry({ id: 'c' })],
       invalid: 0,
+    })
+  })
+
+  it('版本 1 只导出片段的五个存储字段，记录和片段都可还原', () => {
+    const entries = [entry({ id: 'a' })]
+    const snippet = { id: 'a', label: '站会', body: '进度\n#项目', createdAt: 1, updatedAt: 2 }
+    const withExtra = { ...snippet, extra: '仅本机' }
+    const json = toJSON(entries, [withExtra])
+    expect(JSON.parse(json)).toEqual({
+      version: 1, exportedAt: expect.any(String), entries, snippets: [snippet],
+    })
+    expect(parseBackup(json, now)).toStrictEqual({
+      entries, invalid: 0, snippets: [snippet], snippetsInvalid: 0,
+    })
+  })
+
+  it('空片段数组保留，非数组按无片段处理', () => {
+    const json = toJSON([], [])
+    expect(JSON.parse(json)).toStrictEqual({ version: 1, exportedAt: expect.any(String), entries: [], snippets: [] })
+    expect(parseBackup(json)).toStrictEqual({
+      entries: [], invalid: 0, snippets: [], snippetsInvalid: 0,
+    })
+    const entries = [entry({ id: 'a' })]
+    for (const snippets of [null, true, '[]', {}]) {
+      expect(parseBackup(JSON.stringify({ version: 1, entries, snippets }), now))
+        .toStrictEqual({ entries, invalid: 0 })
+    }
+  })
+
+  it('按本机规则规范化片段，非法片段与非法记录分开统计', () => {
+    const good = { id: 'a', label: '', body: '  进度\n#项目  ', createdAt: 0, updatedAt: 1 }
+    const bad = [
+      null, { ...good, id: '' }, { ...good, id: 1 }, { ...good, label: null },
+      { ...good, body: 3 }, { ...good, body: '  ' }, { ...good, body: '字'.repeat(501) },
+      { ...good, createdAt: '1' }, { ...good, updatedAt: null },
+    ]
+    const json = JSON.stringify({ version: 1, entries: [null], snippets: [...bad, good] })
+    expect(parseBackup(json)).toStrictEqual({
+      entries: [], invalid: 1, snippetsInvalid: bad.length,
+      snippets: [{ ...good, label: '进度', body: '进度\n#项目' }],
     })
   })
 
