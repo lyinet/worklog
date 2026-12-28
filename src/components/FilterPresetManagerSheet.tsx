@@ -5,6 +5,7 @@ import type {
   FilterPresetMoveDirection,
   FilterPresetMutationResult,
 } from '../domain/filterPresets'
+import { filterFilterPresets, normalizeFilterPresetQuery } from '../domain/filterPresets'
 
 export interface FilterPresetManagerSheetProps {
   presets: readonly FilterPreset[]
@@ -29,11 +30,16 @@ export function FilterPresetManagerSheet({
   initialRenamingId,
 }: FilterPresetManagerSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const queryInput = useRef<HTMLInputElement>(null)
   const initialRename = presets.find((item) => item.id === initialRenamingId)
   const initialRenameState = initialRename ? { id: initialRename.id, name: initialRename.name } : null
   const renamingRef = useRef<RenameState | null>(initialRenameState)
   const [renaming, setRenaming] = useState<RenameState | null>(initialRenameState)
   const [error, setError] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const normalizedQuery = normalizeFilterPresetQuery(query)
+  const visiblePresets = filterFilterPresets(presets, query)
+  const hasQuery = presets.length > 0 && normalizedQuery !== ''
 
   useEffect(() => {
     const panel = dialog.current
@@ -48,6 +54,11 @@ export function FilterPresetManagerSheet({
     renamingRef.current = null
     setRenaming(null)
     setError(null)
+  }
+
+  function clearQuery() {
+    setQuery('')
+    queryInput.current?.focus()
   }
 
   function beginRename(preset: FilterPreset) {
@@ -79,6 +90,7 @@ export function FilterPresetManagerSheet({
   }
 
   function move(id: string, direction: FilterPresetMoveDirection) {
+    if (hasQuery) return
     const result = onMove(id, direction)
     setError(result.ok ? null : presetErrorMessage(result.error))
   }
@@ -110,19 +122,63 @@ export function FilterPresetManagerSheet({
         <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-[#2f2f34]" />
         <div className="mb-3 flex items-center justify-between px-1">
           <h2 id="filter-preset-manager-title" className="text-[15px] font-semibold text-[#f2f2f4]">常用筛选</h2>
-          <span className="text-[13px] text-[#a1a1a8]">共 {presets.length} 个</span>
+          <span aria-live="polite" className="text-[13px] text-[#a1a1a8]">
+            {hasQuery ? `匹配 ${visiblePresets.length} / ${presets.length} 个常用筛选` : `共 ${presets.length} 个`}
+          </span>
         </div>
 
         {error && <p role="alert" className="mb-3 rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">{error}</p>}
+
+        {presets.length > 0 && (
+          <div className="relative mt-3">
+            <input
+              ref={queryInput}
+              type="text"
+              aria-label="查找筛选"
+              value={query}
+              placeholder="查找筛选"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              onChange={(event) => setQuery(event.target.value)}
+              className="w-full rounded-xl border border-[#2f2f34] bg-[#1b1b1f] py-2.5 pr-16 pl-3 text-[16px] text-[#f2f2f4] outline-none placeholder:text-[#8b8b90] focus:border-[#7ee2a8]"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="清除查找"
+                onClick={clearQuery}
+                className="absolute inset-y-0 right-1 px-2 text-[13px] text-[#c9c9ce]"
+              >
+                清除
+              </button>
+            )}
+          </div>
+        )}
+        {hasQuery && (
+          <p className="mt-2 px-1 text-[13px] text-[#a1a1a8]">查找时不能调整顺序，清除查找后可上移或下移</p>
+        )}
 
         {presets.length === 0 ? (
           <div className="py-10 text-center">
             <p className="text-[15px]">还没有常用筛选</p>
             <p className="mt-1 text-[13px] text-[#a1a1a8]">保存当前筛选后，可以在这里调整顺序</p>
           </div>
+        ) : visiblePresets.length === 0 ? (
+          <div className="mt-3 rounded-xl border border-[#232326] py-10 text-center">
+            <p className="text-[15px]">没有匹配的常用筛选</p>
+            <button
+              type="button"
+              onClick={clearQuery}
+              className="mt-3 rounded-lg bg-[#1b1b1f] px-3 py-2 text-[13px] text-[#c9c9ce]"
+            >
+              清除查找
+            </button>
+          </div>
         ) : (
           <ul className="divide-y divide-[#232326] rounded-xl border border-[#232326]">
-            {presets.map((preset, index) => {
+            {visiblePresets.map((preset) => {
+              const presetIndex = presets.findIndex((item) => item.id === preset.id)
               const currentRename = renaming?.id === preset.id ? renaming : null
               return (
                 <li key={preset.id} role="group" aria-label={`常用筛选：${preset.name}`} className="min-w-0 p-3">
@@ -160,7 +216,7 @@ export function FilterPresetManagerSheet({
                       <div className="mt-2 grid grid-cols-4 gap-2 text-[13px] text-[#c9c9ce]">
                         <button
                           type="button"
-                          disabled={index === 0}
+                          disabled={hasQuery || presetIndex === 0}
                           aria-label={`上移常用筛选：${preset.name}`}
                           onClick={() => move(preset.id, 'up')}
                           className={rowAction}
@@ -169,7 +225,7 @@ export function FilterPresetManagerSheet({
                         </button>
                         <button
                           type="button"
-                          disabled={index === presets.length - 1}
+                          disabled={hasQuery || presetIndex === presets.length - 1}
                           aria-label={`下移常用筛选：${preset.name}`}
                           onClick={() => move(preset.id, 'down')}
                           className={rowAction}

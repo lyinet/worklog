@@ -5,10 +5,12 @@ import {
   areSearchFiltersEqual,
   createFilterPreset,
   deleteFilterPreset,
+  filterFilterPresets,
   isPresetActive,
   mergeFilterPresets,
   moveFilterPreset,
   normalizeFilterPreset,
+  normalizeFilterPresetQuery,
   parseFilterPresets,
   presetToFilters,
   renameFilterPreset,
@@ -28,6 +30,47 @@ function preset(id: string, changes: Partial<SearchFilters> = {}, name = id): Fi
 }
 
 describe('filter presets', () => {
+  it('按名称大小写不敏感地匹配预设，并去掉查询首尾空白', () => {
+    const values = [
+      preset('release', { query: '发布' }, 'WEEKLY REVIEW'),
+      preset('review', { query: '复盘' }, 'weekly plan'),
+      preset('plan', { query: '周报' }, 'Alpha Release'),
+    ]
+    const before = values.map((value) => ({ ...value }))
+
+    expect(normalizeFilterPresetQuery('  WEEKLY  ')).toBe('weekly')
+    const weeklyMatches = filterFilterPresets(values, '  weekly  ')
+    expect(weeklyMatches.map(({ id }) => id)).toEqual(['release', 'review'])
+    expect(weeklyMatches[0]).toBe(values[0])
+    expect(weeklyMatches[1]).toBe(values[1])
+    expect(filterFilterPresets(values, 'WEEKLY').map(({ id }) => id)).toEqual(['release', 'review'])
+    expect(filterFilterPresets(values, 'lease').map(({ id }) => id)).toEqual(['plan'])
+    expect(filterFilterPresets(values, ' 发布 ')).toEqual([])
+    expect(values).toEqual(before)
+  })
+
+  it('空查询返回保持顺序的浅拷贝，且不修改输入', () => {
+    const values = [
+      preset('first', { query: '一' }, '第一项'),
+      preset('second', { query: '二' }, '第二项'),
+    ]
+    const before = [...values]
+    const firstName = values[0]!.name
+    const firstFilter = values[0]!.filter
+
+    const empty = filterFilterPresets(values, '')
+
+    expect(empty).toEqual(values)
+    expect(empty).not.toBe(values)
+    expect(empty[0]).toBe(values[0])
+    expect(empty[1]).toBe(values[1])
+    expect(values).toEqual(before)
+    expect(values[0]!.name).toBe(firstName)
+    expect(values[0]!.filter).toBe(firstFilter)
+    expect(filterFilterPresets(values, '   ')).toEqual(values)
+    expect(filterFilterPresets(values, '不存在')).toEqual([])
+  })
+
   it('按 id、名称和等价筛选去重，并在 20 个上限后跳过', () => {
     const local = [
       preset('same-id', { query: '本机' }, '本机名称'),

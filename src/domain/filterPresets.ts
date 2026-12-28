@@ -38,6 +38,16 @@ export interface FilterPresetMutationOptions {
 export const MAX_FILTER_PRESETS = 20
 export const MAX_FILTER_PRESET_NAME_LENGTH = 24
 
+export function normalizeFilterPresetQuery(query: string): string {
+  return query.trim().toLowerCase()
+}
+
+export function filterFilterPresets(presets: readonly FilterPreset[], query: string): FilterPreset[] {
+  const normalizedQuery = normalizeFilterPresetQuery(query)
+  if (!normalizedQuery) return [...presets]
+  return presets.filter(({ name }) => name.toLowerCase().includes(normalizedQuery))
+}
+
 const DATE_RANGES = new Set<SearchFilters['dateRange']>([
   'all', 'today', 'yesterday', 'recent7', 'lastWeek', 'thisWeek', 'thisMonth', 'lastMonth',
 ])
