@@ -5,7 +5,7 @@ import {
   type FilterPreset,
   type FilterPresetMutationResult,
 } from '../domain/filterPresets'
-import { selectedSearchTags, toggleSearchTag, type SearchFilters } from '../domain/search'
+import { selectedSearchTags, toggleSearchTag, type SearchDateRange, type SearchFilters } from '../domain/search'
 import { formatSearchResultsMarkdown, formatSearchResultsPlainText } from '../domain/summary'
 import type { Entry } from '../domain/types'
 import { useCopyFeedback, type CopyFeedback } from './clipboard'
@@ -19,12 +19,17 @@ const DATE_RANGES = [
   ['thisWeek', '本周'],
   ['thisMonth', '本月'],
   ['lastMonth', '上月'],
+  ['thisYear', '今年'],
 ] as const
 
 const TAG_MATCH_MODES = [
   ['any', '满足任意'],
   ['all', '满足全部'],
 ] as const
+
+export function dateRangeChange(dateRange: SearchDateRange): Partial<SearchFilters> {
+  return { dateRange, dayKey: undefined }
+}
 
 function chipClass(active: boolean): string {
   return `shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] ${
@@ -224,7 +229,7 @@ export function SearchBar({
                 key={range}
                 type="button"
                 aria-pressed={active}
-                onClick={() => onChange({ dateRange: range, dayKey: undefined })}
+                onClick={() => onChange(dateRangeChange(range))}
                 className={chipClass(active)}
               >
                 {label}

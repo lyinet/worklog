@@ -145,6 +145,13 @@ describe('toFilteredMarkdown', () => {
     ])
   })
 
+  it('导出今年的筛选结果时，Markdown 和纯文本都写明今年和命中数', () => {
+    const filters: SearchFilters = { query: '', tag: null, dateRange: 'thisYear' }
+    const description = '筛选：今年 · 共 1 条'
+    expect(toFilteredMarkdown([bug], filters).split('\n')[1]).toBe(description)
+    expect(toFilteredPlainText([bug], filters).split('\n')[0]).toBe(description)
+  })
+
   it('组合筛选说明沿用搜索结果的条件顺序和文字', () => {
     const filters: SearchFilters = {
       query: '调通',

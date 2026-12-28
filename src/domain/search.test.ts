@@ -182,6 +182,21 @@ describe('getSearchDateRangeStart / matchesDateRange', () => {
     }
   })
 
+  it.each([2024, 2026])('今年按本地年初划分，包含年内未来记录，排除次年（%i）', (year) => {
+    const now = new Date(year, 5, 15, 12).getTime()
+    const start = new Date(year, 0, 1).getTime()
+    const end = new Date(year + 1, 0, 1).getTime()
+    expectBoundary('thisYear', now, start)
+    expect(matchesDateRange(entry('end-before', end - 1), 'thisYear', now)).toBe(true)
+    expect(matchesDateRange(entry('end', end), 'thisYear', now)).toBe(false)
+  })
+
+  it('今年包含闰年 2 月 29 日', () => {
+    const now = new Date(2024, 0, 1).getTime()
+    const leapDay = entry('leap', new Date(2024, 1, 29, 12).getTime())
+    expect(matchesDateRange(leapDay, 'thisYear', now)).toBe(true)
+  })
+
   it.each(['all', 'today', 'recent7', 'thisWeek', 'thisMonth'] as const)('%s accepts future entries', (range) => {
     const now = new Date(2026, 4, 6, 12).getTime()
     expect(matchesDateRange(entry('future', new Date(2027, 0, 1).getTime()), range, now)).toBe(true)
@@ -479,6 +494,39 @@ describe('applyFilters', () => {
       .toEqual(['any'])
   })
 
+  it('今年在本地元旦零点切换到新的一年', () => {
+    const midnight = new Date(2025, 0, 1).getTime()
+    const last = entry('last', midnight - 1)
+    const first = entry('first', midnight)
+    const year = { ...EMPTY_FILTERS, dateRange: 'thisYear' as const }
+    expect(applyFilters([last, first], { ...year, now: midnight - 1 })).toEqual([last])
+    expect(applyFilters([last, first], { ...year, now: midnight })).toEqual([first])
+  })
+
+  it('今年与关键词、多标签、置顶、无标签和精确日取交集', () => {
+    const allTags = { ...entry('all', now, '登录联调', ['api', 'bug']), pinned: true }
+    const future = new Date(2026, 11, 20, 10).getTime()
+    const anyTag = { ...entry('any', future, '登录修复', ['bug']), pinned: true }
+    const untagged = { ...entry('untagged', now, '登录记录'), pinned: true }
+    const list = [
+      allTags, anyTag, untagged,
+      { ...allTags, id: 'wrong-query', text: '部署' },
+      { ...allTags, id: 'wrong-tag', tags: ['发布'] },
+      { ...allTags, id: 'unpinned', pinned: false },
+      { ...allTags, id: 'previous-year', createdAt: new Date(2025, 11, 31, 12).getTime() },
+      { ...allTags, id: 'next-year', createdAt: new Date(2027, 2, 1, 12).getTime() },
+    ]
+    const year = {
+      ...filters, dateRange: 'thisYear' as const, now,
+      tags: ['api', 'bug'], tagMatchMode: 'any' as const, pinnedOnly: true,
+    }
+    expect(applyFilters(list, year)).toEqual([allTags, anyTag])
+    expect(applyFilters(list, { ...year, tagMatchMode: 'all' })).toEqual([allTags])
+    expect(applyFilters(list, { ...year, untaggedOnly: true })).toEqual([untagged])
+    expect(applyFilters(list, { ...year, dayKey: '2026-12-20' })).toEqual([anyTag])
+    expect(applyFilters(list, { ...year, dayKey: '2027-03-01' })).toEqual([])
+  })
+
   it('最近 7 天与关键词、标签匹配、置顶、无标签和精确日取交集', () => {
     const start = new Date(2026, 3, 30).getTime()
     const match = { ...entry('match', start + 9 * 60 * 60 * 1000, '登录联调', ['api', 'bug']), pinned: true }
@@ -718,6 +766,7 @@ describe('hasActiveFilters', () => {
     [{ query: '', tag: null, dateRange: 'recent7' }, true],
     [{ query: ' ', tag: null, dateRange: 'thisWeek' }, true],
     [{ query: '', tag: null, dateRange: 'thisMonth' }, true],
+    [{ query: '', tag: null, dateRange: 'thisYear' }, true],
     [{ query: '登录', tag: 'api', dateRange: 'today' }, true],
   ] as const)('%j → %s', (filters, expected) => {
     expect(hasActiveFilters(filters)).toBe(expected)

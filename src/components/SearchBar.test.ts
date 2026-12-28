@@ -2,8 +2,8 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { normalizeFilterPreset, type FilterPreset } from '../domain/filterPresets'
-import { applyFilters, hasActiveFilters, type SearchFilters } from '../domain/search'
-import { handlePresetNameKeyDown, plainSearchCopyLabel, SearchBar, searchCopyLabel } from './SearchBar'
+import { applyFilters, EMPTY_FILTERS, hasActiveFilters, mergeSearchFilters, type SearchFilters } from '../domain/search'
+import { dateRangeChange, handlePresetNameKeyDown, plainSearchCopyLabel, SearchBar, searchCopyLabel } from './SearchBar'
 
 function renderSearchBar(
   filters: SearchFilters,
@@ -46,77 +46,51 @@ function plainCopyButton(html: string) {
   return button!
 }
 
+function expectTimeButtons(html: string, selected?: string) {
+  const group = html.match(/<div role="group" aria-label="按时间筛选"[^>]*>.*?<\/div>/)?.[0] ?? ''
+  expect(group).toContain('grid-cols-3')
+  expect(group).not.toContain('overflow-x-auto')
+  const labels = ['全部', '今天', '昨天', '最近 7 天', '上周', '本周', '本月', '上月', '今年']
+  const buttons = group.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g)
+  expect(Array.from(buttons, ([, pressed, label]) => [label, pressed])).toEqual(
+    labels.map((label) => [label, String(label === selected)]),
+  )
+}
+
 describe('SearchBar', () => {
-  it('时间按钮按全部、今天、昨天、最近 7 天、上周、本周、本月、上月排列', () => {
-    const html = renderSearchBar({ query: '', tag: null, dateRange: 'lastMonth' })
-    const timeGroup = html.match(/<div role="group" aria-label="按时间筛选"[^>]*>.*?<\/div>/)?.[0] ?? ''
-    const group = timeGroup.replace(/^.*?>/, '').replace(/<\/div>$/, '')
-    expect(timeGroup).toContain('grid-cols-3')
-    expect(timeGroup).not.toContain('overflow-x-auto')
-    const buttons = group.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g)
-    expect(Array.from(buttons, ([, pressed, label]) => [label, pressed])).toEqual([
-      ['全部', 'false'],
-      ['今天', 'false'],
-      ['昨天', 'false'],
-      ['最近 7 天', 'false'],
-      ['上周', 'false'],
-      ['本周', 'false'],
-      ['本月', 'false'],
-      ['上月', 'true'],
-    ])
+  it.each([
+    ['yesterday', '昨天'],
+    ['recent7', '最近 7 天'],
+    ['lastMonth', '上月'],
+    ['thisYear', '今年'],
+  ] as const)('九个时间按钮按顺序排列，选择 %s 时仅对应按钮高亮', (dateRange, label) => {
+    const html = renderSearchBar({ query: '', tag: null, dateRange })
+    expectTimeButtons(html, label)
   })
 
-  it('昨天按钮选中时带有 aria-pressed', () => {
-    const html = renderSearchBar({ query: '', tag: null, dateRange: 'yesterday' })
-    const group = html.match(/<div role="group" aria-label="按时间筛选"[^>]*>(.*?)<\/div>/)?.[1] ?? ''
-    const buttons = group.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g)
-    expect(Array.from(buttons, ([, pressed, label]) => [label, pressed])).toEqual([
-      ['全部', 'false'],
-      ['今天', 'false'],
-      ['昨天', 'true'],
-      ['最近 7 天', 'false'],
-      ['上周', 'false'],
-      ['本周', 'false'],
-      ['本月', 'false'],
-      ['上月', 'false'],
-    ])
-  })
-
-  it('最近 7 天按钮选中时只有它带有 aria-pressed', () => {
-    const html = renderSearchBar({ query: '', tag: null, dateRange: 'recent7' })
-    const group = html.match(/<div role="group" aria-label="按时间筛选"[^>]*>(.*?)<\/div>/)?.[1] ?? ''
-    const buttons = group.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g)
-    expect(Array.from(buttons, ([, pressed, label]) => [label, pressed])).toEqual([
-      ['全部', 'false'],
-      ['今天', 'false'],
-      ['昨天', 'false'],
-      ['最近 7 天', 'true'],
-      ['上周', 'false'],
-      ['本周', 'false'],
-      ['本月', 'false'],
-      ['上月', 'false'],
-    ])
-  })
-
-  it('指定精确日时上周不高亮，置顶和无标签仍可选中', () => {
+  it.each(['lastWeek', 'thisYear'] as const)('指定精确日时 %s 不高亮，置顶和无标签仍可选中', (dateRange) => {
     const html = renderSearchBar({
-      query: '', tag: null, dateRange: 'lastWeek', dayKey: '2026-05-03',
+      query: '', tag: null, dateRange, dayKey: '2026-05-03',
       pinnedOnly: true, untaggedOnly: true,
     })
-    const timeGroup = html.match(/<div role="group" aria-label="按时间筛选"[^>]*>.*?<\/div>/)?.[0] ?? ''
-    const buttons = timeGroup.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g)
-    expect(Array.from(buttons, ([, pressed, label]) => [label, pressed])).toEqual([
-      ['全部', 'false'],
-      ['今天', 'false'],
-      ['昨天', 'false'],
-      ['最近 7 天', 'false'],
-      ['上周', 'false'],
-      ['本周', 'false'],
-      ['本月', 'false'],
-      ['上月', 'false'],
-    ])
+    expectTimeButtons(html)
     expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>仅看置顶<\/button>/)
     expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>无标签<\/button>/)
+  })
+
+  it('从精确日切到今年会清除日期，再选全部恢复未筛选状态', () => {
+    const exact = { ...EMPTY_FILTERS, dayKey: '2026-05-03' }
+    const year = mergeSearchFilters(exact, dateRangeChange('thisYear'))
+    const selected = renderSearchBar(year)
+    expectTimeButtons(selected, '今年')
+    expect(selected).not.toContain('清除日期筛选')
+    expect(selected).toContain('aria-label="清空全部筛选"')
+
+    const reset = mergeSearchFilters(year, dateRangeChange('all'))
+    const cleared = renderSearchBar(reset)
+    expectTimeButtons(cleared, '全部')
+    expect(cleared).not.toContain('aria-label="清空全部筛选"')
+    expect(cleared).not.toContain('找到')
   })
 
   it('无标签按钮默认未选中', () => {

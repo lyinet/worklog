@@ -236,6 +236,7 @@ const RANGE_LABELS: Record<Exclude<SearchDateRange, 'all'>, string> = {
   thisWeek: '本周',
   thisMonth: '本月',
   lastMonth: '上月',
+  thisYear: '今年',
 }
 
 export function describeSearchFilters(filters: SearchFilters, count: number): string | null {
