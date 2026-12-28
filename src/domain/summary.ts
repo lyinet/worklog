@@ -1,5 +1,6 @@
 import type { DayGroup, Entry } from './types'
 import { groupByDay } from './grouping'
+import { normalizeTag } from './tags'
 import { dayKey, formatClock, startOfDay } from './time'
 
 export type SummaryPreset = 'thisWeek' | 'lastWeek' | 'recent7' | 'thisMonth'
@@ -7,6 +8,11 @@ export type SummaryPreset = 'thisWeek' | 'lastWeek' | 'recent7' | 'thisMonth'
 export interface SummaryRange {
   start: string
   end: string
+}
+
+export interface SummaryTagOption {
+  tag: string
+  count: number
 }
 
 export interface SummaryTagGroup {
@@ -17,6 +23,7 @@ export interface SummaryTagGroup {
 export interface WorkSummary {
   range: SummaryRange
   rangeLabel: string
+  filterTag: string | null
   total: number
   activeDays: number
   tags: SummaryTagGroup[]
@@ -64,17 +71,50 @@ export function isSummaryRangeValid(range: SummaryRange): boolean {
   return validDay(range.start) && validDay(range.end) && range.start <= range.end
 }
 
-export function createSummary(entries: readonly Entry[], range: SummaryRange): WorkSummary {
+function inRange(entry: Entry, range: SummaryRange): boolean {
+  const key = dayKey(entry.createdAt)
+  return key >= range.start && key <= range.end
+}
+
+function normalizeSummaryTag(raw: string): string {
+  return normalizeTag(raw.replace(/^[\s#]+/, ''))
+}
+
+function summaryTags(entry: Entry): Set<string> {
+  return new Set(entry.tags.map(normalizeSummaryTag).filter(Boolean))
+}
+
+export function collectSummaryTags(entries: readonly Entry[], range: SummaryRange): SummaryTagOption[] {
+  if (!isSummaryRangeValid(range)) return []
+
+  const counts = new Map<string, number>()
+  for (const entry of entries) {
+    if (!inRange(entry, range)) continue
+    for (const tag of summaryTags(entry)) {
+      counts.set(tag, (counts.get(tag) ?? 0) + 1)
+    }
+  }
+  return [...counts]
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
+}
+
+export function createSummary(
+  entries: readonly Entry[],
+  range: SummaryRange,
+  options?: { tag?: string | null },
+): WorkSummary {
   if (!isSummaryRangeValid(range)) throw new Error('请选择有效的日期范围')
 
-  const selected = entries.filter((entry) => {
-    const key = dayKey(entry.createdAt)
-    return key >= range.start && key <= range.end
-  }).sort((first, second) => first.createdAt - second.createdAt)
+  const filterTag = normalizeSummaryTag(options?.tag ?? '') || null
+  const selected: Entry[] = []
   const buckets = new Map<string | null, Entry[]>()
-  for (const entry of selected) {
-    const tags = entry.tags.length ? [...new Set(entry.tags)] : [null]
-    for (const tag of tags) {
+  for (const entry of entries) {
+    if (!inRange(entry, range)) continue
+    const tags = summaryTags(entry)
+    if (filterTag && !tags.has(filterTag)) continue
+    selected.push(entry)
+    for (const tag of tags.size ? tags : [null]) {
       const bucket = buckets.get(tag)
       if (bucket) bucket.push(entry)
       else buckets.set(tag, [entry])
@@ -82,7 +122,7 @@ export function createSummary(entries: readonly Entry[], range: SummaryRange): W
   }
 
   const tags = [...buckets.entries()]
-    .map(([tag, list]) => ({ tag, entries: list }))
+    .map(([tag, list]) => ({ tag, entries: list.sort((a, b) => a.createdAt - b.createdAt) }))
     .sort((first, second) => second.entries.length - first.entries.length
       || (first.tag ?? '未分类').localeCompare(second.tag ?? '未分类'))
   const timeline = groupByDay(selected, new Date(range.end + 'T00:00:00').getTime())
@@ -92,6 +132,7 @@ export function createSummary(entries: readonly Entry[], range: SummaryRange): W
   return {
     range: { ...range },
     rangeLabel: range.start + ' ~ ' + range.end,
+    filterTag,
     total: selected.length,
     activeDays: timeline.length,
     tags,
@@ -103,15 +144,31 @@ export function summaryBody(text: string): string {
   return text.trim() ? text : text + '（无正文）'
 }
 
-function entryBody(entry: Entry): string {
-  return summaryBody(entry.text).replace(/(\r?\n)/g, '$1  ')
+function timedBody(entry: Entry, text = entry.text): string {
+  const body = summaryBody(text).replace(/(\r?\n)/g, '$1  ')
+  return formatClock(entry.createdAt) + ' ' + body
+}
+
+export function dayToMarkdown(group: DayGroup<Entry>): string {
+  const lines = ['# 工作日报 · ' + group.label, '']
+  if (!group.entries.length) lines.push('当天没有记录。')
+  for (const entry of [...group.entries].sort((a, b) => a.createdAt - b.createdAt)) {
+    // 周报沿用原始空白，日报的纯空白条目只显示提示。
+    lines.push('- ' + timedBody(entry, entry.text.trim() ? entry.text : ''))
+  }
+  return lines.join('\n') + '\n'
+}
+
+export function summaryStatsLine(summary: WorkSummary): string {
+  const filter = summary.filterTag ? ' · 筛选 #' + summary.filterTag : ''
+  return `共 ${summary.total} 条记录 · 有记录 ${summary.activeDays} 天${filter}`
 }
 
 export function summaryToMarkdown(summary: WorkSummary): string {
   const lines = [
     '# 工作周报 · ' + summary.rangeLabel,
     '',
-    '共 ' + summary.total + ' 条记录 · 有记录 ' + summary.activeDays + ' 天',
+    summaryStatsLine(summary),
     '',
   ]
 
@@ -123,7 +180,7 @@ export function summaryToMarkdown(summary: WorkSummary): string {
   for (const group of summary.tags) {
     lines.push('## ' + (group.tag === null ? '未分类' : '#' + group.tag), '')
     for (const entry of group.entries) {
-      lines.push('- ' + dayKey(entry.createdAt) + ' ' + formatClock(entry.createdAt) + ' ' + entryBody(entry))
+      lines.push('- ' + dayKey(entry.createdAt) + ' ' + timedBody(entry))
     }
     lines.push('')
   }
@@ -132,7 +189,7 @@ export function summaryToMarkdown(summary: WorkSummary): string {
   for (const day of summary.timeline) {
     lines.push('### ' + day.label, '')
     for (const entry of day.entries) {
-      lines.push('- ' + formatClock(entry.createdAt) + ' ' + entryBody(entry))
+      lines.push('- ' + timedBody(entry))
     }
     lines.push('')
   }

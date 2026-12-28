@@ -1,12 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Entry } from '../domain/types'
 import {
+  collectSummaryTags,
   createSummary,
   isSummaryRangeValid,
   summaryRange,
+  summaryStatsLine,
   summaryToMarkdown,
 } from '../domain/summary'
 import type { SummaryPreset, SummaryRange } from '../domain/summary'
+import { useCopyFeedback } from './clipboard'
 
 interface SummarySheetProps {
   entries: readonly Entry[]
@@ -24,8 +27,25 @@ const PRESETS: { value: SummaryPreset; label: string }[] = [
 export function SummarySheet({ entries, onClose, onDownload }: SummarySheetProps) {
   const [preset, setPreset] = useState<SummaryPreset | 'custom'>('thisWeek')
   const [range, setRange] = useState<SummaryRange>(() => summaryRange('thisWeek'))
-  const valid = isSummaryRangeValid(range)
-  const summary = valid ? createSummary(entries, range) : null
+  const [selectedTag, setSelectedTag] = useState<string | null>(null)
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const activeButton = useRef<HTMLButtonElement>(null)
+  const { copy, feedback } = useCopyFeedback(2000)
+
+  const tags = useMemo(() => collectSummaryTags(entries, range), [entries, range])
+  const filterTag = tags.some(({ tag }) => tag === selectedTag) ? selectedTag : null
+  useEffect(() => {
+    if (selectedTag !== filterTag) setSelectedTag(filterTag)
+    activeButton.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [tags, selectedTag, filterTag])
+
+  const summary = useMemo(
+    () => isSummaryRangeValid(range) ? createSummary(entries, range, { tag: filterTag }) : null,
+    [entries, range, filterTag],
+  )
+  const markdown = useMemo(() => summary ? summaryToMarkdown(summary) : '', [summary])
+  const copied = feedback?.key === markdown ? feedback.ok : null
+  const showPreview = previewOpen && !!summary
 
   return (
     <div
@@ -38,6 +58,7 @@ export function SummarySheet({ entries, onClose, onDownload }: SummarySheetProps
       }}
     >
       <button
+        type="button"
         aria-label="关闭周报"
         onClick={onClose}
         className="absolute inset-0 bg-black/60 backdrop-blur-sm"
@@ -87,26 +108,74 @@ export function SummarySheet({ entries, onClose, onDownload }: SummarySheetProps
           </div>
         )}
 
-        <div aria-live="polite" className="mt-4 rounded-xl border border-[#232326] bg-[#1b1b1f] px-3 py-3 text-[13px] leading-6 text-[#8b8b90]">
+        {tags.length > 0 && (
+          <div role="group" aria-label="按标签筛选" className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto">
+            {[{ tag: null, count: 0 }, ...tags].map(({ tag, count }) => (
+              <button
+                key={tag ?? ''}
+                ref={tag === filterTag ? activeButton : undefined}
+                type="button"
+                aria-pressed={tag === filterTag}
+                onClick={() => setSelectedTag(tag)}
+                className="flex h-9 max-w-full shrink-0 items-center gap-1 rounded-full border border-[#2a2a2e] px-3 text-[13px] text-[#c9c9ce] aria-pressed:border-[#2f4a3c] aria-pressed:bg-[#14201a] aria-pressed:text-[#7ee2a8]"
+              >
+                <span className="truncate">{tag === null ? '全部' : '#' + tag}</span>
+                {tag !== null && <span className="text-[12px] tabular-nums opacity-75">({count})</span>}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div aria-live="polite" className="mt-3 rounded-xl border border-[#232326] bg-[#1b1b1f] px-3 py-3 text-[13px] leading-6 text-[#8b8b90]">
           {summary ? (
             <>
               <p className="break-words tabular-nums text-[#c9c9ce]">{summary.rangeLabel}</p>
-              <p>共 {summary.total} 条记录 · 有记录 {summary.activeDays} 天</p>
-              <p>{summary.total === 0 ? '这段时间没有记录，仍可导出空周报。' : '按标签归组，附每天的时间线。多标签记录会出现在各组。'}</p>
+              <p className="break-words">{summaryStatsLine(summary)}</p>
+              <p>{summary.total === 0 ? '这段时间没有记录，仍可导出空周报。' : '多标签记录会出现在各组，时间线只列一次。'}</p>
             </>
           ) : <p className="text-[#e8b4b4]">请选择有效日期，结束日期不能早于开始日期。</p>}
         </div>
 
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={!summary}
+            aria-live="polite"
+            onClick={() => void copy(markdown)}
+            className={`rounded-xl py-3 text-[14px] font-medium text-[#0b0b0c] disabled:opacity-40 ${
+              copied === false ? 'bg-[#e8b4b4]' : 'bg-[#7ee2a8]'
+            }`}
+          >
+            {copied === null ? '复制 Markdown' : copied ? '已复制' : '复制失败，请重试'}
+          </button>
+          <button
+            type="button"
+            disabled={!summary}
+            onClick={() => onDownload(markdown)}
+            className="rounded-xl border border-[#2f4a3c] bg-[#14201a] py-3 text-[14px] font-medium text-[#7ee2a8] disabled:opacity-40"
+          >
+            下载 Markdown
+          </button>
+        </div>
+
         <button
+          type="button"
           disabled={!summary}
-          onClick={() => {
-            if (summary) onDownload(summaryToMarkdown(summary))
-          }}
-          className="mt-4 w-full rounded-xl border border-[#2f4a3c] bg-[#14201a] py-3 text-[15px] font-medium text-[#7ee2a8] disabled:opacity-40"
+          aria-expanded={showPreview}
+          aria-controls="summary-preview"
+          onClick={() => setPreviewOpen(!previewOpen)}
+          className="my-1 flex w-full items-center justify-between px-1 py-3 text-[14px] text-[#c9c9ce] disabled:opacity-40"
         >
-          下载 Markdown
+          {showPreview ? '收起预览' : '预览 Markdown'}
+          <span aria-hidden="true" className="mr-1 size-2 rotate-45 border-r border-b border-[#8b8b90] in-aria-expanded:rotate-225" />
         </button>
-        <button onClick={onClose} className="mt-2 w-full rounded-xl bg-[#1b1b1f] py-3 text-[15px] text-[#8b8b90]">
+        <pre
+          key={`${summary?.rangeLabel}-${filterTag ?? ''}`}
+          id="summary-preview"
+          hidden={!showPreview}
+          className="mb-3 max-h-56 overflow-auto rounded-xl border border-[#232326] bg-[#0b0b0c] p-3 font-mono text-[12px] leading-5 whitespace-pre-wrap break-words text-[#c9c9ce]"
+        >{showPreview && markdown}</pre>
+        <button type="button" onClick={onClose} className="w-full rounded-xl bg-[#1b1b1f] py-3 text-[15px] text-[#8b8b90]">
           返回菜单
         </button>
       </div>

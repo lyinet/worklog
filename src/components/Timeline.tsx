@@ -1,4 +1,6 @@
+import { dayToMarkdown } from '../domain/summary'
 import type { DayGroup, Entry } from '../domain/types'
+import { useCopyFeedback } from './clipboard'
 import { EntryRow } from './EntryRow'
 
 interface TimelineProps {
@@ -10,6 +12,8 @@ interface TimelineProps {
 }
 
 export function Timeline({ groups, onUpdate, onDelete, onTagClick, onTryRecord }: TimelineProps) {
+  const { copy, feedback } = useCopyFeedback(1800)
+
   if (groups.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -32,14 +36,26 @@ export function Timeline({ groups, onUpdate, onDelete, onTagClick, onTryRecord }
     <div className="space-y-1">
       {groups.map((group) => (
         <section key={group.key}>
-          <h2 className="sticky top-0 z-10 -mx-4 flex items-baseline gap-2 bg-[#0b0b0c]/95 px-4 py-2 backdrop-blur">
-            <span className="text-[13px] font-medium text-[#c9c9ce]">
+          <h2 className="sticky top-0 z-10 -mx-4 flex items-center gap-2 bg-[#0b0b0c]/95 px-4 backdrop-blur">
+            <span className="truncate text-[13px] font-medium text-[#c9c9ce]">
               {group.relative ?? group.label}
             </span>
-            {group.relative && <span className="text-[12px] text-[#4a4a50]">{group.label}</span>}
-            <span className="ml-auto text-[12px] tabular-nums text-[#4a4a50]">
+            {group.relative && <span className="truncate text-[12px] text-[#4a4a50]">{group.label}</span>}
+            <span className="ml-auto shrink-0 text-[12px] tabular-nums text-[#6b6b72]">
               {group.entries.length} 条
             </span>
+            <button
+              type="button"
+              aria-label={`复制 ${group.label} 的记录`}
+              onClick={() => void copy(dayToMarkdown(group), group.key)}
+              className="-mr-2 h-9 shrink-0 rounded-lg px-2 text-[12px] text-[#7ee2a8] active:bg-[#14201a]"
+            >
+              <span aria-live="polite">
+                {feedback?.key !== group.key ? '复制' : feedback.ok ? '已复制' : (
+                  <span className="text-[#e8b4b4]">复制失败</span>
+                )}
+              </span>
+            </button>
           </h2>
           <div className="divide-y divide-[#17171a]">
             {group.entries.map((entry) => (

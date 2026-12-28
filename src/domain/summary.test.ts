@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import type { Entry } from './types'
-import { createSummary, isSummaryRangeValid, summaryBody, summaryRange, summaryToMarkdown } from './summary'
+import type { DayGroup, Entry } from './types'
+import {
+  collectSummaryTags,
+  createSummary,
+  dayToMarkdown,
+  isSummaryRangeValid,
+  summaryBody,
+  summaryRange,
+  summaryToMarkdown,
+} from './summary'
 import type { SummaryPreset } from './summary'
 
 function entry(id: string, date: string, tags: string[] = [], text = id): Entry {
@@ -11,7 +19,93 @@ function entry(id: string, date: string, tags: string[] = [], text = id): Entry 
 const RANGE = { start: '2026-11-10', end: '2026-11-16' }
 const NOW = new Date(2026, 10, 18, 12).getTime()
 
+describe('collectSummaryTags', () => {
+  it('只统计范围内的标签，每条记录去重，按条数降序、同数按名称排序', () => {
+    const entries = [
+      entry('before', '2026-11-09T23:59:59.999', ['b']),
+      entry('start', '2026-11-10T00:00:00', ['开发', 'b', 'b', 'B']),
+      entry('plain', '2026-11-13T10:00:00'),
+      entry('end', '2026-11-16T23:59:59.999', ['a', '开发']),
+      entry('after', '2026-11-17T00:00:00', ['其他']),
+    ]
+    expect(collectSummaryTags(entries, RANGE)).toEqual([
+      { tag: '开发', count: 2 },
+      { tag: 'a', count: 1 },
+      { tag: 'b', count: 1 },
+    ])
+  })
+
+  it('日期无效或倒置时没有选项', () => {
+    const entries = [entry('a', '2026-11-14T09:00:00', ['开发'])]
+    expect(collectSummaryTags(entries, { ...RANGE, start: '2026-02-30' })).toEqual([])
+    expect(collectSummaryTags(entries, { start: RANGE.end, end: RANGE.start })).toEqual([])
+  })
+})
+
 describe('createSummary', () => {
+  it('同条记录中的大小写变体只统计一次、归入同一组，保留正文原文', () => {
+    const entries = [entry('a', '2026-11-14T10:00:00', ['API', 'api'], '调通 #API')]
+    expect(collectSummaryTags(entries, RANGE)).toEqual([{ tag: 'api', count: 1 }])
+    const summary = createSummary(entries, RANGE)
+    expect(summary.tags).toEqual([{ tag: 'api', entries }])
+    expect(summaryToMarkdown(summary)).toContain('## #api\n\n- 2026-11-14 10:00 调通 #API\n')
+  })
+
+  it('统计、筛选和分组都忽略前导井号和空标签', () => {
+    const entries = [
+      entry('a', '2026-11-14T10:00:00', ['#API']),
+      entry('b', '2026-11-14T11:00:00', ['  ###API  ', 'api', '  ', '#']),
+    ]
+    expect(collectSummaryTags(entries, RANGE)).toEqual([{ tag: 'api', count: 2 }])
+    const summary = createSummary(entries, RANGE, { tag: '  ###API  ' })
+    expect(summary.filterTag).toBe('api')
+    expect(summary.tags).toEqual([{ tag: 'api', entries }])
+    expect(summaryToMarkdown(summary)).not.toContain('## ##')
+  })
+
+  it('归一化后没有有效标签的记录只归入未分类', () => {
+    const entries = [entry('a', '2026-11-14T10:00:00', ['', '  ', '#', ' ### '])]
+    expect(collectSummaryTags(entries, RANGE)).toEqual([])
+    expect(createSummary(entries, RANGE).tags).toEqual([{ tag: null, entries }])
+  })
+
+  it('按归一化的完整标签筛选，单标签和多标签记录都只计一次', () => {
+    const summary = createSummary([
+      entry('single', '2026-11-10T09:00:00', ['api']),
+      entry('multi', '2026-11-11T09:00:00', ['开发', 'api', 'api']),
+      entry('partial', '2026-11-12T09:00:00', ['api-v2']),
+      entry('plain', '2026-11-13T09:00:00', [], '检查 API'),
+      entry('outside', '2026-11-17T00:00:00', ['api']),
+    ], RANGE, { tag: ' #Api ' })
+    expect(summary.filterTag).toBe('api')
+    expect(summary.total).toBe(2)
+    expect(summary.activeDays).toBe(2)
+    expect(summary.timeline.flatMap((day) => day.entries.map((item) => item.id))).toEqual(['single', 'multi'])
+    expect(summary.tags.map((group) => group.tag)).toEqual(['api', '开发'])
+  })
+
+  it('没有匹配记录时保留筛选条件', () => {
+    const summary = createSummary([entry('a', '2026-11-14T10:00:00', ['开发'])], RANGE, { tag: '设计' })
+    expect(summary).toMatchObject({ filterTag: '设计', total: 0, activeDays: 0, tags: [], timeline: [] })
+  })
+
+  it.each(['   ', '#', ' ### '])('只有空白或井号的筛选条件 %j 视为未筛选', (tag) => {
+    const entries = [entry('a', '2026-11-14T09:00:00', ['开发']), entry('b', '2026-11-14T10:00:00')]
+    const summary = createSummary(entries, RANGE, { tag })
+    expect(summary.filterTag).toBeNull()
+    expect(summary.total).toBe(2)
+  })
+
+  it('未传选项、空标签和 null 均保留全部记录', () => {
+    const entries = [entry('a', '2026-11-14T09:00:00', ['开发']), entry('b', '2026-11-14T10:00:00')]
+    const all = createSummary(entries, RANGE)
+    expect(all.filterTag).toBeNull()
+    expect(all.total).toBe(2)
+    for (const tag of [undefined, null, '']) {
+      expect(createSummary(entries, RANGE, { tag })).toEqual(all)
+    }
+  })
+
   it('含开始和结束当天，排除相邻范围外的记录', () => {
     const summary = createSummary([
       entry('before', '2026-11-09T23:59:59.999'),
@@ -169,6 +263,23 @@ describe('日期校验', () => {
 })
 
 describe('summaryToMarkdown', () => {
+  it('筛选结果为空时同时显示筛选标签和空记录提示', () => {
+    const entries = [entry('a', '2026-11-14T10:00:00', ['开发'])]
+    expect(summaryToMarkdown(createSummary(entries, RANGE, { tag: '设计' }))).toBe([
+      '# 工作周报 · 2026-11-10 ~ 2026-11-16', '',
+      '共 0 条记录 · 有记录 0 天 · 筛选 #设计', '',
+      '这段时间没有记录。', '',
+    ].join('\n'))
+  })
+
+  it('仅筛选时在统计行追加标签', () => {
+    const entries = [entry('a', '2026-11-14T09:05:00', ['开发'], '完成周报 #开发')]
+    const all = summaryToMarkdown(createSummary(entries, RANGE))
+    const filtered = summaryToMarkdown(createSummary(entries, RANGE, { tag: '#开发' }))
+    expect(all).not.toContain('筛选')
+    expect(filtered).toBe(all.replace('有记录 1 天', '有记录 1 天 · 筛选 #开发'))
+  })
+
   it('生成中文标题、概览、标签小节和每天的时间线', () => {
     const summary = createSummary([
       entry('a', '2026-11-14T09:05:00', ['开发'], '完成周报导出 #开发'),
@@ -199,6 +310,58 @@ describe('summaryToMarkdown', () => {
     ], RANGE))
     expect(markdown).toContain('- 2026-11-14 10:00 #开发')
     expect(markdown).toContain('- 2026-11-14 11:00 检查构建\n  补充测试')
+  })
+})
+
+describe('dayToMarkdown', () => {
+  const day: DayGroup<Entry> = { key: '2026-11-14', label: '11月14日 周六', relative: '今天', entries: [] }
+
+  it('同一时间戳的记录保持输入顺序', () => {
+    const entries = [
+      entry('b', '2026-11-14T10:15:20'),
+      entry('early', '2026-11-14T08:00:00'),
+      entry('a', '2026-11-14T10:15:20'),
+    ]
+    expect(dayToMarkdown({ ...day, entries })).toBe(
+      '# 工作日报 · 11月14日 周六\n\n- 08:00 early\n- 10:15 b\n- 10:15 a\n',
+    )
+  })
+
+  it('保留 CRLF 和 Markdown 标记，每个续行只添加两格缩进', () => {
+    const text = '*完成* _联调_\r\n检查 `api_v2`\r\n[变更记录](https://example.com/change_log)'
+    const entries = [entry('a', '2026-11-14T10:00:00', [], text)]
+    expect(dayToMarkdown({ ...day, entries })).toBe(
+      '# 工作日报 · 11月14日 周六\n\n- 10:00 *完成* _联调_\r\n  检查 `api_v2`\r\n  [变更记录](https://example.com/change_log)\n',
+    )
+  })
+
+  it('按时间升序输出，使用完整日期标题，不改变原顺序', () => {
+    const entries = [
+      entry('晚', '2026-11-14T18:30:00'),
+      entry('早', '2026-11-14T08:05:00'),
+      entry('中', '2026-11-14T12:00:00'),
+    ]
+    expect(dayToMarkdown({ ...day, entries })).toBe(
+      '# 工作日报 · 11月14日 周六\n\n- 08:05 早\n- 12:00 中\n- 18:30 晚\n',
+    )
+    expect(entries.map((item) => item.id)).toEqual(['晚', '早', '中'])
+  })
+
+  it('保留特殊字符、中文标签和标点，续行缩进两格', () => {
+    const text = '核对 #上线/支付，金额 < 100 & 状态！\r\n检查 [v2] *结果*\n发版。'
+    const entries = [entry('a', '2026-11-14T10:00:00', ['上线/支付'], text)]
+    expect(dayToMarkdown({ ...day, entries })).toBe(
+      '# 工作日报 · 11月14日 周六\n\n- 10:00 核对 #上线/支付，金额 < 100 & 状态！\r\n  检查 [v2] *结果*\n  发版。\n',
+    )
+  })
+
+  it.each(['', ' \t\n '])('空白正文 %j 显示提示', (text) => {
+    const entries = [entry('blank', '2026-11-14T09:05:00', [], text)]
+    expect(dayToMarkdown({ ...day, entries })).toBe('# 工作日报 · 11月14日 周六\n\n- 09:05 （无正文）\n')
+  })
+
+  it('空记录天显示说明', () => {
+    expect(dayToMarkdown(day)).toBe('# 工作日报 · 11月14日 周六\n\n当天没有记录。\n')
   })
 })
 
