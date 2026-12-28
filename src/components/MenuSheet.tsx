@@ -1,6 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import type { Entry } from '../domain/types'
 import type { FilterPreset } from '../domain/filterPresets'
+import type { Snippet } from '../domain/snippets'
 import { EMPTY_FILTERS, hasActiveFilters, type SearchFilters } from '../domain/search'
 import { toFilteredMarkdown, toJSON, toMarkdown } from '../domain/export'
 import type { BackupImportSummary } from '../state/importBackup'
@@ -88,6 +89,30 @@ export function minuteStamp(date = new Date()): string {
 
 export function markdownFilename(filtered: boolean, date = new Date()): string {
   return `工作记录-${filtered ? '筛选-' : ''}${minuteStamp(date)}.md`
+}
+
+export function jsonBackupFilename(filtered: boolean, date = new Date()): string {
+  return `worklog-${filtered ? '筛选-' : ''}${minuteStamp(date)}.json`
+}
+
+interface JSONBackupDownloadOptions {
+  entries: readonly Entry[]
+  filtered: readonly Entry[]
+  snippets: readonly Snippet[]
+  filterPresets: readonly FilterPreset[]
+  date?: Date
+}
+
+export function jsonBackupDownload(
+  filteredOnly: boolean,
+  { entries, filtered, snippets, filterPresets, date = new Date() }: JSONBackupDownloadOptions,
+): { filename: string; content: string } {
+  return {
+    filename: jsonBackupFilename(filteredOnly, date),
+    content: filteredOnly
+      ? toJSON(filtered)
+      : toJSON(entries, snippets, filterPresets),
+  }
 }
 
 export function clearConfirmationText(count: number): string {
@@ -187,6 +212,17 @@ export function MenuSheet({
   function downloadMarkdown(filteredOnly: boolean) {
     const content = filteredOnly ? toFilteredMarkdown(filtered, filters) : toMarkdown(entries)
     downloadFile(markdownFilename(filteredOnly), content, 'text/markdown')
+    onClose()
+  }
+
+  function downloadJSON(filteredOnly: boolean) {
+    const { filename, content } = jsonBackupDownload(filteredOnly, {
+      entries,
+      filtered,
+      snippets,
+      filterPresets,
+    })
+    downloadFile(filename, content, 'application/json')
     onClose()
   }
 
@@ -305,16 +341,40 @@ export function MenuSheet({
             <span className="text-[12px] text-[#5d5d64]">选范围 · 按标签汇总</span>
           </button>
 
-          <button
-            onClick={() => {
-              downloadFile(`worklog-${minuteStamp()}.json`, toJSON(entries, snippets, filterPresets), 'application/json')
-              onClose()
-            }}
-            className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
-          >
-            导出 JSON 备份
-            <span className="text-[12px] text-[#5d5d64]">记录 · 常用片段 · 常用筛选</span>
-          </button>
+          {hasFilter ? (
+            <>
+              <p className="px-1 pt-1 text-[13px] text-[#a1a1a8]">导出 JSON 备份</p>
+              <button
+                type="button"
+                disabled={!filtered.length}
+                aria-label={filtered.length
+                  ? `导出当前筛选结果的 JSON 备份，共 ${filtered.length} 条`
+                  : '当前筛选没有匹配记录，无法导出 JSON 备份'}
+                onClick={() => downloadJSON(true)}
+                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                当前筛选结果（{filtered.length} 条）
+                <span className="text-[12px] text-[#5d5d64]">仅记录，不含常用片段和筛选</span>
+              </button>
+              <button
+                type="button"
+                aria-label="导出全部记录的 JSON 备份"
+                onClick={() => downloadJSON(false)}
+                className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+              >
+                全部记录
+                <span className="text-[12px] text-[#5d5d64]">记录 · 常用片段 · 常用筛选</span>
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={() => downloadJSON(false)}
+              className="flex w-full items-center justify-between rounded-xl border border-[#232326] px-3 py-3 text-[15px] text-[#e6e6e8]"
+            >
+              导出 JSON 备份
+              <span className="text-[12px] text-[#5d5d64]">记录 · 常用片段 · 常用筛选</span>
+            </button>
+          )}
 
           <div ref={importSection} className="rounded-xl border border-[#232326] p-3">
             <div className="flex items-center justify-between gap-2">

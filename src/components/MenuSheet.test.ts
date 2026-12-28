@@ -1,9 +1,16 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
+import { toJSON } from '../domain/export'
 import { EMPTY_FILTERS } from '../domain/search'
 import type { Entry } from '../domain/types'
-import { clearConfirmationText, markdownFilename, MenuSheet } from './MenuSheet'
+import {
+  clearConfirmationText,
+  jsonBackupDownload,
+  jsonBackupFilename,
+  markdownFilename,
+  MenuSheet,
+} from './MenuSheet'
 
 function renderMenu(filters = EMPTY_FILTERS, filtered: readonly Entry[] = [], entries: readonly Entry[] = []) {
   return renderToStaticMarkup(createElement(MenuSheet, {
@@ -50,6 +57,13 @@ it('无筛选时只显示全部记录的 Markdown 导出按钮', () => {
   expect(html).not.toContain('>全部记录<')
 })
 
+it('无筛选时 JSON 备份保持全部内容的单个按钮', () => {
+  const html = renderMenu()
+  expect(html).toContain('>导出 JSON 备份<span')
+  expect(html).toContain('记录 · 常用片段 · 常用筛选')
+  expect(html).not.toContain('导出当前筛选结果的 JSON 备份')
+})
+
 it('有筛选时先显示当前筛选结果和全部记录', () => {
   const html = renderMenu({ ...EMPTY_FILTERS, query: '项目' }, [{
     id: '1', text: '项目', tags: [], createdAt: 0, updatedAt: 0,
@@ -65,6 +79,8 @@ it('仅看置顶等非关键词筛选也显示两个导出选项', () => {
   }])
   expect(html).toContain('当前筛选结果（1 条）')
   expect(html).toContain('>全部记录<span')
+  expect(html).toContain('导出当前筛选结果的 JSON 备份，共 1 条')
+  expect(html).toContain('导出全部记录的 JSON 备份')
 })
 
 it('筛选结果为零时禁用当前筛选结果导出', () => {
@@ -76,8 +92,60 @@ it('筛选结果为零时禁用当前筛选结果导出', () => {
   expect(allButton).not.toContain('disabled=""')
 })
 
+it('有筛选时 JSON 备份提供当前结果和全部记录两个选项', () => {
+  const html = renderMenu({ ...EMPTY_FILTERS, query: '项目' }, [
+    { id: '1', text: '项目', tags: [], createdAt: 0, updatedAt: 0 },
+  ])
+  expect(html).toContain('>导出 JSON 备份</p>')
+  expect(html).toContain('导出当前筛选结果的 JSON 备份，共 1 条')
+  expect(html).toContain('当前筛选结果（1 条）')
+  expect(html).toContain('仅记录，不含常用片段和筛选')
+  expect(html).toContain('导出全部记录的 JSON 备份')
+  expect(html).toContain('记录 · 常用片段 · 常用筛选')
+})
+
+it('筛选 JSON 备份为零条时禁用当前结果并保留全部记录选项', () => {
+  const html = renderMenu({ ...EMPTY_FILTERS, query: '未命中' })
+  expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="当前筛选没有匹配记录，无法导出 JSON 备份"/)
+  const allJsonButton = html.match(/<button[^>]*aria-label="导出全部记录的 JSON 备份"[\s\S]*?<\/button>/)?.[0]
+  expect(allJsonButton).toBeDefined()
+  expect(allJsonButton).not.toContain('disabled=""')
+})
+
 it('Markdown 文件名按筛选状态区分并沿用本地分钟时间戳', () => {
   const date = new Date(2026, 0, 2, 3, 4)
   expect(markdownFilename(false, date)).toBe('工作记录-20260102-0304.md')
   expect(markdownFilename(true, date)).toBe('工作记录-筛选-20260102-0304.md')
+})
+
+it('JSON 文件名按筛选状态区分并沿用本地分钟时间戳', () => {
+  const date = new Date(2026, 0, 2, 3, 4)
+  expect(jsonBackupFilename(false, date)).toBe('worklog-20260102-0304.json')
+  expect(jsonBackupFilename(true, date)).toBe('worklog-筛选-20260102-0304.json')
+})
+
+it('JSON 下载纯函数按选择返回对应内容和文件名', () => {
+  const date = new Date(2026, 0, 2, 3, 4)
+  const entries: Entry[] = [
+    { id: 'all-1', text: '全部一', tags: [], createdAt: 1, updatedAt: 1 },
+    { id: 'all-2', text: '筛选二', tags: ['api'], createdAt: 2, updatedAt: 2 },
+  ]
+  const filtered = entries.slice(1)
+  const snippets = [{ id: 's', label: '片段', body: '常用片段', createdAt: 1, updatedAt: 1 }]
+  const filterPresets = [{ id: 'p', name: '接口', filter: { ...EMPTY_FILTERS, query: 'api' } }]
+
+  vi.useFakeTimers({ now: date })
+  try {
+    const all = jsonBackupDownload(false, { entries, filtered, snippets, filterPresets, date })
+    expect(all.filename).toBe('worklog-20260102-0304.json')
+    expect(all.content).toBe(toJSON(entries, snippets, filterPresets))
+
+    const selected = jsonBackupDownload(true, { entries, filtered, snippets, filterPresets, date })
+    expect(selected.filename).toBe('worklog-筛选-20260102-0304.json')
+    expect(selected.content).toBe(toJSON(filtered))
+    expect(JSON.parse(selected.content)).not.toHaveProperty('snippets')
+    expect(JSON.parse(selected.content)).not.toHaveProperty('filterPresets')
+  } finally {
+    vi.useRealTimers()
+  }
 })

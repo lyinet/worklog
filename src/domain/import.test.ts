@@ -23,6 +23,30 @@ function backup(entries: unknown[], version: unknown = 1): string {
 }
 
 describe('parseBackup', () => {
+  it('筛选 JSON 备份只保留记录且可按 version 1 解析', () => {
+    const selected = [
+      entry({
+        id: 'selected',
+        text: '第一行\n第二行 #项目',
+        tags: ['项目', 'api'],
+        pinned: true,
+      }),
+    ]
+    const parsedJson = JSON.parse(toJSON(selected))
+
+    expect(parsedJson).toEqual({
+      version: 1,
+      exportedAt: expect.any(String),
+      entries: selected,
+    })
+    expect(parsedJson).not.toHaveProperty('snippets')
+    expect(parsedJson).not.toHaveProperty('filterPresets')
+    expect(parseBackup(JSON.stringify(parsedJson), now)).toEqual({
+      entries: selected,
+      invalid: 0,
+    })
+  })
+
   it('导出常用筛选时只保留规范化字段，不传时省略字段', () => {
     const preset: FilterPreset = normalizeFilterPreset({
       id: 'p',
