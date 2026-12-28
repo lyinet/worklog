@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'vitest'
+import {
+  MAX_FILTER_PRESETS,
+  areSearchFiltersEqual,
+  createFilterPreset,
+  deleteFilterPreset,
+  isPresetActive,
+  moveFilterPreset,
+  normalizeFilterPreset,
+  parseFilterPresets,
+  presetToFilters,
+  renameFilterPreset,
+  syncFilterPresetsOnTagRename,
+  tryParseFilterPresets,
+  type FilterPreset,
+} from './filterPresets'
+import { EMPTY_FILTERS, type SearchFilters } from './search'
+
+function filter(changes: Partial<SearchFilters> = {}): SearchFilters {
+  return { ...EMPTY_FILTERS, ...changes }
+}
+
+function preset(id: string, changes: Partial<SearchFilters> = {}, name = id): FilterPreset {
+  return normalizeFilterPreset({ id, name, filter: filter(changes) })
+}
+
+describe('filter presets', () => {
+  it('规范化名称、查询、标签、布尔值和日期字段', () => {
+    const value = normalizeFilterPreset({
+      id: 'a',
+      name: `  ${'很长的名称'.repeat(8)}  `,
+      filter: {
+        query: '  联调  ',
+        tag: '旧镜像',
+        tags: [' 发布 ', '', '测试', '发布'],
+        tagMatchMode: 'all',
+        dateRange: 'bad' as SearchFilters['dateRange'],
+        dayKey: '2026-02-31',
+        pinnedOnly: false,
+        untaggedOnly: false,
+      },
+    })
+    expect(value.name.length).toBe(24)
+    expect(value.filter).toEqual({
+      query: '联调',
+      tag: '发布',
+      tags: ['发布', '测试'],
+      tagMatchMode: 'all',
+      dateRange: 'all',
+      dayKey: '2026-02-31',
+    })
+    expect(normalizeFilterPreset({
+      id: 'b',
+      name: '无标签',
+      filter: filter({ tags: ['发布'], untaggedOnly: true, tagMatchMode: 'all' }),
+    }).filter).toEqual({
+      query: '', tag: null, tags: [], tagMatchMode: 'any', dateRange: 'all', untaggedOnly: true,
+    })
+  })
+
+  it('创建成功并拒绝空筛选、空名称、重名、重复筛选和超限', () => {
+    const created = createFilterPreset([], '  置顶联调  ', filter({ query: '联调', pinnedOnly: true }), {
+      makeId: () => 'a',
+    })
+    expect(created.ok).toBe(true)
+    expect(created.preset).toMatchObject({ id: 'a', name: '置顶联调' })
+    expect(created.presets).toHaveLength(1)
+    expect(createFilterPreset([], '  ', filter({ query: '联调' })).error).toBe('empty-name')
+    expect(createFilterPreset([], '空', filter()).error).toBe('empty-filter')
+    expect(createFilterPreset([], '空白查询', filter({ query: '   ', dateRange: 'all' })).error).toBe('empty-filter')
+    expect(createFilterPreset(created.presets, ' 置顶联调 ', filter({ query: '其他' })).error)
+      .toBe('duplicate-name')
+    expect(createFilterPreset(created.presets, '其他', filter({ query: '联调', pinnedOnly: true })).error)
+      .toBe('duplicate-filter')
+
+    const full = Array.from({ length: MAX_FILTER_PRESETS }, (_, index) => preset(String(index), { query: String(index) }))
+    expect(createFilterPreset(full, '新预设', filter({ query: '新' })).error).toBe('limit-reached')
+  })
+
+  it('标签顺序不同的筛选视为等价，单标签 all 也回到 any', () => {
+    const left = filter({ tags: ['发布', '测试'], tagMatchMode: 'all' })
+    const right = filter({ tags: ['测试', '发布'], tagMatchMode: 'all' })
+    expect(areSearchFiltersEqual(left, right)).toBe(true)
+    expect(areSearchFiltersEqual(
+      filter({ tags: ['发布'], tagMatchMode: 'all' }),
+      filter({ tags: ['发布'], tagMatchMode: 'any' }),
+    )).toBe(true)
+  })
+
+  it('重命名、删除和移动预设', () => {
+    const values = [preset('a', { query: 'a' }), preset('b', { query: 'b' }), preset('c', { query: 'c' })]
+    const renamed = renameFilterPreset(values, 'b', '  常用  ')
+    expect(renamed.presets[1]?.name).toBe('常用')
+    expect(renameFilterPreset(renamed.presets, 'b', '常用').presets).toEqual(renamed.presets)
+    expect(renameFilterPreset(renamed.presets, 'b', 'a').error).toBe('duplicate-name')
+    expect(renameFilterPreset(values, 'missing', '新').error).toBe('not-found')
+    expect(deleteFilterPreset(values, 'missing').presets).toEqual(values)
+    expect(deleteFilterPreset(values, 'b').presets.map(({ id }) => id)).toEqual(['a', 'c'])
+    expect(moveFilterPreset(values, 'c', 'up').map(({ id }) => id)).toEqual(['a', 'c', 'b'])
+    expect(moveFilterPreset(values, 'a', 'up')).toBe(values)
+    expect(moveFilterPreset(values, 'missing', 'down')).toBe(values)
+  })
+
+  it('标签重命名或合并后同步筛选并去重，未变化时保持引用', () => {
+    const first = preset('first', { tags: ['旧', '保留'], tagMatchMode: 'all' })
+    const duplicateAfterRename = preset('second', { tags: ['新', '保留'], tagMatchMode: 'all' })
+    const unchanged = preset('third', { query: '其他' })
+    const values = [first, duplicateAfterRename, unchanged]
+    const synced = syncFilterPresetsOnTagRename(values, '旧', '新')
+    expect(synced).toHaveLength(2)
+    expect(synced[0]?.filter).toMatchObject({ tags: ['新', '保留'], tag: '新', tagMatchMode: 'all' })
+    expect(synced[1]).toBe(unchanged)
+    expect(syncFilterPresetsOnTagRename(values, '没有', '新')).toBe(values)
+    expect(syncFilterPresetsOnTagRename(values, { error: '失败' })).toBe(values)
+    expect(syncFilterPresetsOnTagRename(values, {
+      kind: 'merge', sourceTag: '旧', targetTag: '新', affectedCount: 0,
+    })).toBe(values)
+
+    const collapsed = [preset('collapsed', { tags: ['旧', '新'], tagMatchMode: 'all' })]
+    const collapsedResult = syncFilterPresetsOnTagRename(collapsed, '旧', '新')
+    expect(collapsedResult[0]?.filter).toMatchObject({ tags: ['新'], tag: '新', tagMatchMode: 'any' })
+  })
+
+  it('判断当前命中的预设并安全解析存储', () => {
+    const saved = preset('a', { query: '联调', tags: ['发布', '测试'], tagMatchMode: 'all', dayKey: 'bad' })
+    expect(isPresetActive(saved, filter({ query: ' 联调 ', tags: ['测试', '发布'], tagMatchMode: 'all', dayKey: 'bad' }))).toBe(true)
+    expect(isPresetActive(
+      preset('flags', { query: 'x', pinnedOnly: true }),
+      filter({ query: 'x', pinnedOnly: false }),
+    )).toBe(false)
+    expect(isPresetActive(
+      preset('flags', { query: 'x' }),
+      filter({ query: 'x', pinnedOnly: false }),
+    )).toBe(true)
+    expect(isPresetActive(
+      preset('date', { query: 'x', dayKey: '2026-02-01' }),
+      filter({ query: 'x', dayKey: '2026-02-02' }),
+    )).toBe(false)
+    const raw = JSON.stringify([
+      saved,
+      { ...saved, id: 'a' },
+      { ...saved, id: 'b', name: '坏筛选', filter: {} },
+      { bad: true },
+    ])
+    expect(parseFilterPresets(raw)).toEqual([saved])
+    expect(tryParseFilterPresets('{bad')).toBeNull()
+    expect(tryParseFilterPresets('{}')).toBeNull()
+    expect(tryParseFilterPresets(null)).toEqual([])
+  })
+
+  it('解析时跳过坏项、重复 id，并截断到上限', () => {
+    const values = Array.from({ length: MAX_FILTER_PRESETS + 2 }, (_, index) => ({
+      id: `id-${index}`,
+      name: `预设${index}`,
+      filter: { query: `查询${index}`, tag: null },
+    }))
+    values.splice(3, 0, { ...values[0]!, id: values[0]!.id })
+    values.push({ id: '', name: '坏 id', filter: { query: 'x', tag: null } })
+    const parsed = parseFilterPresets(JSON.stringify(values))
+    expect(parsed).toHaveLength(MAX_FILTER_PRESETS)
+    expect(new Set(parsed.map(({ id }) => id)).size).toBe(MAX_FILTER_PRESETS)
+    expect(parsed.at(-1)?.id).toBe(`id-${MAX_FILTER_PRESETS - 1}`)
+  })
+
+  it('应用预设返回完整规范化筛选并清掉缺省字段', () => {
+    const result = presetToFilters(normalizeFilterPreset({
+      id: 'all',
+      name: '完整',
+      filter: {
+        query: '  联调 ',
+        tag: '旧',
+        tags: [' 发布 ', '测试'],
+        tagMatchMode: 'all',
+        dateRange: 'thisMonth',
+        dayKey: '2026-02-01',
+        pinnedOnly: true,
+        untaggedOnly: false,
+      },
+    }))
+    expect(result).toEqual({
+      query: '联调',
+      tag: '发布',
+      tags: ['发布', '测试'],
+      tagMatchMode: 'all',
+      dateRange: 'thisMonth',
+      dayKey: '2026-02-01',
+      pinnedOnly: true,
+    })
+  })
+})

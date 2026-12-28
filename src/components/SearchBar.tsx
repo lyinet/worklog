@@ -1,4 +1,10 @@
-import { useMemo, type Ref } from 'react'
+import { useMemo, useState, type Ref } from 'react'
+import {
+  isPresetActive,
+  presetToFilters,
+  type FilterPreset,
+  type FilterPresetMutationResult,
+} from '../domain/filterPresets'
 import { selectedSearchTags, toggleSearchTag, type SearchFilters } from '../domain/search'
 import { formatSearchResultsMarkdown } from '../domain/summary'
 import type { Entry } from '../domain/types'
@@ -28,6 +34,16 @@ function revealTag(button: HTMLButtonElement | null) {
   button?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
+export function handlePresetNameKeyDown(
+  event: { key: string; preventDefault: () => void; stopPropagation: () => void },
+  onCancel: () => void,
+): void {
+  if (event.key !== 'Escape') return
+  event.preventDefault()
+  event.stopPropagation()
+  onCancel()
+}
+
 export function searchCopyLabel(feedback: CopyFeedback | null, key: symbol): string {
   if (feedback?.key !== key) return '复制结果'
   return feedback.ok ? '已复制' : '复制失败'
@@ -42,6 +58,23 @@ interface SearchBarProps {
   totalCount: number
   hasActiveFilter: boolean
   onClearFilters: () => void
+  presets?: readonly FilterPreset[]
+  onApplyPreset?: (filter: SearchFilters) => void
+  onSavePreset?: (name: string, filter: SearchFilters) => FilterPresetMutationResult
+  onDeletePreset?: (id: string) => FilterPresetMutationResult
+}
+
+function presetErrorMessage(error: FilterPresetMutationResult['error']): string {
+  switch (error) {
+    case 'empty-name': return '请输入名称'
+    case 'empty-filter': return '请先设置筛选'
+    case 'limit-reached': return '最多保存 20 个'
+    case 'duplicate-name': return '名称已存在'
+    case 'duplicate-filter': return '筛选已保存'
+    case 'storage-failed': return '保存失败'
+    case 'not-found': return '常用筛选不存在'
+    default: return '保存失败'
+  }
 }
 
 export function SearchBar({
@@ -53,6 +86,10 @@ export function SearchBar({
   totalCount,
   hasActiveFilter,
   onClearFilters,
+  presets = [],
+  onApplyPreset,
+  onSavePreset,
+  onDeletePreset,
 }: SearchBarProps) {
   const { query, dateRange = 'all', dayKey, pinnedOnly = false, untaggedOnly = false } = filters
   const selectedTags = selectedSearchTags(filters)
@@ -68,6 +105,39 @@ export function SearchBar({
   const copyKey = useMemo(() => Symbol(), [entries, filters])
   const copyLabel = searchCopyLabel(feedback, copyKey)
   const matchCount = entries.length
+  const [savingPreset, setSavingPreset] = useState(false)
+  const [presetName, setPresetName] = useState('')
+  const [presetFeedback, setPresetFeedback] = useState<string | null>(null)
+  const hasPresetRow = presets.length > 0 || hasActiveFilter
+
+  function beginSavingPreset() {
+    setPresetName('')
+    setPresetFeedback(null)
+    setSavingPreset(true)
+  }
+
+  function cancelSavingPreset() {
+    setSavingPreset(false)
+    setPresetFeedback(null)
+  }
+
+  function savePreset() {
+    if (!onSavePreset) return
+    const result = onSavePreset(presetName, filters)
+    if (result.ok) {
+      setSavingPreset(false)
+      setPresetFeedback(null)
+    } else {
+      setPresetFeedback(presetErrorMessage(result.error))
+    }
+  }
+
+  function deletePreset(id: string) {
+    if (!onDeletePreset) return
+    const result = onDeletePreset(id)
+    setPresetFeedback(result.ok ? null : presetErrorMessage(result.error))
+  }
+
   return (
     <div className="px-4 pb-2">
       <div className="flex items-center gap-2 rounded-xl border border-[#232326] bg-[#131315] pr-1 pl-3 focus-within:border-[#3a3a40]">
@@ -146,6 +216,67 @@ export function SearchBar({
           无标签
         </button>
       </div>
+      {hasPresetRow && (
+        <div className="no-scrollbar mt-2 flex min-w-0 items-center gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="常用筛选">
+          <span className="shrink-0 whitespace-nowrap text-[12px] text-[#7a7a80]">常用筛选</span>
+          {presets.map((preset) => {
+            const active = isPresetActive(preset, filters)
+            return (
+              <span key={preset.id} className="inline-flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onApplyPreset?.(presetToFilters(preset))}
+                  className={chipClass(active)}
+                >
+                  {preset.name}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`删除常用筛选 ${preset.name}`}
+                  onClick={() => deletePreset(preset.id)}
+                  className="px-1.5 py-1 text-[13px] text-[#7a7a80]"
+                >
+                  <span aria-hidden="true">×</span>
+                </button>
+              </span>
+            )
+          })}
+          {hasActiveFilter && !savingPreset && (
+            <button
+              type="button"
+              onClick={beginSavingPreset}
+              className={chipClass(false)}
+            >
+              保存当前筛选
+            </button>
+          )}
+          {savingPreset && (
+            <span className="inline-flex shrink-0 items-center gap-1">
+              <input
+                type="text"
+                value={presetName}
+                onChange={(event) => setPresetName(event.target.value)}
+                onKeyDown={(event) => {
+                  handlePresetNameKeyDown(event, cancelSavingPreset)
+                  if (event.key === 'Enter') savePreset()
+                }}
+                aria-label="常用筛选名称"
+                placeholder="筛选名称"
+                autoFocus
+                className="w-24 rounded-lg border border-[#3a3a40] bg-[#131315] px-2 py-1 text-[12px] text-[#ededed] outline-none focus:border-[#7ee2a8]"
+              />
+              <button type="button" onClick={savePreset} className={chipClass(true)}>保存</button>
+              <button type="button" onClick={cancelSavingPreset} className={chipClass(false)}>取消</button>
+            </span>
+          )}
+          {presetFeedback && (
+            <span role="status" className="shrink-0 whitespace-nowrap text-[12px] text-[#e8b4b4]">
+              {presetFeedback}
+            </span>
+          )}
+        </div>
+      )}
       {(dayKey !== undefined || tagCounts.size > 0) && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5 pb-0.5">
           {dayKey !== undefined && (

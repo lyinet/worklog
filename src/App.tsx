@@ -26,6 +26,7 @@ import { computeStats, summarize } from './domain/stats'
 import { formatSelectedEntriesMarkdown } from './domain/summary'
 import { rankTagSuggestions } from './domain/tagSuggest'
 import { useEntries } from './state/useEntries'
+import { useFilterPresets } from './state/useFilterPresets'
 import { useImportUndo } from './state/useImportUndo'
 import { useNotificationReplies } from './state/useNotificationReplies'
 import { useSnippets } from './state/useSnippets'
@@ -75,6 +76,7 @@ export default function App() {
     undoImport,
   } = useEntries(store)
   const snippets = useSnippets()
+  const filterPresets = useFilterPresets()
   const backup = useImportUndo(importBackup, undoImport, snippets.reload)
   const notificationReplyMessage = useNotificationReplies(add, status, !(store instanceof MemoryStore))
 
@@ -339,6 +341,10 @@ export default function App() {
           totalCount={summary.total}
           hasActiveFilter={hasFilter}
           onClearFilters={clearFilters}
+          presets={filterPresets.presets}
+          onApplyPreset={(filter) => setFilters(filter)}
+          onSavePreset={(name, filter) => filterPresets.create(name, filter)}
+          onDeletePreset={filterPresets.remove}
         />
       )}
 
@@ -461,6 +467,9 @@ export default function App() {
         onRenameTag={async (source, target) => {
           const result = await renameTag(source, target)
           setFilters((current) => searchFiltersAfterRename(current, result))
+          if (!('error' in result) && result.affectedCount > 0) {
+            filterPresets.syncOnTagRename(result.sourceTag, result.targetTag)
+          }
           return result
         }}
         onAddSnippet={snippets.add}

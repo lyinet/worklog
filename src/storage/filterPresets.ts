@@ -1,0 +1,53 @@
+import {
+  serializeFilterPresets,
+  tryParseFilterPresets,
+  type FilterPreset,
+} from '../domain/filterPresets'
+
+export const FILTER_PRESETS_STORAGE_KEY = 'worklog.filterPresets.v1'
+
+export interface FilterPresetStorage {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+}
+
+function browserStorage(): FilterPresetStorage | undefined {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage
+  } catch {
+    return undefined
+  }
+}
+
+function readFilterPresets<T>(
+  parse: (raw: string | null) => T | null,
+  storage: FilterPresetStorage | undefined = browserStorage(),
+): T | null {
+  if (!storage) return null
+  try {
+    return parse(storage.getItem(FILTER_PRESETS_STORAGE_KEY))
+  } catch {
+    return null
+  }
+}
+
+export function tryLoadFilterPresets(storage?: FilterPresetStorage): FilterPreset[] | null {
+  return readFilterPresets(tryParseFilterPresets, storage)
+}
+
+export function loadFilterPresets(storage?: FilterPresetStorage): FilterPreset[] {
+  return tryLoadFilterPresets(storage) ?? []
+}
+
+export function saveFilterPresets(
+  presets: readonly FilterPreset[],
+  storage: FilterPresetStorage | undefined = browserStorage(),
+): boolean {
+  if (!storage) return false
+  try {
+    storage.setItem(FILTER_PRESETS_STORAGE_KEY, serializeFilterPresets(presets))
+    return true
+  } catch {
+    return false
+  }
+}

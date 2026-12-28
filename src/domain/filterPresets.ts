@@ -1,0 +1,288 @@
+import {
+  EMPTY_FILTERS,
+  hasActiveFilters,
+  searchFiltersAfterRename,
+  selectedSearchTags,
+  type SearchFilters,
+} from './search'
+import type { TagRenamePreview } from './tagManage'
+
+export interface FilterPreset {
+  id: string
+  name: string
+  filter: SearchFilters
+}
+
+export type FilterPresetMoveDirection = 'up' | 'down'
+
+export type FilterPresetError =
+  | 'empty-name'
+  | 'empty-filter'
+  | 'limit-reached'
+  | 'duplicate-name'
+  | 'duplicate-filter'
+  | 'not-found'
+  | 'storage-failed'
+
+export interface FilterPresetMutationResult {
+  ok: boolean
+  presets: FilterPreset[]
+  preset?: FilterPreset
+  error?: FilterPresetError
+}
+
+export interface FilterPresetMutationOptions {
+  makeId?: () => string
+}
+
+export const MAX_FILTER_PRESETS = 20
+export const MAX_FILTER_PRESET_NAME_LENGTH = 24
+
+const DATE_RANGES = new Set<SearchFilters['dateRange']>(['all', 'today', 'thisWeek', 'thisMonth'])
+
+function defaultId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function failure(presets: readonly FilterPreset[], error: FilterPresetError): FilterPresetMutationResult {
+  return { ok: false, presets: [...presets], error }
+}
+
+function truncateName(name: string): string {
+  if (name.length <= MAX_FILTER_PRESET_NAME_LENGTH) return name
+  return `${name.slice(0, MAX_FILTER_PRESET_NAME_LENGTH - 1)}…`
+}
+
+function normalizedTags(filter: Partial<SearchFilters>): string[] {
+  const rawTags = Array.isArray(filter.tags)
+    ? filter.tags
+    : filter.tag == null
+      ? []
+      : [filter.tag]
+  const cleaned = rawTags
+    .filter((tag): tag is string => typeof tag === 'string')
+    .map((tag) => tag.trim())
+  return selectedSearchTags({ tags: cleaned })
+}
+
+/** 将搜索筛选转换成可保存、可比较的稳定形状。 */
+export function normalizeSearchFilter(filter: Partial<SearchFilters> | undefined): SearchFilters {
+  const source = filter ?? {}
+  const tags = source.untaggedOnly === true ? [] : normalizedTags(source)
+  const dateRange = DATE_RANGES.has(source.dateRange) ? source.dateRange : 'all'
+  const normalized: SearchFilters = {
+    ...EMPTY_FILTERS,
+    query: typeof source.query === 'string' ? source.query.trim() : '',
+    tags,
+    tag: tags[0] ?? null,
+    tagMatchMode: tags.length >= 2 && source.tagMatchMode === 'all' ? 'all' : 'any',
+    dateRange,
+  }
+  if (typeof source.dayKey === 'string') normalized.dayKey = source.dayKey
+  if (source.pinnedOnly === true) normalized.pinnedOnly = true
+  if (source.untaggedOnly === true) normalized.untaggedOnly = true
+
+  // EMPTY_FILTERS supplies the search defaults. These flags are deliberately
+  // removed from the serialized shape unless they are active.
+  if (!normalized.pinnedOnly) delete normalized.pinnedOnly
+  if (!normalized.untaggedOnly) delete normalized.untaggedOnly
+  return normalized
+}
+
+export function normalizeFilterPreset(preset: FilterPreset): FilterPreset {
+  return {
+    id: preset.id,
+    name: truncateName(preset.name.trim()),
+    filter: normalizeSearchFilter(preset.filter),
+  }
+}
+
+/** 应用预设时返回完整规范化筛选，避免沿用当前筛选的可选字段。 */
+export function presetToFilters(preset: FilterPreset): SearchFilters {
+  return normalizeSearchFilter(preset.filter)
+}
+
+function effectiveTags(filter: SearchFilters): string[] {
+  return [...new Set(normalizedTags(filter))]
+}
+
+export function areSearchFiltersEqual(left: SearchFilters, right: SearchFilters): boolean {
+  const a = normalizeSearchFilter(left)
+  const b = normalizeSearchFilter(right)
+  const aTags = effectiveTags(a)
+  const bTags = effectiveTags(b)
+  if (a.query !== b.query || a.dateRange !== b.dateRange || a.dayKey !== b.dayKey) return false
+  if (a.pinnedOnly === true !== (b.pinnedOnly === true)) return false
+  if (a.untaggedOnly === true !== (b.untaggedOnly === true)) return false
+  if (aTags.length !== bTags.length || aTags.some((tag) => !bTags.includes(tag))) return false
+  const aMode = aTags.length >= 2 ? a.tagMatchMode : 'any'
+  const bMode = bTags.length >= 2 ? b.tagMatchMode : 'any'
+  return aMode === bMode
+}
+
+function hasSamePreset(presets: readonly FilterPreset[], filter: SearchFilters): boolean {
+  return presets.some((preset) => areSearchFiltersEqual(preset.filter, filter))
+}
+
+export function createFilterPreset(
+  presets: readonly FilterPreset[],
+  name: string,
+  filter: SearchFilters,
+  options: FilterPresetMutationOptions = {},
+): FilterPresetMutationResult {
+  const normalizedName = typeof name === 'string' ? truncateName(name.trim()) : ''
+  if (!normalizedName) return failure(presets, 'empty-name')
+  const normalizedFilter = normalizeSearchFilter(filter)
+  if (!hasActiveFilters(normalizedFilter)) return failure(presets, 'empty-filter')
+  if (presets.length >= MAX_FILTER_PRESETS) return failure(presets, 'limit-reached')
+  if (presets.some((preset) => truncateName(preset.name.trim()) === normalizedName)) {
+    return failure(presets, 'duplicate-name')
+  }
+  if (hasSamePreset(presets, normalizedFilter)) return failure(presets, 'duplicate-filter')
+
+  const preset: FilterPreset = {
+    id: (options.makeId ?? defaultId)(),
+    name: normalizedName,
+    filter: normalizedFilter,
+  }
+  return { ok: true, presets: [...presets, preset], preset }
+}
+
+export function renameFilterPreset(
+  presets: readonly FilterPreset[],
+  id: string,
+  name: string,
+): FilterPresetMutationResult {
+  const index = presets.findIndex((preset) => preset.id === id)
+  if (index < 0) return failure(presets, 'not-found')
+  const normalizedName = typeof name === 'string' ? truncateName(name.trim()) : ''
+  if (!normalizedName) return failure(presets, 'empty-name')
+  if (presets.some((preset, current) => current !== index && truncateName(preset.name.trim()) === normalizedName)) {
+    return failure(presets, 'duplicate-name')
+  }
+  const current = presets[index]
+  if (!current) return failure(presets, 'not-found')
+  if (current.name === normalizedName) return { ok: true, presets: [...presets], preset: current }
+  const preset = { ...current, name: normalizedName }
+  const next = [...presets]
+  next[index] = preset
+  return { ok: true, presets: next, preset }
+}
+
+export function deleteFilterPreset(
+  presets: readonly FilterPreset[],
+  id: string,
+): FilterPresetMutationResult {
+  if (!presets.some((preset) => preset.id === id)) return { ok: true, presets: [...presets] }
+  return { ok: true, presets: presets.filter((preset) => preset.id !== id) }
+}
+
+export function moveFilterPreset(
+  presets: readonly FilterPreset[],
+  id: string,
+  direction: FilterPresetMoveDirection,
+): FilterPreset[] {
+  const index = presets.findIndex((preset) => preset.id === id)
+  const target = index + (direction === 'up' ? -1 : 1)
+  const current = presets[index]
+  const neighbor = presets[target]
+  if ((direction !== 'up' && direction !== 'down') || !current || !neighbor) return presets as FilterPreset[]
+
+  const next = [...presets]
+  next[index] = neighbor
+  next[target] = current
+  return next
+}
+
+function renamePlan(oldTag: string, newTag: string): TagRenamePreview {
+  return { kind: oldTag === newTag ? 'rename' : 'merge', sourceTag: oldTag, targetTag: newTag, affectedCount: 1 }
+}
+
+function syncWithPlan(presets: readonly FilterPreset[], plan: TagRenamePreview | { error: string }): FilterPreset[] {
+  if ('error' in plan || plan.affectedCount === 0) return presets as FilterPreset[]
+
+  let changed = false
+  const updated = presets.map((preset) => {
+    const filter = searchFiltersAfterRename(preset.filter, plan)
+    if (filter === preset.filter) return preset
+    changed = true
+    return normalizeFilterPreset({ ...preset, filter })
+  })
+  if (!changed) return presets as FilterPreset[]
+
+  const result: FilterPreset[] = []
+  for (const preset of updated) {
+    if (result.some((existing) => areSearchFiltersEqual(existing.filter, preset.filter))) continue
+    result.push(preset)
+  }
+  return result
+}
+
+export function syncFilterPresetsOnTagRename(
+  presets: readonly FilterPreset[],
+  oldTag: string,
+  newTag: string,
+): FilterPreset[]
+export function syncFilterPresetsOnTagRename(
+  presets: readonly FilterPreset[],
+  plan: TagRenamePreview | { error: string },
+): FilterPreset[]
+export function syncFilterPresetsOnTagRename(
+  presets: readonly FilterPreset[],
+  oldTagOrPlan: string | TagRenamePreview | { error: string },
+  newTag?: string,
+): FilterPreset[] {
+  const plan = typeof oldTagOrPlan === 'string'
+    ? renamePlan(oldTagOrPlan, newTag ?? oldTagOrPlan)
+    : oldTagOrPlan
+  return syncWithPlan(presets, plan)
+}
+
+export const syncFilterPresetsAfterTagRename = syncFilterPresetsOnTagRename
+
+export function isPresetActive(preset: FilterPreset, currentFilter: SearchFilters): boolean {
+  return areSearchFiltersEqual(preset.filter, currentFilter)
+}
+
+export function storedFilterPreset(value: unknown): FilterPreset | null {
+  if (!value || typeof value !== 'object') return null
+  const item = value as Partial<FilterPreset>
+  if (typeof item.id !== 'string' || !item.id || typeof item.name !== 'string') return null
+  if (!item.filter || typeof item.filter !== 'object') return null
+  const preset = normalizeFilterPreset({ id: item.id, name: item.name, filter: item.filter })
+  if (!preset.name || !hasActiveFilters(preset.filter)) return null
+  return preset
+}
+
+/** 缺少存储值表示还没有预设，已有值损坏时返回 null。 */
+export function tryParseFilterPresets(raw: string | null | undefined): FilterPreset[] | null {
+  if (raw == null) return []
+  try {
+    const value: unknown = JSON.parse(raw)
+    if (!Array.isArray(value)) return null
+    const result: FilterPreset[] = []
+    const ids = new Set<string>()
+    for (const item of value) {
+      const preset = storedFilterPreset(item)
+      if (!preset || ids.has(preset.id)) continue
+      result.push(preset)
+      ids.add(preset.id)
+      if (result.length >= MAX_FILTER_PRESETS) break
+    }
+    return result
+  } catch {
+    return null
+  }
+}
+
+export function parseFilterPresets(raw: string | null | undefined): FilterPreset[] {
+  return tryParseFilterPresets(raw) ?? []
+}
+
+export function filterPresetFields({ id, name, filter }: FilterPreset): FilterPreset {
+  return { id, name, filter: normalizeSearchFilter(filter) }
+}
+
+export function serializeFilterPresets(presets: readonly FilterPreset[]): string {
+  return JSON.stringify(presets.map(filterPresetFields))
+}

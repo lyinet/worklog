@@ -1,12 +1,14 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { normalizeFilterPreset, type FilterPreset } from '../domain/filterPresets'
 import { applyFilters, hasActiveFilters, type SearchFilters } from '../domain/search'
-import { SearchBar, searchCopyLabel } from './SearchBar'
+import { handlePresetNameKeyDown, SearchBar, searchCopyLabel } from './SearchBar'
 
 function renderSearchBar(
   filters: SearchFilters,
   tags = [{ tag: '发布', count: 1 }, { tag: '测试', count: 1 }],
+  presets: readonly FilterPreset[] = [],
 ) {
   const time = new Date(2026, 2, 2, 10).getTime()
   const entries = [
@@ -22,6 +24,10 @@ function renderSearchBar(
     hasActiveFilter: hasActiveFilters(filters),
     onChange: () => {},
     onClearFilters: () => {},
+    presets,
+    onApplyPreset: () => {},
+    onSavePreset: () => ({ ok: true, presets: [] }),
+    onDeletePreset: () => ({ ok: true, presets: [] }),
   }))
 }
 
@@ -136,6 +142,40 @@ describe('SearchBar', () => {
     expect(button).toContain('focus-visible:outline-2')
     expect(button).toContain('whitespace-nowrap')
     expect(html).toContain('</button><span class="sr-only" aria-live="polite" aria-atomic="true"></span>')
+  })
+
+  it('有预设时渲染常用筛选 chips、删除按钮和命中状态', () => {
+    const saved = normalizeFilterPreset({ id: 'saved', name: '联调', filter: { query: '联调', tag: null } })
+    const html = renderSearchBar({ query: '联调', tag: null }, undefined, [saved])
+    expect(html).toContain('aria-label="常用筛选"')
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>联调<\/button>/)
+    expect(html).toContain('aria-label="删除常用筛选 联调"')
+  })
+
+  it('有预设但当前筛选不匹配时 chip 未命中', () => {
+    const saved = normalizeFilterPreset({ id: 'saved', name: '联调', filter: { query: '联调', tag: null } })
+    const html = renderSearchBar({ query: '发布', tag: null }, undefined, [saved])
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>联调<\/button>/)
+  })
+
+  it('有有效筛选时显示保存当前筛选，没有预设且无筛选时不显示常用筛选行', () => {
+    const active = renderSearchBar({ query: '联调', tag: null })
+    expect(active).toContain('保存当前筛选')
+    expect(active).toContain('aria-label="常用筛选"')
+    const empty = renderSearchBar({ query: '', tag: null })
+    expect(empty).not.toContain('常用筛选')
+    expect(empty).not.toContain('保存当前筛选')
+  })
+})
+
+describe('handlePresetNameKeyDown', () => {
+  it('Escape 只取消保存并阻止继续冒泡', () => {
+    const event = { key: 'Escape', preventDefault: vi.fn(), stopPropagation: vi.fn() }
+    const cancel = vi.fn()
+    handlePresetNameKeyDown(event, cancel)
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(event.stopPropagation).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledOnce()
   })
 })
 
