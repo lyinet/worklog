@@ -14,6 +14,7 @@ import {
   summaryStatsLine,
   summaryTagFilterLabel,
   summaryToMarkdown,
+  summaryToPlainText,
   toggleSummaryTag,
 } from './summary'
 import type { SummaryPreset } from './summary'
@@ -272,6 +273,9 @@ describe('createSummary', () => {
     expect(summary.tags.find((group) => group.tag === '未分类')?.entries[0]?.id).toBe('tagged')
     expect(summaryToMarkdown(summary)).toContain('## 未分类\n')
     expect(summaryToMarkdown(summary)).toContain('## #未分类\n')
+    const text = summaryToPlainText(summary)
+    expect(text).toContain('\n未分类\n2026-11-14 10:00 plain\n')
+    expect(text).toContain('\n#未分类\n2026-11-14 11:00 tagged\n')
   })
 
   it('组内与时间线按时间正序，不改变输入数组', () => {
@@ -437,6 +441,78 @@ describe('summaryToMarkdown', () => {
     ], RANGE))
     expect(markdown).toContain('- 2026-11-14 10:00 #开发')
     expect(markdown).toContain('- 2026-11-14 11:00 检查构建\n  补充测试')
+  })
+})
+
+describe('summaryToPlainText', () => {
+  it('先列标签和未分类记录，再按天列时间线，不添加 Markdown 标题或列表标记', () => {
+    const summary = createSummary([
+      entry('b', '2026-11-15T10:00:00', ['开发'], '发布 #开发'),
+      entry('c', '2026-11-14T11:30:00', [], '整理会议纪要'),
+      entry('a', '2026-11-14T09:05:00', ['开发'], '完成周报 #开发'),
+    ], RANGE)
+    const text = summaryToPlainText(summary)
+    expect(text).toBe([
+      '工作周报 · 2026-11-10 ~ 2026-11-16',
+      '共 3 条记录 · 有记录 2 天', '',
+      '#开发',
+      '2026-11-14 09:05 完成周报 #开发',
+      '2026-11-15 10:00 发布 #开发', '',
+      '未分类',
+      '2026-11-14 11:30 整理会议纪要', '',
+      '时间线',
+      '11月14日 周六',
+      '09:05 完成周报 #开发',
+      '11:30 整理会议纪要', '',
+      '11月15日 周日',
+      '10:00 发布 #开发',
+    ].join('\n'))
+    expect(text).not.toMatch(/^(?:#{1,3}|-) /m)
+  })
+
+  it('分组和时间线均原样保留正文里的符号、换行和空白，不给续行加缩进', () => {
+    const body = '  检查 #api *结果*\r\n## 原标题\n- 原列表\n  保留缩进  '
+    const text = summaryToPlainText(createSummary([
+      entry('a', '2026-11-14T09:05:00', ['api'], body),
+    ], RANGE))
+    expect(text).toContain('2026-11-14 09:05 ' + body + '\n')
+    expect(text).toContain('\n09:05 ' + body)
+  })
+
+  it('纯空白正文在分组和时间线中都保留空白并追加提示', () => {
+    const text = summaryToPlainText(createSummary([
+      entry('blank', '2026-11-14T09:05:00', [], ' \t '),
+    ], RANGE))
+    expect(text).toContain('2026-11-14 09:05  \t （无正文）\n')
+    expect(text).toContain('\n09:05  \t （无正文）')
+  })
+
+  it('单标签筛选不显示匹配模式，命中的多标签记录分别归组且只进一次时间线', () => {
+    const text = summaryToPlainText(createSummary([
+      entry('both', '2026-11-14T09:05:00', ['a', 'b'], '联调 #a #b'),
+    ], RANGE, { tag: 'a' }))
+    expect(text.split('\n')[1]).toBe('共 1 条记录 · 有记录 1 天 · 筛选 #a')
+    expect(text).toContain('\n#a\n2026-11-14 09:05 联调 #a #b\n')
+    expect(text).toContain('\n#b\n2026-11-14 09:05 联调 #a #b\n')
+    expect(text.split('\n时间线\n')[1]).toBe('11月14日 周六\n09:05 联调 #a #b')
+  })
+
+  it('空范围仍输出标题、统计和空记录提示', () => {
+    expect(summaryToPlainText(createSummary([], RANGE))).toBe([
+      '工作周报 · 2026-11-10 ~ 2026-11-16',
+      '共 0 条记录 · 有记录 0 天', '',
+      '这段时间没有记录。',
+    ].join('\n'))
+  })
+
+  it.each([
+    ['any', '#a / #b（满足任意）'],
+    ['all', '#a + #b（满足全部）'],
+  ] as const)('统计行保留多标签筛选说明（%s）', (tagMatchMode, label) => {
+    const summary = createSummary([
+      entry('a', '2026-11-14T09:05:00', ['a', 'b'], '联调 #a #b'),
+    ], RANGE, { tags: ['a', 'b'], tagMatchMode })
+    expect(summaryToPlainText(summary).split('\n')[1]).toBe('共 1 条记录 · 有记录 1 天 · 筛选 ' + label)
   })
 })
 

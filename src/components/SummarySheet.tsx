@@ -10,6 +10,7 @@ import {
   summaryRange,
   summaryStatsLine,
   summaryToMarkdown,
+  summaryToPlainText,
   toggleSummaryTag,
 } from '../domain/summary'
 import type { SummaryPreset, SummaryRange, SummaryTagMatchMode } from '../domain/summary'
@@ -61,7 +62,9 @@ export function SummarySheet({
     [entries, range, filterTags, effectiveTagMatchMode],
   )
   const markdown = useMemo(() => summary ? summaryToMarkdown(summary) : '', [summary])
-  const copied = feedback?.key === markdown ? feedback.ok : null
+  const plainCopyKey = useMemo(() => Symbol('plain'), [summary])
+  const markdownCopied = feedback?.key === markdown ? feedback.ok : null
+  const plainCopied = feedback?.key === plainCopyKey ? feedback.ok : null
   const showPreview = previewOpen && !!summary
 
   return (
@@ -180,23 +183,36 @@ export function SummarySheet({
           ) : <p className="text-[#e8b4b4]">请选择有效日期，结束日期不能早于开始日期。</p>}
         </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-2">
+        <div className="mt-4 grid grid-cols-2 gap-2 whitespace-nowrap">
           <button
             type="button"
             disabled={!summary}
             aria-live="polite"
             onClick={() => void copy(markdown)}
             className={`rounded-xl py-3 text-[14px] font-medium text-[#0b0b0c] disabled:opacity-40 ${
-              copied === false ? 'bg-[#e8b4b4]' : 'bg-[#7ee2a8]'
+              markdownCopied === false ? 'bg-[#e8b4b4]' : 'bg-[#7ee2a8]'
             }`}
           >
-            {copied === null ? '复制 Markdown' : copied ? '已复制' : '复制失败，请重试'}
+            {markdownCopied === null ? '复制 Markdown' : markdownCopied ? '已复制' : '复制失败，请重试'}
+          </button>
+          <button
+            type="button"
+            disabled={!summary}
+            aria-live="polite"
+            onClick={() => {
+              if (summary) void copy(summaryToPlainText(summary), plainCopyKey)
+            }}
+            className={`rounded-xl py-3 text-[14px] font-medium text-[#0b0b0c] disabled:opacity-40 ${
+              plainCopied === false ? 'bg-[#e8b4b4]' : 'bg-[#7ee2a8]'
+            }`}
+          >
+            {plainCopied === null ? '复制纯文本' : plainCopied ? '已复制纯文本' : '复制失败，请重试'}
           </button>
           <button
             type="button"
             disabled={!summary}
             onClick={() => onDownload(markdown)}
-            className="rounded-xl border border-[#2f4a3c] bg-[#14201a] py-3 text-[14px] font-medium text-[#7ee2a8] disabled:opacity-40"
+            className="col-span-2 rounded-xl border border-[#2f4a3c] bg-[#14201a] py-3 text-[14px] font-medium text-[#7ee2a8] disabled:opacity-40"
           >
             下载 Markdown
           </button>

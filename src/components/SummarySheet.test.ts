@@ -1,6 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as summary from '../domain/summary'
 import type { Entry } from '../domain/types'
 import { SummarySheet } from './SummarySheet'
 
@@ -15,9 +16,10 @@ function summaryEntries(): Entry[] {
 function renderSummarySheet(
   initialSelectedTags: readonly string[] = [],
   initialTagMatchMode: 'any' | 'all' = 'any',
+  entries = summaryEntries(),
 ) {
   return renderToStaticMarkup(createElement(SummarySheet, {
-    entries: summaryEntries(),
+    entries,
     onClose: () => {},
     onDownload: () => {},
     initialSelectedTags,
@@ -25,7 +27,42 @@ function renderSummarySheet(
   }))
 }
 
+function exportButtons(html: string) {
+  const buttons = [...html.matchAll(/<button\b[^>]*>(复制 Markdown|复制纯文本|下载 Markdown)<\/button>/g)]
+  expect(buttons.map(([, label]) => label)).toEqual(['复制 Markdown', '复制纯文本', '下载 Markdown'])
+  return buttons.map(([button]) => button)
+}
+
 describe('SummarySheet', () => {
+  it('初始显示两种复制和下载操作，复制按钮没有成功或失败反馈', () => {
+    const html = renderSummarySheet()
+    const buttons = exportButtons(html)
+    for (const button of buttons) expect(button).not.toContain('disabled=""')
+    const [markdown, plain] = buttons
+    expect(markdown).toContain('aria-live="polite"')
+    expect(plain).toContain('aria-live="polite"')
+    expect(html).not.toMatch(/已复制|复制失败/)
+  })
+
+  it('有效范围内没有记录时仍可复制和下载空周报', () => {
+    const html = renderSummarySheet([], 'any', [])
+    expect(html).toContain('这段时间没有记录，仍可导出空周报。')
+    for (const button of exportButtons(html)) expect(button).not.toContain('disabled=""')
+  })
+
+  it('日期倒置时禁用两种复制和下载操作', () => {
+    const range = vi.spyOn(summary, 'summaryRange').mockReturnValueOnce({
+      start: '2026-11-16', end: '2026-11-10',
+    })
+    try {
+      const html = renderSummarySheet()
+      expect(html).toContain('请选择有效日期，结束日期不能早于开始日期。')
+      for (const button of exportButtons(html)) expect(button).toContain('disabled=""')
+    } finally {
+      range.mockRestore()
+    }
+  })
+
   it('多选标签 chip 显示选中状态和满足任意', () => {
     const html = renderSummarySheet(['work', 'ops'])
 

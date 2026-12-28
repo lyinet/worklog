@@ -279,35 +279,49 @@ export function summaryStatsLine(summary: WorkSummary): string {
 }
 
 export function summaryToMarkdown(summary: WorkSummary): string {
-  const lines = [
-    '# 工作周报 · ' + summary.rangeLabel,
-    '',
-    summaryStatsLine(summary),
-    '',
-  ]
+  return formatSummary(summary, 'markdown')
+}
 
+export function summaryToPlainText(summary: WorkSummary): string {
+  return formatSummary(summary, 'plain')
+}
+
+function formatSummary(summary: WorkSummary, format: 'markdown' | 'plain'): string {
+  const markdown = format === 'markdown'
+  const lines: string[] = []
+
+  function addHeading(level: number, title: string) {
+    if (markdown) lines.push('#'.repeat(level) + ' ' + title, '')
+    else lines.push(title)
+  }
+
+  function addEntries(entries: readonly Entry[], includeDate: boolean) {
+    for (const entry of entries) {
+      const date = includeDate ? dayKey(entry.createdAt) + ' ' : ''
+      lines.push(markdown
+        ? '- ' + date + timedBody(entry)
+        : date + formatClock(entry.createdAt) + ' ' + summaryBody(entry.text))
+    }
+    lines.push('')
+  }
+
+  addHeading(1, '工作周报 · ' + summary.rangeLabel)
+  lines.push(summaryStatsLine(summary), '')
   if (summary.total === 0) {
     lines.push('这段时间没有记录。', '')
-    return lines.join('\n')
-  }
-
-  for (const group of summary.tags) {
-    lines.push('## ' + (group.tag === null ? '未分类' : '#' + group.tag), '')
-    for (const entry of group.entries) {
-      lines.push('- ' + dayKey(entry.createdAt) + ' ' + timedBody(entry))
+  } else {
+    for (const group of summary.tags) {
+      addHeading(2, group.tag === null ? '未分类' : '#' + group.tag)
+      addEntries(group.entries, true)
     }
-    lines.push('')
-  }
 
-  lines.push('## 时间线', '')
-  for (const day of summary.timeline) {
-    lines.push('### ' + day.label, '')
-    for (const entry of day.entries) {
-      lines.push('- ' + timedBody(entry))
+    addHeading(2, '时间线')
+    for (const day of summary.timeline) {
+      addHeading(3, day.label)
+      addEntries(day.entries, false)
     }
-    lines.push('')
   }
 
-  lines.pop()
-  return lines.join('\n') + '\n'
+  if (!markdown) lines.pop()
+  return lines.join('\n')
 }
