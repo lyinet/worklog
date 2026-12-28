@@ -3,7 +3,8 @@ import { dayToMarkdown } from '../domain/summary'
 import type { TagSuggestion } from '../domain/tagSuggest'
 import type { DayGroup, Entry } from '../domain/types'
 import { useCopyFeedback } from './clipboard'
-import { createEntryJump, entryRowId } from './entryJump'
+import { DayJumpBar } from './DayJumpBar'
+import { createEntryJump, dayHeadingId, entryRowId } from './entryJump'
 import { EntryRow } from './EntryRow'
 import { PinnedStrip } from './PinnedStrip'
 
@@ -27,7 +28,7 @@ export function Timeline({
   onTryRecord,
 }: TimelineProps) {
   const { copy, feedback } = useCopyFeedback(1800)
-  const { jump, clear } = useMemo(createEntryJump, [])
+  const { jump, jumpToDay, clear } = useMemo(createEntryJump, [])
   useEffect(() => clear, [clear])
 
   if (groups.length === 0) {
@@ -50,10 +51,15 @@ export function Timeline({
 
   return (
     <div className="space-y-1">
+      <DayJumpBar groups={groups} onJump={jumpToDay} />
       <PinnedStrip groups={groups} onJump={jump} onTogglePin={onTogglePin} />
       {groups.map((group) => (
         <section key={group.key}>
-          <h2 className="sticky top-0 z-10 -mx-4 flex items-center gap-2 bg-[#0b0b0c]/95 px-4 backdrop-blur">
+          <h2
+            id={dayHeadingId(group.key)}
+            tabIndex={-1}
+            className="sticky top-0 z-10 -mx-4 flex items-center gap-2 bg-[#0b0b0c]/95 px-4 backdrop-blur focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8] data-[highlighted]:bg-[#14201a] data-[highlighted]:inset-ring-1 data-[highlighted]:inset-ring-[#7ee2a8]"
+          >
             <span className="truncate text-[13px] font-medium text-[#c9c9ce]">
               {group.relative ?? group.label}
             </span>

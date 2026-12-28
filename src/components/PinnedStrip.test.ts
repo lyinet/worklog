@@ -98,7 +98,7 @@ describe('时间线置顶区', () => {
   it('同文记录按 id 定位，每个目标只在日期行出现一次，保留键盘焦点样式', () => {
     const entries = [entry('a[#1]:b', { text: '发布' }), entry('a', { text: '发布', createdAt: yesterday })]
     const html = renderTimeline(entries)
-    const ids = Array.from(html.matchAll(/ id="([^"]+)"/g), (match) => match[1])
+    const ids = Array.from(html.matchAll(/ id="(entry-[^"]+)"/g), (match) => match[1])
     expect(ids).toEqual(entries.map((item) => entryRowId(item.id)))
     expect(pinnedSection(html)).not.toContain(' id=')
     for (const id of ids) {

@@ -2,7 +2,11 @@ export function entryRowId(id: string) {
   return `entry-${id}`
 }
 
-/** 每条时间线只保留一个高亮，重复跳到同一行也重新计时。 */
+export function dayHeadingId(dayKey: string) {
+  return `day-${dayKey}`
+}
+
+/** 记录和日期标题共用一个高亮，重复跳到同一目标也重新计时。 */
 export function createEntryJump() {
   let highlighted: HTMLElement | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -13,20 +17,24 @@ export function createEntryJump() {
     highlighted = null
   }
 
-  function jump(id: string) {
+  function jumpTo(targetId: string, block: 'center' | 'start') {
     // 导入的 id 可能含有 CSS 选择器里的特殊字符。
-    const row = document.getElementById(entryRowId(id))
-    if (!row) return
+    const target = document.getElementById(targetId)
+    if (!target) return
 
     clear()
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     // 时间线容器默认即时滚动，auto 也兼容不支持 instant 的旧 WebView。
-    row.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
-    row.focus({ preventScroll: true })
-    row.dataset.highlighted = ''
-    highlighted = row
+    target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block })
+    target.focus({ preventScroll: true })
+    target.dataset.highlighted = ''
+    highlighted = target
     timer = setTimeout(clear, 1500)
   }
 
-  return { jump, clear }
+  return {
+    jump: (id: string) => jumpTo(entryRowId(id), 'center'),
+    jumpToDay: (key: string) => jumpTo(dayHeadingId(key), 'start'),
+    clear,
+  }
 }

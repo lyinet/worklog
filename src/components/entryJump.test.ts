@@ -67,4 +67,48 @@ describe('时间线跳转', () => {
     createEntryJump().jump('不存在')
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it.each([
+    [false, 'smooth'],
+    [true, 'auto'],
+  ] as const)('日期标题滚到顶部并聚焦，减少动态效果为 %s 时使用 %s', (matches, behavior) => {
+    vi.stubGlobal('window', { matchMedia: () => ({ matches }) })
+    const heading = mockRow()
+    rows.set('day-2026-12-20', heading)
+    createEntryJump().jumpToDay('2026-12-20')
+    expect(heading.scrollIntoView).toHaveBeenCalledWith({ behavior, block: 'start' })
+    expect(heading.focus).toHaveBeenCalledWith({ preventScroll: true })
+    vi.advanceTimersByTime(1499)
+    expect(heading.dataset).toHaveProperty('highlighted')
+    vi.advanceTimersByTime(1)
+    expect(heading.dataset).not.toHaveProperty('highlighted')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('日期和置顶记录之间切换时只有一个高亮，重复跳转重新计时，卸载时清理', () => {
+    const heading = mockRow()
+    const row = mockRow()
+    rows.set('day-2026-12-20', heading)
+    rows.set('entry-a', row)
+    const { jumpToDay, jump, clear } = createEntryJump()
+    jumpToDay('2026-12-20')
+    vi.advanceTimersByTime(1000)
+    jumpToDay('2026-12-20')
+    vi.advanceTimersByTime(500)
+    expect(heading.dataset).toHaveProperty('highlighted')
+    jump('a')
+    expect(heading.dataset).not.toHaveProperty('highlighted')
+    expect(row.dataset).toHaveProperty('highlighted')
+    jumpToDay('2026-12-20')
+    expect(row.dataset).not.toHaveProperty('highlighted')
+    expect(vi.getTimerCount()).toBe(1)
+    clear()
+    expect(heading.dataset).not.toHaveProperty('highlighted')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('日期标题已不存在时不滚动，也不启动计时器', () => {
+    createEntryJump().jumpToDay('2026-12-20')
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })

@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest'
+import { getAvailableDays, isValidDayKey, resolveNearestDayKey } from './dateJump'
+import { groupByDay } from './grouping'
+import type { Entry } from './types'
+
+function entry(id: string, createdAt: number): Entry {
+  return { id, text: id, tags: [], createdAt, updatedAt: createdAt }
+}
+
+describe('可跳转日期', () => {
+  it('合并同一天的分组，按日期从新到旧统计，不改动入参', () => {
+    const first = new Date(2026, 11, 18, 12).getTime()
+    const last = new Date(2026, 11, 20, 12).getTime()
+    const groups = [
+      ...groupByDay([entry('a', first)]),
+      ...groupByDay([entry('b', last), entry('c', last), entry('d', first)]),
+    ]
+    const before = structuredClone(groups)
+    expect(getAvailableDays(groups)).toEqual([
+      { dayKey: '2026-12-20', count: 2 },
+      { dayKey: '2026-12-18', count: 2 },
+    ])
+    expect(groups).toEqual(before)
+  })
+
+  it('只在本地午夜切换日期', () => {
+    const midnight = new Date(2026, 0, 1).getTime()
+    const groups = groupByDay([
+      entry('a', midnight - 1), entry('b', midnight), entry('c', midnight + 1),
+    ])
+    expect(getAvailableDays(groups)).toEqual([
+      { dayKey: '2026-01-01', count: 2 },
+      { dayKey: '2025-12-31', count: 1 },
+    ])
+  })
+
+  it('没有记录或日期无效时不提供选项', () => {
+    expect(getAvailableDays([])).toEqual([])
+    const group = groupByDay([entry('a', 0)])[0]!
+    expect(getAvailableDays([{ ...group, entries: [] }, { ...group, key: '2026-04-31' }])).toEqual([])
+  })
+})
+
+describe('日期校验', () => {
+  it('只接受字符串，不隐式转换其他类型', () => {
+    expect(isValidDayKey(['2026-01-01'])).toBe(false)
+    expect(isValidDayKey(null)).toBe(false)
+  })
+
+  it.each(['2024-02-29', '2000-02-29', '2026-04-30', '0096-02-29'])('接受 %s', (value) => {
+    expect(isValidDayKey(value)).toBe(true)
+  })
+
+  it.each([
+    '', '2026-1-01', '2026-01-1', ' 2026-01-01', '2026-01-01T00:00:00Z', '2026/01/01',
+    '0000-01-01', '2025-02-29', '1900-02-29', '2026-04-31', '2026-13-01', '2026-00-01', '2026-01-00',
+  ])('拒绝无效日期 "%s"，不回退到邻近日期', (value) => {
+    expect(isValidDayKey(value)).toBe(false)
+    expect(resolveNearestDayKey(value, [value, '2026-01-01'])).toBeNull()
+  })
+})
+
+describe('按日历日查找最近日期', () => {
+  it('优先精确命中', () => {
+    expect(resolveNearestDayKey('2026-12-20', ['2026-12-19', '2026-12-20'])).toEqual({
+      dayKey: '2026-12-20', exact: true,
+    })
+  })
+
+  it.each([
+    ['2026-12-20', '2026-12-19', '2026-12-22', '2026-12-19'],
+    ['2026-12-20', '2026-12-17', '2026-12-21', '2026-12-21'],
+    ['2026-12-20', '2026-12-18', '2026-12-22', '2026-12-22'],
+    ['2026-01-01', '2025-12-31', '2026-01-03', '2025-12-31'],
+    ['2026-01-01', '2025-12-31', '2026-01-02', '2026-01-02'],
+    ['2024-02-28', '2024-02-27', '2024-03-01', '2024-02-27'],
+    ['2024-02-29', '2024-02-28', '2024-03-01', '2024-03-01'],
+    ['2026-11-01', '2026-10-31', '2026-11-02', '2026-11-02'],
+  ])('%s 的最近日期是 %s 和 %s 中的 %s，与顺序无关', (target, a, b, dayKey) => {
+    const expected = { dayKey, exact: false }
+    expect(resolveNearestDayKey(target, [a, b])).toEqual(expected)
+    expect(resolveNearestDayKey(target, [b, a])).toEqual(expected)
+  })
+
+  it('乱序、重复和非法日期不影响最近日期或精确命中', () => {
+    const keys = Object.freeze([
+      '2026-05-03', '2026-04-31', '2026-04-30', '', '2026-05-02',
+      '2026-05-02', '2026-5-1', '2026-04-28', '2026-04-30',
+    ])
+    expect(resolveNearestDayKey('2026-05-01', keys)).toEqual({ dayKey: '2026-05-02', exact: false })
+    expect(resolveNearestDayKey('2026-04-30', keys)).toEqual({ dayKey: '2026-04-30', exact: true })
+  })
+
+  it('没有有效的可用日期时返回 null', () => {
+    expect(resolveNearestDayKey('2026-01-01', [])).toBeNull()
+    expect(resolveNearestDayKey('2026-01-01', ['2026-02-30'])).toBeNull()
+  })
+})
