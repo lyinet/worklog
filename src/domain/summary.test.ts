@@ -427,6 +427,22 @@ describe('formatSearchResultsMarkdown', () => {
   })
 
   it.each([
+    [['api', 'api', ''], undefined, '#api'],
+    [['api', '发布'], undefined, '#api / #发布（满足任意）'],
+    [['api', '发布', 'bug'], 'any', '#api / #发布 / #bug（满足任意）'],
+    [['api', '发布', 'bug'], 'all', '#api + #发布 + #bug（满足全部）'],
+  ] as const)('按选择顺序说明标签 %j 和匹配模式 %s', (tags, tagMatchMode, label) => {
+    const entries = [entry('联调 #api #发布 #bug', '2026-12-03T09:15:00', ['api', '发布', 'bug'])]
+    const filters = {
+      query: '联调', tag: '旧', tags: [...tags], tagMatchMode,
+      dateRange: 'thisWeek' as const, dayKey: '2026-12-03', pinnedOnly: true,
+    }
+    expect(formatSearchResultsMarkdown(entries, filters).split('\n')[0]).toBe(
+      `筛选：关键词 "联调" · ${label} · 本周 · 2026-12-03 · 仅看置顶 · 共 1 条`,
+    )
+  })
+
+  it.each([
     [false, '无标签'],
     [true, '仅看置顶 · 无标签'],
   ] as const)('筛选说明包含无标签，和仅看置顶相邻且顺序固定（置顶筛选 %s）', (pinnedOnly, label) => {
@@ -440,7 +456,8 @@ describe('formatSearchResultsMarkdown', () => {
   it('依次说明关键词、日期、仅看置顶和无标签，忽略残留的具体标签', () => {
     const entries = [{ ...entry('完成联调', '2026-12-03T09:15:00'), pinned: true }]
     const filters = {
-      query: '联调', tag: 'api', dayKey: '2026-12-03', pinnedOnly: true, untaggedOnly: true,
+      query: '联调', tag: 'api', tags: ['api', '发布'], tagMatchMode: 'all' as const,
+      dayKey: '2026-12-03', pinnedOnly: true, untaggedOnly: true,
     }
     expect(formatSearchResultsMarkdown(entries, filters)).toBe([
       '筛选：关键词 "联调" · 2026-12-03 · 仅看置顶 · 无标签 · 共 1 条', '',

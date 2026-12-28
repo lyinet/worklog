@@ -1,5 +1,5 @@
 import { useMemo, type Ref } from 'react'
-import type { SearchFilters } from '../domain/search'
+import { selectedSearchTags, toggleSearchTag, type SearchFilters } from '../domain/search'
 import { formatSearchResultsMarkdown } from '../domain/summary'
 import type { Entry } from '../domain/types'
 import { useCopyFeedback, type CopyFeedback } from './clipboard'
@@ -9,6 +9,11 @@ const DATE_RANGES = [
   ['today', '今天'],
   ['thisWeek', '本周'],
   ['thisMonth', '本月'],
+] as const
+
+const TAG_MATCH_MODES = [
+  ['any', '满足任意'],
+  ['all', '满足全部'],
 ] as const
 
 function chipClass(active: boolean): string {
@@ -50,8 +55,14 @@ export function SearchBar({
   onClearFilters,
 }: SearchBarProps) {
   const { query, dateRange = 'all', dayKey, pinnedOnly = false, untaggedOnly = false } = filters
-  // null 对应「全部标签」，无标签模式下这一组按钮都不选中。
-  const activeTag = untaggedOnly ? undefined : filters.tag
+  const selectedTags = selectedSearchTags(filters)
+  const allTags = !untaggedOnly && selectedTags.length === 0
+  const lastSelectedTag = selectedTags.at(-1)
+  const tagCounts = new Map(tags.map(({ tag, count }) => [tag, count]))
+  // 删掉最后一条相关记录后，仍保留已选标签，方便单独取消。
+  for (const tag of selectedTags) {
+    if (!tagCounts.has(tag)) tagCounts.set(tag, 0)
+  }
   const { copy, feedback } = useCopyFeedback(1800)
   // 切回相同条件也不复用之前的反馈，包括迟到的剪贴板写入结果。
   const copyKey = useMemo(() => Symbol(), [entries, filters])
@@ -135,8 +146,8 @@ export function SearchBar({
           无标签
         </button>
       </div>
-      {(dayKey !== undefined || tags.length > 0) && (
-        <div className="mt-2 flex items-center gap-1.5 pb-0.5">
+      {(dayKey !== undefined || tagCounts.size > 0) && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 pb-0.5">
           {dayKey !== undefined && (
             <button
               type="button"
@@ -147,34 +158,57 @@ export function SearchBar({
               {dayKey} <span aria-hidden="true">×</span>
             </button>
           )}
-          {tags.length > 0 && (
-            <div
-              role="group"
-              aria-label="按标签筛选"
-              className="no-scrollbar flex min-w-0 gap-1.5 overflow-x-auto"
-            >
-              <button
-                ref={activeTag === null ? revealTag : undefined}
-                type="button"
-                aria-pressed={activeTag === null}
-                onClick={() => onChange({ tag: null })}
-                className={chipClass(activeTag === null)}
+          {tagCounts.size > 0 && (
+            <div className="flex min-w-0 grow flex-wrap gap-1.5">
+              <div
+                role="group"
+                aria-label="按标签筛选"
+                className="no-scrollbar flex w-40 grow gap-1.5 overflow-x-auto"
               >
-                全部标签
-              </button>
-              {tags.map(({ tag, count }) => (
                 <button
-                  key={tag}
-                  ref={activeTag === tag ? revealTag : undefined}
+                  ref={allTags ? revealTag : undefined}
                   type="button"
-                  aria-pressed={activeTag === tag}
-                  onClick={() => onChange({ tag: activeTag === tag ? null : tag })}
-                  className={chipClass(activeTag === tag)}
+                  aria-pressed={allTags}
+                  onClick={() => onChange({ tags: [], untaggedOnly: false })}
+                  className={chipClass(allTags)}
                 >
-                  #{tag}
-                  <span className="ml-1 tabular-nums text-[#4a4a50]">{count}</span>
+                  全部标签
                 </button>
-              ))}
+                {Array.from(tagCounts, ([tag, count]) => {
+                  const active = selectedTags.includes(tag)
+                  return (
+                    <button
+                      key={tag}
+                      ref={tag === lastSelectedTag ? revealTag : undefined}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onChange(toggleSearchTag(filters, tag))}
+                      className={chipClass(active)}
+                    >
+                      #{tag}
+                      <span className="ml-1 tabular-nums text-[#4a4a50]">{count}</span>
+                    </button>
+                  )
+                })}
+              </div>
+              {selectedTags.length >= 2 && (
+                <div role="group" aria-label="多标签匹配方式" className="flex shrink-0 gap-1">
+                  {TAG_MATCH_MODES.map(([mode, label]) => {
+                    const active = (filters.tagMatchMode ?? 'any') === mode
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onChange({ tagMatchMode: mode })}
+                        className={chipClass(active)}
+                      >
+                        {label}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>

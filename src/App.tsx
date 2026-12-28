@@ -10,9 +10,15 @@ import { Timeline, type TimelineHandle } from './components/Timeline'
 import { TopBar } from './components/TopBar'
 import { UndoBar } from './components/UndoBar'
 import { groupByDay } from './domain/grouping'
-import { applyFilters, hasActiveFilters, mergeSearchFilters, type SearchFilters } from './domain/search'
+import {
+  applyFilters,
+  EMPTY_FILTERS,
+  hasActiveFilters,
+  mergeSearchFilters,
+  searchFiltersAfterRename,
+  type SearchFilters,
+} from './domain/search'
 import { computeStats, summarize } from './domain/stats'
-import { activeTagAfterRename } from './domain/tagManage'
 import { rankTagSuggestions } from './domain/tagSuggest'
 import { useEntries } from './state/useEntries'
 import { useImportUndo } from './state/useImportUndo'
@@ -20,14 +26,6 @@ import { useNotificationReplies } from './state/useNotificationReplies'
 import { useSnippets } from './state/useSnippets'
 import { createStore } from './storage/idb'
 import { MemoryStore } from './storage/types'
-
-const EMPTY_FILTERS: SearchFilters = {
-  query: '',
-  tag: null,
-  dateRange: 'all',
-  pinnedOnly: false,
-  untaggedOnly: false,
-}
 
 /** 原生壳里手动拉起软键盘；浏览器里什么都不做。 */
 async function showNativeKeyboard(): Promise<void> {
@@ -254,9 +252,7 @@ export default function App() {
         onDismissImportResult={backup.dismissResult}
         onRenameTag={async (source, target) => {
           const result = await renameTag(source, target)
-          setFilters((current) =>
-            mergeSearchFilters(current, { tag: activeTagAfterRename(current.tag, result) }),
-          )
+          setFilters((current) => searchFiltersAfterRename(current, result))
           return result
         }}
         onAddSnippet={snippets.add}

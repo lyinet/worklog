@@ -1,5 +1,5 @@
 import type { DayGroup, Entry } from './types'
-import type { SearchDateRange, SearchFilters } from './search'
+import { selectedSearchTags, type SearchDateRange, type SearchFilters } from './search'
 import { groupByDay } from './grouping'
 import { normalizeTag } from './tags'
 import { dayKey, formatClock, startOfDay } from './time'
@@ -175,10 +175,19 @@ export function formatSearchResultsMarkdown(
 
   const lines: string[] = []
   if (filters) {
-    const { query, tag, dateRange = 'all', dayKey: exactDay, pinnedOnly, untaggedOnly } = filters
+    const { query, dateRange = 'all', dayKey: exactDay, pinnedOnly, untaggedOnly } = filters
+    const tags = selectedSearchTags(filters).map((tag) => '#' + tag)
     const conditions: string[] = []
     if (query.trim()) conditions.push('关键词 ' + JSON.stringify(query.trim()))
-    if (tag && !untaggedOnly) conditions.push('#' + tag)
+    if (tags.length > 1) {
+      conditions.push(
+        filters.tagMatchMode === 'all'
+          ? `${tags.join(' + ')}（满足全部）`
+          : `${tags.join(' / ')}（满足任意）`,
+      )
+    } else if (tags[0]) {
+      conditions.push(tags[0])
+    }
     if (dateRange !== 'all') conditions.push(RANGE_LABELS[dateRange])
     if (exactDay !== undefined) conditions.push(exactDay)
     if (pinnedOnly) conditions.push('仅看置顶')

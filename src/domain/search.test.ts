@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyFilters,
+  EMPTY_FILTERS,
   getSearchDateRangeStart,
   hasActiveFilters,
   matchesDateRange,
   matchesQuery,
   mergeSearchFilters,
+  searchFiltersAfterRename,
+  selectedSearchTags,
+  selectedTagsAfterRename,
+  toggleSearchTag,
   type SearchDateRange,
+  type SearchFilters,
 } from './search'
 import type { Entry } from './types'
 
@@ -83,10 +89,26 @@ describe('getSearchDateRangeStart / matchesDateRange', () => {
   })
 })
 
+describe('selectedSearchTags', () => {
+  it('未提供 tags 时读取旧 tag，显式空数组覆盖旧值', () => {
+    const filters = { query: '', tag: 'api' }
+    expect(selectedSearchTags(filters)).toEqual(['api'])
+    expect(selectedSearchTags({ ...filters, tags: [] })).toEqual([])
+  })
+
+  it('按选择顺序去重、去掉空串，不修改原数组', () => {
+    const tags = ['发布', '', 'api', '发布']
+    expect(selectedSearchTags({ query: '', tag: '旧', tags })).toEqual(['发布', 'api'])
+    expect(tags).toEqual(['发布', '', 'api', '发布'])
+  })
+})
+
 describe('mergeSearchFilters', () => {
-  const empty = { query: '', tag: null, dateRange: 'all', pinnedOnly: false, untaggedOnly: false } as const
   const tagged = Object.freeze({ query: '联调', tag: 'api', pinnedOnly: true })
-  const untagged = Object.freeze({ ...tagged, tag: null, untaggedOnly: true })
+  const untagged = Object.freeze({
+    ...tagged, tag: null, tags: [], tagMatchMode: 'any', untaggedOnly: true,
+  })
+  const multi: SearchFilters = { ...tagged, tags: ['api', 'bug'], tagMatchMode: 'all' }
 
   it('打开无标签会清除具体标签，关闭时不恢复旧标签', () => {
     const next = mergeSearchFilters(tagged, Object.freeze({ untaggedOnly: true }))
@@ -97,17 +119,101 @@ describe('mergeSearchFilters', () => {
   })
 
   it('选中具体标签会关闭无标签，保留其余筛选', () => {
-    expect(mergeSearchFilters(untagged, { tag: 'api' })).toEqual({ ...tagged, untaggedOnly: false })
+    expect(mergeSearchFilters(untagged, { tag: 'api' })).toEqual({
+      ...tagged, tags: ['api'], tagMatchMode: 'any', untaggedOnly: false,
+    })
   })
 
   it('统计面板从空筛选钻取标签时只启用目标标签', () => {
-    expect(mergeSearchFilters(empty, { tag: 'api' })).toEqual({ ...empty, tag: 'api' })
+    expect(mergeSearchFilters(EMPTY_FILTERS, { tag: 'api' })).toEqual({
+      ...EMPTY_FILTERS, tag: 'api', tags: ['api'],
+    })
   })
 
-  it('清空后关闭无标签，所有筛选都不生效', () => {
-    const cleared = mergeSearchFilters({ ...untagged, dateRange: 'today' }, empty)
-    expect(cleared.untaggedOnly).toBe(false)
-    expect(hasActiveFilters(cleared)).toBe(false)
+  it('统计面板钻取具体日期时不启用标签或相对时间范围', () => {
+    const dayKey = '2026-05-06'
+    expect(mergeSearchFilters(EMPTY_FILTERS, { dayKey })).toEqual({ ...EMPTY_FILTERS, dayKey })
+  })
+
+  it('时间线单选替换多选，保留关键词、日期和置顶', () => {
+    const current = { ...multi, dayKey: '2026-05-06' }
+    const next = mergeSearchFilters(current, { tag: '发布' })
+    expect(next).toEqual({
+      ...current, tag: '发布', tags: ['发布'], tagMatchMode: 'any', untaggedOnly: false,
+    })
+  })
+
+  it('旧调用只传 tag: null 时清空多选，显式 tags 仍优先', () => {
+    expect(mergeSearchFilters(multi, { tag: null })).toEqual({
+      ...tagged, tag: null, tags: [], tagMatchMode: 'any',
+    })
+    expect(mergeSearchFilters(multi, { tag: null, tags: ['bug', '发布'] })).toMatchObject({
+      tag: 'bug', tags: ['bug', '发布'], tagMatchMode: 'all',
+    })
+  })
+
+  it('切换模式、关键词、日期范围和置顶均保留已选标签', () => {
+    const exact = { ...multi, dayKey: '2026-05-06' }
+    const any = mergeSearchFilters(exact, { tagMatchMode: 'any' })
+    expect(any).toEqual({ ...exact, tagMatchMode: 'any' })
+    const today = mergeSearchFilters(exact, { dateRange: 'today', dayKey: undefined })
+    const unpinned = mergeSearchFilters(today, { pinnedOnly: false })
+    expect(mergeSearchFilters(unpinned, { query: '回归' })).toEqual({
+      ...multi, dateRange: 'today', query: '回归', pinnedOnly: false,
+    })
+  })
+
+  it('关闭含残留多选的无标签筛选时，不恢复旧标签或匹配模式', () => {
+    const legacy = { ...multi, untaggedOnly: true }
+    expect(selectedSearchTags(legacy)).toEqual([])
+    expect(mergeSearchFilters(legacy, { untaggedOnly: false })).toEqual({
+      ...untagged, untaggedOnly: false,
+    })
+  })
+
+  it('从无标签或多选点击全部标签时保留其他条件', () => {
+    const allTags = { tags: [], untaggedOnly: false }
+    const expected = { ...untagged, untaggedOnly: false }
+    expect(mergeSearchFilters(untagged, allTags)).toEqual(expected)
+    expect(mergeSearchFilters(multi, allTags)).toEqual(expected)
+  })
+
+  it('多选与无标签双向互斥，同时指定时无标签优先', () => {
+    expect(mergeSearchFilters(multi, { untaggedOnly: true })).toEqual(untagged)
+    expect(mergeSearchFilters(untagged, { tags: multi.tags })).toEqual({
+      ...multi, tagMatchMode: 'any', untaggedOnly: false,
+    })
+    expect(mergeSearchFilters(multi, { tags: ['发布'], untaggedOnly: true })).toEqual(untagged)
+  })
+
+  it('切换标签保留选择顺序，降到单选后重置模式，取消最后一个回到全部标签', () => {
+    const toggle = (filters: SearchFilters, tag: string) =>
+      mergeSearchFilters(filters, toggleSearchTag(filters, tag))
+    const two = toggle(tagged, 'bug')
+    expect(two).toEqual({ ...multi, tagMatchMode: 'any', untaggedOnly: false })
+    const all = mergeSearchFilters(two, { tagMatchMode: 'all' })
+    const three = toggle(all, '发布')
+    expect(three.tags).toEqual(['api', 'bug', '发布'])
+    expect(three.tagMatchMode).toBe('all')
+    const one = toggle(all, 'api')
+    expect(one).toMatchObject({ tag: 'bug', tags: ['bug'], tagMatchMode: 'any' })
+    expect(toggle(one, 'api').tagMatchMode).toBe('any')
+    expect(toggle(one, 'bug')).toEqual({ ...untagged, untaggedOnly: false })
+  })
+
+  it('从无标签点击具体标签时只选中该标签', () => {
+    expect(mergeSearchFilters(untagged, toggleSearchTag(untagged, 'api'))).toEqual({
+      ...tagged, tags: ['api'], tagMatchMode: 'any', untaggedOnly: false,
+    })
+  })
+
+  it('清空恢复空选择与默认模式，所有筛选都不生效', () => {
+    expect(EMPTY_FILTERS).toMatchObject({
+      tag: null, tags: [], tagMatchMode: 'any', untaggedOnly: false,
+    })
+    expect(hasActiveFilters(EMPTY_FILTERS)).toBe(false)
+    expect(mergeSearchFilters({ ...untagged, dateRange: 'today' }, EMPTY_FILTERS)).toEqual(EMPTY_FILTERS)
+    expect(mergeSearchFilters(multi, EMPTY_FILTERS)).toEqual(EMPTY_FILTERS)
   })
 
   it('清除标签不会关闭无标签，其他字段正常更新', () => {
@@ -118,6 +224,45 @@ describe('mergeSearchFilters', () => {
 
   it('同一次更新有冲突时无标签优先', () => {
     expect(mergeSearchFilters(tagged, { tag: 'bug', untaggedOnly: true })).toEqual(untagged)
+  })
+})
+
+describe('selectedTagsAfterRename / searchFiltersAfterRename', () => {
+  const tags = ['api', 'bug', '发布']
+  const plan = { kind: 'rename', sourceTag: 'bug', targetTag: '修复', affectedCount: 2 } as const
+  const current: SearchFilters = {
+    ...EMPTY_FILTERS, query: '联调', tag: 'bug', tags: ['bug', '发布'], tagMatchMode: 'all',
+  }
+
+  it('只替换源标签并保留顺序', () => {
+    expect(selectedTagsAfterRename(tags, plan)).toEqual(['api', '修复', '发布'])
+    expect(tags).toEqual(['api', 'bug', '发布'])
+  })
+
+  it('重命名首个已选标签会同步旧字段，保留全匹配与其他条件', () => {
+    expect(searchFiltersAfterRename(current, plan)).toEqual({
+      ...current, tag: '修复', tags: ['修复', '发布'],
+    })
+  })
+
+  it('合并去重时保留首次出现的位置，缩为单选后同步旧字段并重置模式', () => {
+    const merge = { ...plan, kind: 'merge', targetTag: '发布' } as const
+    expect(selectedTagsAfterRename(['bug', 'api', '发布'], merge)).toEqual(['发布', 'api'])
+    expect(searchFiltersAfterRename(current, merge)).toEqual({
+      ...current, tags: ['发布'], tag: '发布', tagMatchMode: 'any',
+    })
+  })
+
+  it('改名完成前用户已切换选择时，保留当前筛选', () => {
+    const changed = mergeSearchFilters(current, toggleSearchTag(current, 'bug'))
+    expect(searchFiltersAfterRename(changed, plan)).toBe(changed)
+  })
+
+  it('错误、无变化和无关标签均返回原选择', () => {
+    expect(selectedTagsAfterRename(tags, { error: '无效' })).toBe(tags)
+    expect(selectedTagsAfterRename(tags, { ...plan, targetTag: 'bug' })).toBe(tags)
+    expect(selectedTagsAfterRename(tags, { ...plan, affectedCount: 0 })).toBe(tags)
+    expect(selectedTagsAfterRename(tags, { ...plan, sourceTag: '其他' })).toBe(tags)
   })
 })
 
@@ -135,6 +280,41 @@ describe('applyFilters', () => {
     older,
   ]
   const filters = { query: '登录', tag: 'api' }
+
+  it('空选择不过滤，单选与旧 tag 一致，显式 tags 优先', () => {
+    expect(applyFilters(entries, { query: '', tag: 'api', tags: [] })).toEqual(entries)
+    const single = { ...filters, tag: 'bug', tags: ['api'] }
+    expect(applyFilters(entries, single)).toEqual(applyFilters(entries, filters))
+    expect(applyFilters(entries, { ...single, tagMatchMode: 'all' })).toEqual([first, second, older])
+  })
+
+  it('默认和 any 取并集，all 取交集，均保留输入顺序', () => {
+    const both = entry('both', now, '联调', ['bug', 'api', '发布'])
+    const bug = entry('bug', now, '测试', ['bug'])
+    const list = [first, entry('other', now, '部署', ['发布']), both, bug, entry('none', now)]
+    const multi = { query: '', tag: null, tags: ['api', 'bug'] }
+    expect(applyFilters(list, multi)).toEqual([first, both, bug])
+    expect(applyFilters(list, { ...multi, tagMatchMode: 'any' })).toEqual([first, both, bug])
+    expect(applyFilters(list, { ...multi, tagMatchMode: 'all' })).toEqual([both])
+    expect(applyFilters(list, { ...multi, untaggedOnly: true })).toEqual([list[4]])
+  })
+
+  it('多标签与关键词、时间范围、具体日期和仅看置顶取交集', () => {
+    const tags = ['api', 'bug']
+    const match = { ...entry('both', midnight, '登录联调', tags), pinned: true }
+    const list = [
+      match,
+      { ...first, pinned: true },
+      { ...entry('other', now, '部署', tags), pinned: true },
+      { ...entry('yesterday', midnight - 1, '登录联调', tags), pinned: true },
+      entry('unpinned', now, '登录联调', tags),
+    ]
+    const multi = { ...filters, tags, tagMatchMode: 'all', dateRange: 'today', pinnedOnly: true, now } as const
+    expect(applyFilters(list, multi)).toEqual([match])
+    expect(applyFilters(list, { ...multi, tagMatchMode: 'any' })).toEqual([match, list[1]])
+    expect(applyFilters(list, { ...multi, dayKey: '2026-05-05' })).toEqual([])
+    expect(applyFilters(list, { ...multi, dayKey: '2026-05-05', dateRange: 'all' })).toEqual([list[3]])
+  })
 
   it('无标签只保留 tags 为空的记录，关闭或省略时保持原结果', () => {
     const a = entry('a1', now, '联调')
@@ -281,6 +461,12 @@ describe('applyFilters', () => {
 })
 
 describe('hasActiveFilters', () => {
+  it('仅有效的已选标签激活筛选，空选择覆盖旧标签，模式本身不算筛选', () => {
+    expect(hasActiveFilters({ query: '', tag: null, tags: ['api', 'bug'] })).toBe(true)
+    expect(hasActiveFilters({ query: '', tag: 'api', tags: [] })).toBe(false)
+    expect(hasActiveFilters({ query: '', tag: null, tags: [''], tagMatchMode: 'all' })).toBe(false)
+  })
+
   it('只有精确日时也算筛选，清除后不再生效', () => {
     const exact = { query: '', tag: null, dayKey: '2026-05-06' }
     expect(hasActiveFilters(exact)).toBe(true)

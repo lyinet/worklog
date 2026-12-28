@@ -1,4 +1,5 @@
 import { isEntryPinned } from './entries'
+import type { TagRenamePreview } from './tagManage'
 import { dayKey, startOfDay, startOfMonth, startOfWeek } from './time'
 import type { Entry } from './types'
 
@@ -6,12 +7,47 @@ export type SearchDateRange = 'all' | 'today' | 'thisWeek' | 'thisMonth'
 
 export interface SearchFilters {
   query: string
+  /** 兼容单选调用。提供 tags 时以它为准，合并后 tag 同步为首个已选标签。 */
   tag: string | null
+  tags?: string[]
+  /** 默认 any（满足任意），多选时保留之前已命中的记录。 */
+  tagMatchMode?: 'any' | 'all'
   dateRange?: SearchDateRange
   /** 本地日历日 YYYY-MM-DD。只有 undefined 表示未筛选，非法值无匹配。 */
   dayKey?: string
   pinnedOnly?: boolean
   untaggedOnly?: boolean
+}
+
+export const EMPTY_FILTERS: SearchFilters = {
+  query: '',
+  tag: null,
+  tags: [],
+  tagMatchMode: 'any',
+  dateRange: 'all',
+  pinnedOnly: false,
+  untaggedOnly: false,
+}
+
+export function selectedSearchTags({ tag, tags, untaggedOnly }: Partial<SearchFilters>): string[] {
+  if (untaggedOnly) return []
+  if (tags === undefined) return tag ? [tag] : []
+  return [...new Set(tags.filter(Boolean))]
+}
+
+export function toggleSearchTag(filters: SearchFilters, tag: string): Partial<SearchFilters> {
+  const tags = selectedSearchTags(filters)
+  return { tags: tags.includes(tag) ? tags.filter((t) => t !== tag) : [...tags, tag] }
+}
+
+export function selectedTagsAfterRename(
+  tags: string[],
+  plan: TagRenamePreview | { error: string },
+): string[] {
+  if ('error' in plan || plan.affectedCount === 0) return tags
+  const { sourceTag, targetTag } = plan
+  if (sourceTag === targetTag || !tags.includes(sourceTag)) return tags
+  return [...new Set(tags.map((tag) => tag === sourceTag ? targetTag : tag))]
 }
 
 export function mergeSearchFilters(
@@ -20,9 +56,28 @@ export function mergeSearchFilters(
 ): SearchFilters {
   const next = { ...current, ...changes }
   // 同一次更新同时指定无标签和具体标签时，无标签优先。
-  if (changes.untaggedOnly) next.tag = null
-  else if (changes.tag) next.untaggedOnly = false
+  if (changes.untaggedOnly) {
+    next.tags = []
+  } else if (changes.tags !== undefined || changes.tag !== undefined) {
+    // 只传 tag 时替换整个选择，传 null 则清空。
+    next.tags = selectedSearchTags(changes)
+    if (next.tags.length) next.untaggedOnly = false
+  } else {
+    // 关闭无标签时沿用之前的有效选择，忽略可能残留的旧标签。
+    next.tags = selectedSearchTags(current)
+  }
+  next.tag = next.tags[0] ?? null
+  if (next.tags.length < 2 || !next.tagMatchMode) next.tagMatchMode = 'any'
   return next
+}
+
+export function searchFiltersAfterRename(
+  current: SearchFilters,
+  plan: TagRenamePreview,
+): SearchFilters {
+  const tags = selectedSearchTags(current)
+  const renamed = selectedTagsAfterRename(tags, plan)
+  return renamed === tags ? current : mergeSearchFilters(current, { tags: renamed })
 }
 
 export function getSearchDateRangeStart(range: SearchDateRange, now = Date.now()): number | null {
@@ -47,19 +102,13 @@ export function matchesDateRange(entry: Entry, range: SearchDateRange, now?: num
   return createdSince(entry, getSearchDateRangeStart(range, now))
 }
 
-export function hasActiveFilters({
-  query,
-  tag,
-  dateRange = 'all',
-  dayKey: exactDay,
-  pinnedOnly = false,
-  untaggedOnly = false,
-}: SearchFilters): boolean {
+export function hasActiveFilters(filters: SearchFilters): boolean {
+  const { query, dateRange = 'all', dayKey: exactDay, pinnedOnly, untaggedOnly } = filters
   return (
     pinnedOnly ||
     untaggedOnly ||
     query.trim().length > 0 ||
-    Boolean(tag) ||
+    selectedSearchTags(filters).length > 0 ||
     dateRange !== 'all' ||
     exactDay !== undefined
   )
@@ -87,16 +136,24 @@ export function applyFilters(
   entries: readonly Entry[],
   filters: SearchFilters & { now?: number },
 ): Entry[] {
-  const { query, tag, dateRange = 'all', dayKey: exactDay, pinnedOnly, untaggedOnly, now } = filters
+  const { query, dateRange = 'all', dayKey: exactDay, pinnedOnly, untaggedOnly, now } = filters
   // 直接比对本地日键，不解析输入，避免不存在的日期被自动顺延到下月。
   if (exactDay !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(exactDay)) return []
   const start = getSearchDateRangeStart(dateRange, now)
+  const tags = selectedSearchTags(filters)
+  function matchesTags(entry: Entry): boolean {
+    if (untaggedOnly) return entry.tags.length === 0
+    if (!tags.length) return true
+    return filters.tagMatchMode === 'all'
+      ? tags.every((tag) => entry.tags.includes(tag))
+      : tags.some((tag) => entry.tags.includes(tag))
+  }
   return entries.filter(
     (e) =>
       (!pinnedOnly || isEntryPinned(e)) &&
       createdSince(e, start) &&
       (exactDay === undefined || dayKey(e.createdAt) === exactDay) &&
-      (untaggedOnly ? e.tags.length === 0 : !tag || e.tags.includes(tag)) &&
+      matchesTags(e) &&
       matchesQuery(e, query),
   )
 }

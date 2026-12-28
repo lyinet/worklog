@@ -4,17 +4,20 @@ import { describe, expect, it } from 'vitest'
 import { applyFilters, hasActiveFilters, type SearchFilters } from '../domain/search'
 import { SearchBar, searchCopyLabel } from './SearchBar'
 
-function renderSearchBar(filters: SearchFilters) {
+function renderSearchBar(
+  filters: SearchFilters,
+  tags = [{ tag: '发布', count: 1 }, { tag: '测试', count: 1 }],
+) {
   const time = new Date(2026, 2, 2, 10).getTime()
   const entries = [
     { id: '0', text: '完成联调', tags: [], createdAt: time, updatedAt: time },
-    { id: '1', text: '上线 #发布', tags: ['发布'], createdAt: time, updatedAt: time },
+    { id: '1', text: '上线 #发布 #测试', tags: ['发布', '测试'], createdAt: time, updatedAt: time },
   ]
   return renderToStaticMarkup(createElement(SearchBar, {
     inputRef: null,
     filters,
     entries: applyFilters(entries, filters),
-    tags: [{ tag: '发布', count: 1 }],
+    tags,
     totalCount: entries.length,
     hasActiveFilter: hasActiveFilters(filters),
     onChange: () => {},
@@ -33,6 +36,57 @@ describe('SearchBar', () => {
     const html = renderSearchBar({ query: '', tag: null })
     expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>无标签<\/button>/)
     expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>全部标签<\/button>/)
+    expect(html).not.toContain('多标签匹配方式')
+  })
+
+  it('只选一个标签时不显示匹配方式', () => {
+    const html = renderSearchBar({ query: '', tag: '测试', tags: ['发布', '发布', ''] })
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>#发布<span/)
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>#测试<span/)
+    expect(html).not.toContain('满足任意')
+    expect(html).not.toContain('满足全部')
+  })
+
+  it('多选时按下所有已选标签和默认的满足任意', () => {
+    const html = renderSearchBar({ query: '', tag: null, tags: ['发布', '测试'] })
+    expect(html).toContain('aria-label="清空全部筛选"')
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>#发布<span/)
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>#测试<span/)
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>全部标签<\/button>/)
+    const tagGroup = html.match(/<div role="group" aria-label="按标签筛选"[^>]*>.*?<\/div>/)?.[0]
+    expect(tagGroup).toContain('overflow-x-auto')
+    expect(tagGroup).not.toContain('多标签匹配方式')
+    const modes = html.match(/<div role="group" aria-label="多标签匹配方式"[^>]*>.*?<\/div>/)?.[0]
+    expect(modes).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>满足任意<\/button>/)
+    expect(modes).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>满足全部<\/button>/)
+  })
+
+  it('已选标签没有记录后仍可单独取消，其余标签保留原计数', () => {
+    const html = renderSearchBar({ query: '', tag: '发布', tags: ['发布', '归档'], tagMatchMode: 'all' })
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>#归档<span[^>]*>0<\/span><\/button>/)
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>#发布<span[^>]*>1<\/span><\/button>/)
+    expect(html.match(/>#发布<span/g)).toHaveLength(1)
+    expect(html).toContain('找到 0 条')
+    expect(html).toContain('多标签匹配方式')
+  })
+
+  it('标签列表为空时也能看到并取消旧单选', () => {
+    const html = renderSearchBar({ query: '', tag: '归档' }, [])
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>#归档<span[^>]*>0<\/span><\/button>/)
+    expect(html).not.toContain('多标签匹配方式')
+  })
+
+  it('切到满足全部时只按下对应的模式按钮', () => {
+    const html = renderSearchBar({ query: '', tag: null, tags: ['发布', '测试'], tagMatchMode: 'all' })
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>满足任意<\/button>/)
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>满足全部<\/button>/)
+  })
+
+  it('无标签模式忽略残留多选并隐藏匹配方式', () => {
+    const html = renderSearchBar({ query: '', tag: null, tags: ['发布', '测试'], untaggedOnly: true })
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>#发布<span/)
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>#测试<span/)
+    expect(html).not.toContain('多标签匹配方式')
   })
 
   it('只开启无标签时按钮选中，显示命中数和清空按钮', () => {
