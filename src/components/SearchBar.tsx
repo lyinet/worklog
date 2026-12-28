@@ -14,6 +14,7 @@ const DATE_RANGES = [
   ['all', '全部'],
   ['today', '今天'],
   ['yesterday', '昨天'],
+  ['recent7', '最近 7 天'],
   ['lastWeek', '上周'],
   ['thisWeek', '本周'],
   ['thisMonth', '本月'],

@@ -132,6 +132,14 @@ describe('toFilteredMarkdown', () => {
     }).split('\n')[0])
   })
 
+  it('导出最近 7 天的筛选结果时，标题下方写明最近 7 天和命中数', () => {
+    const md = toFilteredMarkdown([bug], { query: '', tag: null, dateRange: 'recent7' })
+    expect(md.split('\n').slice(0, 2)).toEqual([
+      '# 工作记录（筛选结果）',
+      '筛选：最近 7 天 · 共 1 条',
+    ])
+  })
+
   it('组合筛选说明沿用搜索结果的条件顺序和文字', () => {
     const filters: SearchFilters = {
       query: '调通',

@@ -40,7 +40,7 @@ function copyButton(html: string) {
 }
 
 describe('SearchBar', () => {
-  it('昨天紧挨今天，时间按钮按全部、今天、昨天、上周、本周、本月排列', () => {
+  it('最近 7 天紧挨昨天，时间按钮按全部、今天、昨天、最近 7 天、上周、本周、本月排列', () => {
     const html = renderSearchBar({ query: '', tag: null, dateRange: 'lastWeek' })
     const timeGroup = html.match(/<div role="group" aria-label="按时间筛选"[^>]*>.*?<\/div>/)?.[0] ?? ''
     const group = timeGroup.replace(/^.*?>/, '').replace(/<\/div>$/, '')
@@ -51,6 +51,7 @@ describe('SearchBar', () => {
       ['全部', 'false'],
       ['今天', 'false'],
       ['昨天', 'false'],
+      ['最近 7 天', 'false'],
       ['上周', 'true'],
       ['本周', 'false'],
       ['本月', 'false'],
@@ -65,6 +66,22 @@ describe('SearchBar', () => {
       ['全部', 'false'],
       ['今天', 'false'],
       ['昨天', 'true'],
+      ['最近 7 天', 'false'],
+      ['上周', 'false'],
+      ['本周', 'false'],
+      ['本月', 'false'],
+    ])
+  })
+
+  it('最近 7 天按钮选中时只有它带有 aria-pressed', () => {
+    const html = renderSearchBar({ query: '', tag: null, dateRange: 'recent7' })
+    const group = html.match(/<div role="group" aria-label="按时间筛选"[^>]*>(.*?)<\/div>/)?.[1] ?? ''
+    const buttons = group.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g)
+    expect(Array.from(buttons, ([, pressed, label]) => [label, pressed])).toEqual([
+      ['全部', 'false'],
+      ['今天', 'false'],
+      ['昨天', 'false'],
+      ['最近 7 天', 'true'],
       ['上周', 'false'],
       ['本周', 'false'],
       ['本月', 'false'],
@@ -78,6 +95,7 @@ describe('SearchBar', () => {
     })
     expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>上周<\/button>/)
     expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>昨天<\/button>/)
+    expect(html).toMatch(/<button\b[^>]*aria-pressed="false"[^>]*>最近 7 天<\/button>/)
     expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>仅看置顶<\/button>/)
     expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>无标签<\/button>/)
   })

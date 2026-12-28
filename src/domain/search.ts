@@ -3,7 +3,7 @@ import type { TagRenamePreview } from './tagManage'
 import { dayKey, startOfDay, startOfMonth, startOfWeek } from './time'
 import type { Entry } from './types'
 
-export type SearchDateRange = 'all' | 'today' | 'yesterday' | 'lastWeek' | 'thisWeek' | 'thisMonth'
+export type SearchDateRange = 'all' | 'today' | 'yesterday' | 'recent7' | 'lastWeek' | 'thisWeek' | 'thisMonth'
 
 export interface SearchFilters {
   query: string
@@ -95,6 +95,11 @@ function searchDateBounds(range: SearchDateRange, now = Date.now()): SearchDateB
       const today = new Date(startOfDay(now))
       const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
       return { start: start.getTime(), endExclusive: today.getTime() }
+    }
+    case 'recent7': {
+      const today = new Date(startOfDay(now))
+      const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6)
+      return { start: start.getTime() }
     }
     case 'lastWeek': {
       const endExclusive = startOfWeek(now, 1)
