@@ -129,8 +129,8 @@ export function useFilterPresets(storage?: FilterPresetStorage): UseFilterPreset
     [mutateLatest],
   )
   const remove = useCallback(
-    (id: string) => publish(deleteFilterPreset(state.current, id)),
-    [publish],
+    (id: string) => mutateLatest((current) => deleteFilterPreset(current, id)),
+    [mutateLatest],
   )
   const removeWithUndo = useCallback((id: string) => mutateLatest((current) => {
     const index = current.findIndex((item) => item.id === id)

@@ -441,12 +441,12 @@ export function SearchBar({
               <button type="button" onClick={cancelSavingPreset} className={chipClass(false)}>取消</button>
             </span>
           )}
-          {presetFeedback && (
-            <span role="status" className="shrink-0 whitespace-nowrap text-[12px] text-[#e8b4b4]">
-              {presetFeedback}
-            </span>
-          )}
         </div>
+      )}
+      {hasPresetRow && presetFeedback && (
+        <p role="status" className="mt-1 text-[12px] text-[#e8b4b4]">
+          {presetFeedback}
+        </p>
       )}
       {(dayKey !== undefined || tagCounts.size > 0) && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5 pb-0.5">
