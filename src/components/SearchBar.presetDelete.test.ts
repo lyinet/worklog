@@ -43,7 +43,7 @@ describe('搜索栏删除常用筛选', () => {
         remove(view)
       },
       view => {
-        expect(view.feedback).toBe('保存失败')
+        expect(view.feedback).toBe('删除失败：计划')
         app.data.raw = latest
         remove(view)
       },
@@ -70,8 +70,8 @@ describe('搜索栏删除常用筛选', () => {
       },
       view => {
         expect(view.names).toEqual(['计划', '复盘'])
-        expect(view.feedback).toBe('保存失败')
-        expect(view.messages).toEqual(['保存失败'])
+        expect(view.feedback).toBe('删除失败：计划')
+        expect(view.messages).toEqual(['删除失败：计划'])
         expect(view.buttons.has('撤销')).toBe(false)
         expect(app.data.raw).toBe(raw)
         expect(app.setItem).toHaveBeenCalledTimes(fault === '写入失败' ? 1 : 0)
@@ -95,7 +95,7 @@ describe('搜索栏删除常用筛选', () => {
         view.click('删除常用筛选 复盘')
       },
       view => {
-        expect(view.messages).toEqual(['已删除筛选：计划', '保存失败'])
+        expect(view.messages).toEqual(['删除失败：复盘', '已删除筛选：计划'])
         expect(view.buttons.has('撤销')).toBe(true)
         expect(app.data.raw).toBe(serializeFilterPresets([review]))
         view.click('删除常用筛选 复盘')
@@ -122,7 +122,7 @@ describe('搜索栏删除常用筛选', () => {
         view.click('删除常用筛选 复盘')
       },
       view => {
-        expect(view.messages).toEqual(['已删除筛选：计划', '保存失败'])
+        expect(view.messages).toEqual(['删除失败：复盘', '已删除筛选：计划'])
         expect(app.setItem).toHaveBeenCalledOnce()
         view.click('撤销')
       },
@@ -208,7 +208,7 @@ describe('搜索栏删除常用筛选', () => {
     app.open(
       remove,
       view => {
-        expect(view.feedback).toBe('保存失败')
+        expect(view.feedback).toBe('删除失败：计划')
         view.click('保存当前筛选')
       },
       view => {

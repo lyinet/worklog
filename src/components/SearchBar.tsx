@@ -1,9 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
 import {
+  createFilterPreset,
   isPresetActive,
+  matchesFilterPresetSnapshot,
   presetToFilters,
+  restoreFilterPreset,
   type DeletedFilterPreset,
   type FilterPreset,
+  type FilterPresetError,
   type FilterPresetMutationResult,
 } from '../domain/filterPresets'
 import { selectedSearchTags, toggleSearchTag, type SearchDateRange, type SearchFilters } from '../domain/search'
@@ -40,8 +44,9 @@ export function dateRangeChange(dateRange: SearchDateRange): Partial<SearchFilte
   return { dateRange, dayKey: undefined, customRange: undefined }
 }
 
-function chipClass(active: boolean): string {
-  return `shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] ${
+function chipClass(active: boolean, wrap = false): string {
+  const size = wrap ? 'min-w-0 whitespace-normal [overflow-wrap:anywhere]' : 'shrink-0 whitespace-nowrap'
+  return `${size} rounded-full border px-2.5 py-1 text-[12px] ${
     active
       ? 'border-[#2f4a3c] bg-[#14201a] text-[#7ee2a8]'
       : 'border-[#232326] text-[#7a7a80]'
@@ -118,13 +123,13 @@ interface SearchBarProps {
   onSavePreset?: (name: string, filter: SearchFilters) => FilterPresetMutationResult
   onDeletePreset?: (id: string) => FilterPresetMutationResult
   onRestorePreset?: (deleted: DeletedFilterPreset) => FilterPresetMutationResult
+  presetManagerOpen?: boolean
   onManagePresets?: () => void
 }
 
-type PresetFeedback = {
-  action: 'save' | 'delete' | 'restore'
-  message: string
-}
+type PresetFeedback =
+  | { action: 'delete'; preset: FilterPreset }
+  | { action: 'restore'; error: FilterPresetError }
 
 export function presetErrorMessage(error: FilterPresetMutationResult['error']): string {
   switch (error) {
@@ -161,6 +166,7 @@ export function SearchBar({
   onSavePreset,
   onDeletePreset,
   onRestorePreset,
+  presetManagerOpen = false,
   onManagePresets,
 }: SearchBarProps) {
   const { query, dateRange = 'all', customRange, pinnedOnly = false, untaggedOnly = false } = filters
@@ -183,16 +189,41 @@ export function SearchBar({
   const noteCount = matchedNotes?.size ?? 0
   const canCopy = matchCount > 0 || noteCount > 0
   const recordCount = <>找到 {matchCount} 条<span className="sr-only">，共 {totalCount} 条</span></>
-  const [savingPreset, setSavingPreset] = useState(false)
-  const [presetName, setPresetName] = useState('')
+  const [presetName, setPresetName] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<FilterPresetError | null>(null)
   const [presetFeedback, setPresetFeedback] = useState<PresetFeedback | null>(null)
   const [deletedPreset, setDeletedPreset] = useState<DeletedFilterPreset | null>(null)
   const pendingUndo = useRef<DeletedFilterPreset | null>(null)
   const hasPresetRow = presets.length > 0 || hasActiveFilter
+  const savingPreset = hasActiveFilter && presetName !== null
+  // 清空条件后结束命名，避免撤销或下次输入关键词时重新弹出并抢走焦点。
+  if (!hasActiveFilter && presetName !== null) setPresetName(null)
 
-  useEffect(() => () => {
-    pendingUndo.current = null
-  }, [])
+  // 当前条件或列表变化后，只保留仍成立的校验错误。校验不生成随机 ID，也不写存储。
+  const saveMessage = savingPreset && saveError && (saveError === 'storage-failed' ||
+    createFilterPreset(presets, presetName, filters, { makeId: () => '' }).error === saveError)
+    ? presetErrorMessage(saveError) : null
+  if (saveError && !saveMessage) setSaveError(null)
+
+  // 只有完整的删除快照重新出现才算已恢复。仅 ID、名称或条件冲突时仍可重试。
+  const alreadyRestored = deletedPreset && matchesFilterPresetSnapshot(
+    presets.find(item => item.id === deletedPreset.preset.id), deletedPreset.preset,
+  )
+  if (alreadyRestored) setDeletedPreset(null)
+  const undoTarget = presetManagerOpen || alreadyRestored ? null : deletedPreset
+  const failedDelete = presetFeedback?.action === 'delete' && matchesFilterPresetSnapshot(
+    presets.find(item => item.id === presetFeedback.preset.id), presetFeedback.preset,
+  ) ? presetFeedback.preset : null
+  const restoreError = presetFeedback?.action === 'restore' && deletedPreset && !alreadyRestored &&
+    (presetFeedback.error === 'storage-failed' ||
+      restoreFilterPreset(presets, deletedPreset).error === presetFeedback.error)
+    ? presetFeedback.error : null
+  if (presetFeedback && !failedDelete && !restoreError) setPresetFeedback(null)
+
+  useLayoutEffect(() => {
+    pendingUndo.current = undoTarget
+    return () => { pendingUndo.current = null }
+  }, [undoTarget])
 
   function rememberUndo(next: DeletedFilterPreset | null) {
     // 让旧按钮的回调在下一次渲染前就失效。
@@ -200,57 +231,62 @@ export function SearchBar({
     setDeletedPreset(next)
   }
 
-  function showPresetResult(action: PresetFeedback['action'], result: FilterPresetMutationResult) {
-    setPresetFeedback(result.ok ? null : { action, message: presetErrorMessage(result.error) })
+  function clearDeleteError() {
+    setPresetFeedback(current => current?.action === 'delete' ? null : current)
+  }
+
+  function managePresets() {
+    // 面板关闭后使用新的回调，打开前的旧按钮不能再提交撤销。
+    if (pendingUndo.current) rememberUndo({ ...pendingUndo.current })
+    clearDeleteError()
+    onManagePresets?.()
   }
 
   function applyPreset(preset: FilterPreset) {
     if (!onApplyPreset) return
     rememberUndo(null)
-    setPresetFeedback(current => current?.action === 'save' ? current : null)
+    setPresetFeedback(null)
     onApplyPreset(presetToFilters(preset))
   }
 
   function beginSavingPreset() {
     setPresetName('')
-    setPresetFeedback(null)
-    setSavingPreset(true)
+    clearDeleteError()
   }
 
   function cancelSavingPreset() {
-    setSavingPreset(false)
-    setPresetFeedback(null)
+    setPresetName(null)
+    setSaveError(null)
   }
 
   function savePreset() {
-    if (!onSavePreset || invalidCustomRange) return
+    if (!onSavePreset || presetName === null || !hasActiveFilter || invalidCustomRange) return
     const result = onSavePreset(presetName, filters)
-    showPresetResult('save', result)
-    if (result.ok) {
-      setSavingPreset(false)
-      rememberUndo(null)
+    if (!result.ok) {
+      setSaveError(result.error ?? 'storage-failed')
+      return
     }
+    cancelSavingPreset()
+    setPresetFeedback(null)
+    rememberUndo(null)
   }
 
   function deletePreset(id: string) {
     if (!onDeletePreset) return
     const result = onDeletePreset(id)
     // 其他页面已删除时只同步列表。本页实际删掉筛选后才替换上次撤销。
-    if (result.error === 'not-found') {
-      setPresetFeedback(null)
-      return
-    }
-    showPresetResult('delete', result)
+    const failed = !result.ok && result.error !== 'not-found' && result.presets.find(item => item.id === id)
+    setPresetFeedback(failed ? { action: 'delete', preset: failed } : null)
     if (result.ok && result.deleted) rememberUndo(result.deleted)
   }
 
   function undoDeletePreset() {
-    if (!onRestorePreset || !deletedPreset || pendingUndo.current !== deletedPreset) return
+    if (!onRestorePreset || !undoTarget || pendingUndo.current !== undoTarget) return
     // 同一个回调只提交一次。失败时保留原筛选和位置，交给下一次渲染的按钮重试。
     pendingUndo.current = null
-    const result = onRestorePreset(deletedPreset)
-    showPresetResult('restore', result)
-    rememberUndo(result.ok ? null : { ...deletedPreset })
+    const result = onRestorePreset(undoTarget)
+    setPresetFeedback(result.ok ? null : { action: 'restore', error: result.error ?? 'storage-failed' })
+    rememberUndo(result.ok ? null : { ...undoTarget })
   }
 
   return (
@@ -415,65 +451,71 @@ export function SearchBar({
         </div>
       </div>
       {hasPresetRow && (
-        <div className="no-scrollbar mt-2 flex min-w-0 items-center gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="常用筛选">
-          <span className="shrink-0 whitespace-nowrap text-[12px] text-[#7a7a80]">常用筛选</span>
-          {presets.length > 0 && onManagePresets && (
-            <button
-              type="button"
-              aria-label="管理常用筛选"
-              onClick={onManagePresets}
-              className={chipClass(false)}
-            >
-              管理
-            </button>
-          )}
-          {presets.map((preset) => {
-            const active = isPresetActive(preset, filters)
-            return (
-              <span key={preset.id} className="inline-flex shrink-0 items-center gap-0.5">
-                <button
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => applyPreset(preset)}
-                  className={chipClass(active)}
-                >
-                  {preset.name}
-                </button>
-                <button
-                  type="button"
-                  aria-label={`删除常用筛选 ${preset.name}`}
-                  onClick={() => deletePreset(preset.id)}
-                  className="px-1.5 py-1 text-[13px] text-[#7a7a80]"
-                >
-                  <span aria-hidden="true">×</span>
-                </button>
-              </span>
-            )
-          })}
-          {hasActiveFilter && !savingPreset && (
-            <button
-              type="button"
-              disabled={invalidCustomRange}
-              onClick={beginSavingPreset}
-              className={`${chipClass(false)} disabled:opacity-40`}
-            >
-              保存当前筛选
-            </button>
-          )}
+        <div className="mt-2 min-w-0 pb-0.5" role="group" aria-label="常用筛选">
+          <div className="no-scrollbar flex min-w-0 items-center gap-1.5 overflow-x-auto">
+            <span className="shrink-0 whitespace-nowrap text-[12px] text-[#7a7a80]">常用筛选</span>
+            {presets.length > 0 && onManagePresets && (
+              <button
+                type="button"
+                aria-label="管理常用筛选"
+                onClick={managePresets}
+                className={chipClass(false)}
+              >
+                管理
+              </button>
+            )}
+            {presets.map((preset) => {
+              const active = isPresetActive(preset, filters)
+              return (
+                <span key={preset.id} className="inline-flex max-w-full shrink-0 items-center gap-0.5">
+                  <button
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => applyPreset(preset)}
+                    className={chipClass(active, true)}
+                  >
+                    {preset.name}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`删除常用筛选 ${preset.name}`}
+                    onClick={() => deletePreset(preset.id)}
+                    className="shrink-0 px-1.5 py-1 text-[13px] text-[#7a7a80]"
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
+                </span>
+              )
+            })}
+            {hasActiveFilter && !savingPreset && (
+              <button
+                type="button"
+                disabled={invalidCustomRange}
+                onClick={beginSavingPreset}
+                className={`${chipClass(false)} disabled:opacity-40`}
+              >
+                保存当前筛选
+              </button>
+            )}
+          </div>
           {savingPreset && (
-            <span className="inline-flex shrink-0 items-center gap-1">
+            <span className="mt-1.5 flex w-full min-w-0 items-center gap-1.5">
               <input
                 type="text"
                 value={presetName}
-                onChange={(event) => setPresetName(event.target.value)}
+                onChange={(event) => {
+                  setPresetName(event.target.value)
+                  setSaveError(null)
+                }}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent?.isComposing || event.keyCode === 229) return
                   handlePresetNameKeyDown(event, cancelSavingPreset)
                   if (event.key === 'Enter') savePreset()
                 }}
                 aria-label="常用筛选名称"
                 placeholder="筛选名称"
                 autoFocus
-                className="w-24 rounded-lg border border-[#3a3a40] bg-[#131315] px-2 py-1 text-[12px] text-[#ededed] outline-none focus:border-[#7ee2a8]"
+                className="min-w-0 flex-1 rounded-lg border border-[#3a3a40] bg-[#131315] px-2 py-1 text-[12px] text-[#ededed] outline-none focus:border-[#7ee2a8]"
               />
               <button
                 type="button"
@@ -488,10 +530,18 @@ export function SearchBar({
           )}
         </div>
       )}
-      {deletedPreset && onRestorePreset && (
+      {!presetManagerOpen && saveMessage && (
+        <p role="status" className="mt-1 text-[12px] text-[#e8b4b4]">{saveMessage}</p>
+      )}
+      {!presetManagerOpen && failedDelete && (
+        <p role="status" className="mt-1 text-[12px] text-[#e8b4b4] [overflow-wrap:anywhere]">
+          {`删除失败：${failedDelete.name}`}
+        </p>
+      )}
+      {undoTarget && onRestorePreset && (
         <div className="mt-2 flex min-w-0 items-center gap-2 rounded-xl bg-[#14201a] px-3 text-[#7ee2a8]">
           <p role="status" className="min-w-0 flex-1 py-1 text-[13px] [overflow-wrap:anywhere]">
-            {`已删除筛选：${deletedPreset.preset.name}`}
+            {`已删除筛选：${undoTarget.preset.name}`}
           </p>
           <button
             type="button"
@@ -502,9 +552,9 @@ export function SearchBar({
           </button>
         </div>
       )}
-      {presetFeedback && (hasPresetRow || presetFeedback.action !== 'save') && (
+      {undoTarget && onRestorePreset && restoreError && (
         <p role="status" className="mt-1 text-[12px] text-[#e8b4b4]">
-          {presetFeedback.message}
+          {restoreError === 'storage-failed' ? '恢复失败' : presetErrorMessage(restoreError)}
         </p>
       )}
       {(dayKey !== undefined || tagCounts.size > 0) && (

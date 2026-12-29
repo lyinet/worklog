@@ -496,6 +496,7 @@ export default function App() {
           onSavePreset={(name, filter) => filterPresets.create(name, filter)}
           onDeletePreset={filterPresets.removeWithUndo}
           onRestorePreset={filterPresets.restore}
+          presetManagerOpen={filterPresetManagerOpen}
           onManagePresets={() => setFilterPresetManagerOpen(true)}
         />
       )}

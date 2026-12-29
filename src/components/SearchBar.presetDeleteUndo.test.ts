@@ -169,7 +169,7 @@ describe('搜索栏撤销机会的保留与清除', () => {
         view.click('保存')
       },
       view => {
-        expect(view.messages).toEqual(['已删除筛选：计划', '保存失败'])
+        expect(view.messages).toEqual(['保存失败', '已删除筛选：计划'])
         expect(view.value('常用筛选名称')).toBe('每周总结')
         expect(app.data.raw).toBe('[]')
         view.click('保存')
@@ -193,7 +193,7 @@ describe('搜索栏撤销机会的保留与清除', () => {
       click('保存当前筛选'),
       click('保存'),
       view => {
-        expect(view.messages).toEqual(['已删除筛选：计划', '请输入名称'])
+        expect(view.messages).toEqual(['请输入名称', '已删除筛选：计划'])
         view.click('取消')
       },
       view => {
@@ -223,7 +223,7 @@ describe('搜索栏撤销机会的保留与清除', () => {
       view => view.change('常用筛选名称', '复盘'),
       click('保存'),
       view => {
-        expect(view.messages).toEqual(['已删除筛选：计划', '名称已存在'])
+        expect(view.messages).toEqual(['名称已存在', '已删除筛选：计划'])
         view.click('复盘')
       },
       view => {
@@ -247,7 +247,7 @@ describe('搜索栏撤销机会的保留与清除', () => {
         undo(view)
       },
       view => {
-        expect(view.messages).toEqual(['已删除筛选：计划', '保存失败'])
+        expect(view.messages).toEqual(['已删除筛选：计划', '恢复失败'])
         view.click('复盘')
         undo(view)
       },
@@ -350,7 +350,7 @@ describe('搜索栏撤销失败后重试', () => {
       },
       view => {
         expect(view.hasRow).toBe(false)
-        expect(view.messages).toEqual(['已删除筛选：计划', '保存失败'])
+        expect(view.messages).toEqual(['已删除筛选：计划', '恢复失败'])
         expect(app.data.raw).toBe(raw)
         expect(app.setItem).toHaveBeenCalledTimes(fault === '写入失败' ? 2 : 1)
         app.data.raw = serializeFilterPresets([added])

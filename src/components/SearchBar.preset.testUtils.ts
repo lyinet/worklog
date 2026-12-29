@@ -48,11 +48,24 @@ function controls(view: JSX.Element, filters: SearchFilters) {
       if (!input) throw new Error('没有输入框 ' + label)
       input.props.onChange({ target: { value } })
     },
+    keyDown(label: string, key: string, isComposing = false, keyCode = 0) {
+      const input = inputs.get(label)
+      if (!input) throw new Error('没有输入框 ' + label)
+      const event = {
+        key, keyCode, nativeEvent: { isComposing },
+        preventDefault: vi.fn(), stopPropagation: vi.fn(),
+      }
+      input.props.onKeyDown(event)
+      return event
+    },
   }
 }
 
-type Step = (view: ReturnType<typeof controls>) => void
-type View = (api: UseFilterPresets, filters: SearchFilters, setFilters: (next: SearchFilters) => void) => JSX.Element
+type Controls = ReturnType<typeof controls>
+type Step = (view: Controls & {
+  manager: () => Controls
+  sync: (presets: FilterPreset[]) => void
+}) => void
 
 export function session(initial: FilterPreset[], initialFilters = EMPTY_FILTERS) {
   const data = { raw: serializeFilterPresets(initial) }
@@ -62,15 +75,42 @@ export function session(initial: FilterPreset[], initialFilters = EMPTY_FILTERS)
   const onRestore = vi.fn<UseFilterPresets['restore']>()
 
   // 每次打开使用同一份存储，一次打开内保留筛选、组件和 hook 的状态。
-  function run(render: View, steps: Step[]) {
+  function run(steps: Step[], manageOnly = false) {
     function Probe() {
       const [index, setIndex] = useState(0)
       const [filters, setFilters] = useState(initialFilters)
+      const [managerOpen, setManagerOpen] = useState(manageOnly)
       const api = useFilterPresets(storage)
-      const view = render(api, filters, setFilters)
+      // 两个组件共用同一个 hook。每步调用顺序固定，只有打开面板才暴露它的控件。
+      const search = SearchBar({
+        inputRef: null, filters, tags: [], entries: [], reviewOrder: 'newest', totalCount: 0,
+        hasActiveFilter: hasActiveFilters(filters),
+        onChange: changes => setFilters(mergeSearchFilters(filters, changes)),
+        onClearFilters: () => setFilters(EMPTY_FILTERS),
+        presets: api.presets, onApplyPreset: setFilters, onSavePreset: api.create,
+        onDeletePreset: api.removeWithUndo, onRestorePreset: onRestore.mockImplementation(api.restore),
+        presetManagerOpen: managerOpen, onManagePresets: () => setManagerOpen(true),
+      })
+      const manager = FilterPresetManagerSheet({
+        presets: api.presets, filters, onClose: () => setManagerOpen(false),
+        onRename: api.rename, onUndoRename: api.undoRename, onMove: api.move,
+        onUpdate: api.update, onUndoUpdate: api.undoUpdate,
+        onDelete: api.removeWithUndo, onRestore: api.restore,
+      })
+      const view = manageOnly ? manager : search
       const step = steps[index]
       if (step) {
-        step(controls(view, filters))
+        step({
+          ...controls(view, filters),
+          manager() {
+            if (!managerOpen) throw new Error('常用筛选管理未打开')
+            return controls(manager, filters)
+          },
+          sync(presets) {
+            data.raw = serializeFilterPresets(presets)
+            api.reload()
+          },
+        })
         setIndex(index + 1)
       }
       return view
@@ -78,20 +118,10 @@ export function session(initial: FilterPreset[], initialFilters = EMPTY_FILTERS)
     return renderToStaticMarkup(createElement(Probe))
   }
   function open(...steps: Step[]) {
-    return run((api, filters, setFilters) => SearchBar({
-      inputRef: null, filters, tags: [], entries: [], reviewOrder: 'newest', totalCount: 0,
-      hasActiveFilter: hasActiveFilters(filters),
-      onChange: changes => setFilters(mergeSearchFilters(filters, changes)),
-      onClearFilters: () => setFilters(EMPTY_FILTERS),
-      presets: api.presets, onApplyPreset: setFilters, onSavePreset: api.create,
-      onDeletePreset: api.removeWithUndo, onRestorePreset: onRestore.mockImplementation(api.restore),
-    }), steps)
+    return run(steps)
   }
   function manage(...steps: Step[]) {
-    return run(api => FilterPresetManagerSheet({
-      presets: api.presets, onClose: () => {}, onRename: api.rename, onMove: api.move,
-      onDelete: api.removeWithUndo, onRestore: api.restore,
-    }), steps)
+    return run(steps, true)
   }
   return { data, getItem, setItem, onRestore, open, manage }
 }
