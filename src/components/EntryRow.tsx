@@ -1,3 +1,4 @@
+import type { PinFailures, RowPinFailure } from './usePinFailures'
 import { useEffect, useRef, useState } from 'react'
 import { changedCreatedAt } from '../domain/editDraftRecovery'
 import { isEntryPinned } from '../domain/entries'
@@ -22,6 +23,7 @@ interface EntryRowProps {
   rankedTags: readonly TagSuggestion[]
   onUpdate: (id: string, text: string, createdAt?: number) => Promise<boolean | void>
   onTogglePin: (id: string) => Promise<void>
+  pinFailures?: PinFailures
   onDuplicate: (id: string) => Promise<void>
   onSaveAsSnippet: (id: string, trigger: HTMLButtonElement) => void
   onDelete: (id: string) => Promise<void>
@@ -100,6 +102,7 @@ export function EntryRow({
   rankedTags,
   onUpdate,
   onTogglePin,
+  pinFailures,
   onDuplicate,
   onSaveAsSnippet,
   onDelete,
@@ -112,7 +115,7 @@ export function EntryRow({
   onRestoredEdit,
 }: EntryRowProps) {
   const restoredForThisEntry = restoredEdit?.entryId === entry.id
-  const [mode, setMode] = useState<'view' | 'edit' | 'delete'>(
+  const [mode, setLocalMode] = useState<'view' | 'edit' | 'delete'>(
     restoredForThisEntry ? 'edit' : 'view',
   )
   const [expanded, setExpanded] = useState(false)
@@ -122,6 +125,17 @@ export function EntryRow({
     restoredForThisEntry ? restoredEdit : null,
   )
   const restoreHandled = useRef(false)
+  // 恢复草稿也通过这里进入编辑，退出时保留原来的置顶失败提示。
+  function setMode(next: Parameters<typeof setLocalMode>[0]) {
+    if (!pinFailures) return setLocalMode(next)
+    const value = typeof next === 'function' ? next(mode) : next
+    setLocalMode(value)
+    const hidden = value === 'edit' || value === 'delete'
+    if (hidden || mode === 'edit' || mode === 'delete') {
+      pinFailures.setRowHidden(entry.id, hidden)
+    }
+  }
+
   const finishEdit = () => {
     clearEditDraftForEntry(entry.id)
     setRestoredDraft(null)
@@ -129,10 +143,16 @@ export function EntryRow({
   }
   const { busy, runAction, save } = useEntryActions(entry, onUpdate, finishEdit)
   const pinned = isEntryPinned(entry)
-  const [pinFailure, setPinFailure] = useState<{ id: string; pinned: boolean } | null>(null)
+  const [localFailure, setLocalFailure] = useState<RowPinFailure | null>(null)
+  const pinFailure = pinFailures ? pinFailures.rows.find(row => row.id === entry.id) : localFailure
   const showPinFailure = pinFailure?.id === entry.id && pinFailure.pinned === pinned
   // 其他入口改变置顶状态后，即使再切回原状态，也不应恢复旧提示。
-  if (pinFailure && !showPinFailure) setPinFailure(null)
+  if (!pinFailures && localFailure && !showPinFailure) setLocalFailure(null)
+
+  function setPinFailure(failure: RowPinFailure | null) {
+    if (pinFailures) pinFailures.setRow(entry.id, failure)
+    else setLocalFailure(failure)
+  }
 
   function handleTogglePin() {
     void runAction(async (id) => {

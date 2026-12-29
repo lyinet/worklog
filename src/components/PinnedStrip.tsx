@@ -1,35 +1,25 @@
-import { useMemo, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { splitHighlight } from '../domain/highlight'
-import { getPinnedEntries, pinnedStripView, pinnedSummary } from '../domain/pinnedStrip'
+import { pinnedSummary } from '../domain/pinnedStrip'
 import type { DayGroup, Entry } from '../domain/types'
+import { usePinnedView, type PinFailures } from './usePinFailures'
 
 interface PinnedStripProps {
   groups: readonly DayGroup<Entry>[]
   onJump: (id: string) => void
   onTogglePin: (id: string) => Promise<void>
+  pinFailures?: PinFailures
   highlightQuery?: string
 }
 
 const buttonStyle = 'min-h-11 rounded-lg active:bg-[#1c3026] focus-visible:outline-2 focus-visible:outline-[#7ee2a8]'
 
-export function usePinnedStrip({ groups, onJump, onTogglePin }: PinnedStripProps) {
-  const [expanded, setExpanded] = useState(false)
+export function usePinnedStrip({ groups, onJump, onTogglePin, pinFailures }: PinnedStripProps) {
+  const localView = usePinnedView(pinFailures ? [] : groups)
+  const { pinned, visible, hiddenCount, canExpand, expanded, setExpanded, failedId, setFailedId } =
+    pinFailures?.strip ?? localView
   const pending = useRef(new Set<string>())
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set())
-  const [failedId, setFailedId] = useState<string | null>(null)
-  const pinned = useMemo(() => getPinnedEntries(groups.flatMap((group) => group.entries)), [groups])
-  const { visible, hiddenCount, canExpand } = pinnedStripView(pinned, expanded)
-
-  // 缩到无需折叠时重置，之后恢复更多结果仍从前三条开始。
-  if (expanded && !canExpand) setExpanded(false)
-  // 筛选可能暂时隐藏失败行，只有在分组中确认已取消置顶时才清除提示。
-  if (
-    failedId !== null &&
-    !pinned.some((entry) => entry.id === failedId) &&
-    groups.some((group) => group.entries.some((entry) => entry.id === failedId))
-  ) {
-    setFailedId(null)
-  }
 
   async function unpin(id: string) {
     // 同一轮点击可能早于 disabled 生效，不能把两次切换都排进写入队列。

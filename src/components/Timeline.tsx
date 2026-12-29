@@ -1,3 +1,4 @@
+import type { PinFailures } from './usePinFailures'
 import { useEffect, useImperativeHandle, useMemo, type Ref } from 'react'
 import { indexDayNotes } from '../domain/dayNotes'
 import { dayToMarkdown, dayToPlainText } from '../domain/summary'
@@ -35,6 +36,7 @@ interface TimelineProps {
   rankedTags: readonly TagSuggestion[]
   onUpdate: (id: string, text: string, createdAt?: number) => Promise<boolean | void>
   onTogglePin: (id: string) => Promise<void>
+  pinFailures?: PinFailures
   onDuplicate: (id: string) => Promise<void>
   onSaveAsSnippet: (id: string, trigger: HTMLButtonElement) => void
   onDelete: (id: string) => Promise<void>
@@ -82,6 +84,7 @@ export function Timeline({
   rankedTags,
   onUpdate,
   onTogglePin,
+  pinFailures,
   onDuplicate,
   onSaveAsSnippet,
   onDelete,
@@ -145,6 +148,7 @@ export function Timeline({
           groups={groups}
           onJump={jump}
           onTogglePin={onTogglePin}
+          pinFailures={pinFailures}
           highlightQuery={highlightQuery}
         />
       )}
@@ -194,6 +198,7 @@ export function Timeline({
                   rankedTags={rankedTags}
                   onUpdate={onUpdate}
                   onTogglePin={onTogglePin}
+                  pinFailures={pinFailures}
                   onDuplicate={onDuplicate}
                   onSaveAsSnippet={onSaveAsSnippet}
                   onDelete={onDelete}

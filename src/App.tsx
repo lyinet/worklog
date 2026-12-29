@@ -1,3 +1,4 @@
+import { usePinFailures } from './components/usePinFailures'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BackupImportResult } from './components/BackupImportResult'
 import {
@@ -465,6 +466,10 @@ export default function App() {
     })
   }, [pendingJumpId, status, entries, filtered, keptEntryIds])
 
+  const pinFailures = usePinFailures(groups, selectionMode)
+  // 只有实际显示的置顶失败或批量失败会替全局错误播报。
+  const hasLocalFailure = pinFailures.visible || (selectionMode && batchFeedback?.error && !!batchFeedback.message)
+
   return (
     <div className="flex h-full flex-col bg-[#0b0b0c]">
       <TopBar
@@ -524,7 +529,10 @@ export default function App() {
       )}
 
       {error && (
-        <div className="mx-4 mb-2 rounded-xl border border-[#5a2a2a] bg-[#1d1414] px-3 py-2 text-[12px] text-[#e8b4b4]">
+        <div
+          role={hasLocalFailure ? undefined : 'alert'}
+          className="mx-4 mb-2 rounded-xl border border-[#5a2a2a] bg-[#1d1414] px-3 py-2 text-[12px] text-[#e8b4b4]"
+        >
           {error === EDIT_UNDO_CONFLICT ? error : `存储出错：${error}`}
         </div>
       )}
@@ -560,6 +568,7 @@ export default function App() {
             rankedTags={rankedTags}
             onUpdate={update}
             onTogglePin={togglePin}
+            pinFailures={pinFailures}
             onDuplicate={handleDuplicate}
             onSaveAsSnippet={(id, trigger) => setEntrySnippet({ id, trigger })}
             onDelete={handleDelete}
@@ -737,3 +746,5 @@ export default function App() {
     </div>
   )
 }
+
+export { EDIT_UNDO_CONFLICT }
