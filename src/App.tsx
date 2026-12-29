@@ -32,7 +32,7 @@ import { computeStats, summarize } from './domain/stats'
 import { formatSelectedEntriesMarkdown, formatSelectedEntriesPlainText } from './domain/summary'
 import { rankTagSuggestions } from './domain/tagSuggest'
 import { decideEditDraftRecovery } from './domain/editDraftRecovery'
-import { useEntries } from './state/useEntries'
+import { EDIT_UNDO_CONFLICT, useEntries } from './state/useEntries'
 import { useFilterPresets } from './state/useFilterPresets'
 import { useImportUndo } from './state/useImportUndo'
 import { useNotificationReplies } from './state/useNotificationReplies'
@@ -80,6 +80,8 @@ export default function App() {
     readSavedEntry,
     duplicate,
     update,
+    pendingEdit,
+    undoEdit,
     togglePin,
     renameTag,
     batchUpdateTag,
@@ -521,7 +523,7 @@ export default function App() {
 
       {error && (
         <div className="mx-4 mb-2 rounded-xl border border-[#5a2a2a] bg-[#1d1414] px-3 py-2 text-[12px] text-[#e8b4b4]">
-          存储出错：{error}
+          {error === EDIT_UNDO_CONFLICT ? error : `存储出错：${error}`}
         </div>
       )}
 
@@ -593,6 +595,7 @@ export default function App() {
             setBatchFeedback(null)
             void undoDateChange()
           }} />
+          <UndoBar pending={pendingEdit} onUndo={() => void undoEdit()} />
         </div>
       </div>
 

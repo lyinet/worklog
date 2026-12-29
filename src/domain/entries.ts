@@ -49,6 +49,51 @@ export function editEntry(entry: Entry, text: string, now = Date.now(), createdA
   return next
 }
 
+export interface EditChange {
+  before: Pick<Entry, 'text' | 'createdAt'>
+  expected: Entry
+}
+
+export function snapshotEdit(before: Entry, after: Entry): EditChange | null {
+  if (before.text.trim() === after.text.trim() && before.createdAt === after.createdAt) return null
+  return {
+    before: { text: before.text, createdAt: before.createdAt },
+    expected: { ...after, tags: [...after.tags] },
+  }
+}
+
+function matchesEdit(entry: Entry, expected: Entry): boolean {
+  return entry.id === expected.id && entry.deleteAfter === undefined &&
+    entry.updatedAt === expected.updatedAt && entry.createdAt === expected.createdAt &&
+    entry.text === expected.text && entry.pinned === expected.pinned &&
+    entry.tags.length === expected.tags.length && entry.tags.every((tag, i) => tag === expected.tags[i])
+}
+
+/** 只跟进从已知版本成功写出的置顶操作。导入等其他写入即使正文相同也使快照失效。 */
+export function trackEditWrites(
+  change: EditChange,
+  writes: readonly Entry[],
+  pinSources?: readonly Entry[],
+): EditChange | null {
+  const written = writes.find(entry => entry.id === change.expected.id)
+  if (!written) return change
+  const source = pinSources?.find(entry => entry.id === written.id)
+  if (!source || !matchesEdit(source, change.expected) || written.updatedAt <= source.updatedAt) return null
+  const expected = toggleEntryPin(change.expected, written.updatedAt)
+  return matchesEdit(written, expected) ? { ...change, expected } : null
+}
+
+/** 用库中最新记录保留置顶状态，恢复原文和精确时间，并作为新版本参与备份合并。 */
+export function undoEditInEntries(entries: readonly Entry[], change: EditChange | null, now = Date.now()) {
+  const current = change && entries.find(entry => entry.id === change.expected.id)
+  if (!change || !current || !matchesEdit(current, change.expected)) return { next: entries, writes: [] }
+
+  const { text, createdAt } = change.before
+  const restored = { ...current, text, createdAt, tags: parseTags(text) }
+  restored.updatedAt = nextUpdatedAt(restored, now)
+  return { next: entries.map(entry => entry === current ? restored : entry), writes: [restored] }
+}
+
 export function isEntryPinned(entry: Entry): boolean {
   return entry.pinned === true
 }
