@@ -181,6 +181,7 @@ describe('常用筛选管理面板撤销按钮的无障碍名称', () => {
 
 function expectRetry(steps: Step[], label: string, feedback: string) {
   const app = session([grove, lake], current)
+  const presetLabel = feedback.slice(feedback.indexOf('：') + 1)
   app.manage(
     ...steps,
     view => {
@@ -192,7 +193,7 @@ function expectRetry(steps: Step[], label: string, feedback: string) {
     },
     view => {
       expectUndo(view, label)
-      expect(view.messages).toEqual([feedback, '保存失败'])
+      expect(view.messages).toEqual([feedback, `保存失败：${presetLabel}`])
       expect(app.setItem).toHaveBeenCalledTimes(2)
       view.click(label)
     },

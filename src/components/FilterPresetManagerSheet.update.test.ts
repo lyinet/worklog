@@ -320,6 +320,7 @@ describe('管理器共用一次撤销', () => {
 
   it('条件未变化不写入，删除失败也不替换之前的更新撤销', () => {
     const app = session()
+    let deleteLabel = ''
     app.open(
       edit, preview, confirm, editSaved, previewSaved, confirm,
       view => {
@@ -331,10 +332,16 @@ describe('管理器共用一次撤销', () => {
       click('取消'),
       view => {
         app.setItem.mockImplementationOnce(() => { throw new Error('不可写') })
-        remove(view)
+        remove({
+          ...view,
+          click(label: string) {
+            deleteLabel = label.slice('删除常用筛选：'.length)
+            return view.click(label)
+          },
+        })
       },
       view => {
-        expect(view.alerts).toEqual(['保存失败'])
+        expect(view.alerts).toEqual([`保存失败：${deleteLabel}`])
         expect(view.statuses).toEqual([updateStatus])
         undo(view)
       },
@@ -346,8 +353,9 @@ describe('管理器共用一次撤销', () => {
     const app = session()
     const failRead = () => app.getItem.mockImplementationOnce(() => { throw new Error('不可读') })
     const renamed = { ...saved, name: '其他名称' }
+    const updatedLabel = updateStatus.slice('已更新筛选：'.length)
     const checkFailure: Step = view => {
-      expect(view.alerts).toEqual(['保存失败'])
+      expect(view.alerts).toEqual([`保存失败：${updatedLabel}`])
       expect(view.statuses).toEqual([updateStatus])
       expect(view.query).toBe(query)
       expect(app.stored()).toStrictEqual([saved, other])
@@ -380,7 +388,7 @@ describe('管理器共用一次撤销', () => {
         undo(view)
       },
       view => {
-        expect(view.alerts).toEqual(['这个筛选已变化，无法撤销'])
+        expect(view.alerts).toEqual([`这个筛选已变化，无法撤销：${updatedLabel}`])
         expect(view.statuses).toEqual([updateStatus])
         expect(app.stored()).toStrictEqual([renamed, other])
         app.otherTab([other, saved])

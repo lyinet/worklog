@@ -288,7 +288,7 @@ describe('搜索栏删除常用筛选', () => {
         view.click('删除常用筛选：复盘（关键词 "总结"）')
       },
       view => {
-        expect(view.messages).toEqual(['常用筛选不存在'])
+        expect(view.messages).toEqual(['常用筛选不存在：复盘（关键词 "总结"）'])
         expect(view.buttons.has('撤销')).toBe(false)
         expect(app.setItem).toHaveBeenCalledOnce()
         view.click('删除常用筛选：草稿（关键词 "待写"）')

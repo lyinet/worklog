@@ -235,7 +235,7 @@ describe('常用筛选管理器撤销删除', () => {
           undo(view)
         },
         view => {
-          expect(view.alerts).toEqual([message])
+          expect(view.alerts).toEqual([`${message}：复盘（关键词 "b"）`])
           expect(view.statuses).toEqual(['已删除筛选：复盘（关键词 "b"）'])
           expect(view.rows).toEqual(items.map(item => '常用筛选：' + presetLabel(item)))
           expect(app.saved()).toEqual(items)
@@ -256,7 +256,7 @@ describe('常用筛选管理器撤销删除', () => {
     const app = session([a])
     app.setItem.mockImplementationOnce(() => { throw new Error('空间不足') })
     const html = app.open(remove(a), view => {
-      expect(view.alerts).toEqual(['保存失败'])
+      expect(view.alerts).toEqual(['保存失败：计划（关键词 "a"）'])
       expect(view.statuses).toEqual([])
       expect(view.hasUndo).toBe(false)
       expect(view.rows).toEqual(['常用筛选：计划（关键词 "a"）'])
@@ -278,14 +278,14 @@ describe('常用筛选管理器撤销删除', () => {
         remove(b)(view)
       },
       view => {
-        expect(view.alerts).toEqual(['保存失败'])
+        expect(view.alerts).toEqual(['保存失败：复盘（关键词 "b"）'])
         expect(view.statuses).toEqual(['已删除筛选：计划（关键词 "a"）'])
         expect(app.saved()).toEqual([b, c])
         app.otherTab([c])
         remove(b)(view)
       },
       view => {
-        expect(view.alerts).toEqual(['常用筛选不存在'])
+        expect(view.alerts).toEqual(['常用筛选不存在：复盘（关键词 "b"）'])
         expect(view.statuses).toEqual(['已删除筛选：计划（关键词 "a"）'])
         expect(view.rows).toEqual(['常用筛选：清单（关键词 "c"）'])
         undo(view)
@@ -297,7 +297,7 @@ describe('常用筛选管理器撤销删除', () => {
   it('撤销读取和写入先后失败时保留未恢复状态，重试成功后清除提示', () => {
     const app = session([a, b])
     const verifyFailure: Step = view => {
-      expect(view.alerts).toEqual(['保存失败'])
+      expect(view.alerts).toEqual(['保存失败：复盘（关键词 "b"）'])
       expect(view.statuses).toEqual(['已删除筛选：复盘（关键词 "b"）'])
       expect(view.rows).toEqual(['常用筛选：计划（关键词 "a"）'])
       expect(app.saved()).toEqual([a])

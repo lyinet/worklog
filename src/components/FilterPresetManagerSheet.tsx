@@ -42,7 +42,7 @@ type UndoAction =
 const primary = 'min-h-11 rounded-xl bg-[#7ee2a8] py-3 text-[15px] font-medium text-[#0b0b0c] disabled:opacity-40'
 const secondary = 'min-h-11 rounded-xl bg-[#1b1b1f] py-3 text-[15px] text-[#c9c9ce] disabled:opacity-40'
 const rowAction = 'min-h-11 rounded-lg bg-[#1b1b1f] active:bg-[#232326] disabled:opacity-40'
-const alertStyle = 'rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4] [overflow-wrap:anywhere]'
+const alertStyle = 'min-w-0 rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4] [overflow-wrap:anywhere]'
 
 function renameDraft(preset: FilterPreset): RenameState {
   return { original: snapshotFilterPreset(preset), name: preset.name }
@@ -56,20 +56,22 @@ function presetLabel(preset: FilterPreset, conditions = presetConditions(preset)
   return `${preset.name}（${conditions}）`
 }
 
-function undoMessage(action: UndoAction): string {
+const undoVerbs = { rename: '重命名', update: '更新', delete: '删除' }
+
+function undoPreset(action: UndoAction): FilterPreset {
   switch (action.kind) {
-    case 'rename': return `已重命名筛选：${presetLabel(action.renamed.after)}`
-    case 'update': return `已更新筛选：${presetLabel(action.updated.after)}`
-    case 'delete': return `已删除筛选：${presetLabel(action.deleted.preset)}`
+    case 'rename': return action.renamed.after
+    case 'update': return action.updated.after
+    case 'delete': return action.deleted.preset
   }
 }
 
+function undoMessage(action: UndoAction): string {
+  return `已${undoVerbs[action.kind]}筛选：${presetLabel(undoPreset(action))}`
+}
+
 function undoButtonLabel(action: UndoAction): string {
-  switch (action.kind) {
-    case 'rename': return `撤销重命名：${presetLabel(action.renamed.after)}`
-    case 'update': return `撤销更新：${presetLabel(action.updated.after)}`
-    case 'delete': return `撤销删除：${presetLabel(action.deleted.preset)}`
-  }
+  return `撤销${undoVerbs[action.kind]}：${presetLabel(undoPreset(action))}`
 }
 
 export function FilterPresetManagerSheet({
@@ -191,15 +193,15 @@ export function FilterPresetManagerSheet({
     edit({ ...current, name, preview: undefined })
   }
 
-  function showResult(result: FilterPresetMutationResult) {
-    setError(result.ok ? null : presetErrorMessage(result.error))
+  function showResult(result: FilterPresetMutationResult, preset: FilterPreset) {
+    setError(result.ok ? null : `${presetErrorMessage(result.error)}：${presetLabel(preset)}`)
   }
 
   function showEditFailure(current: RenameState, result: FilterPresetMutationResult) {
     if (result.error === 'update-conflict' || result.error === 'not-found') {
       edit({ ...current, conflicted: true, preview: result.error === 'not-found' ? undefined : current.preview })
     } else {
-      showResult(result)
+      setError(presetErrorMessage(result.error))
     }
   }
 
@@ -227,9 +229,9 @@ export function FilterPresetManagerSheet({
     edit(null)
   }
 
-  function remove(id: string) {
-    const result = onDelete(id)
-    showResult(result)
+  function remove(preset: FilterPreset) {
+    const result = onDelete(preset.id)
+    showResult(result, preset)
     if (result.ok && result.deleted) rememberUndo({ kind: 'delete', deleted: result.deleted })
   }
 
@@ -240,13 +242,13 @@ export function FilterPresetManagerSheet({
     else if (undoAction.kind === 'update') result = onUndoUpdate?.(undoAction.updated)
     else result = onRestore(undoAction.deleted)
     if (!result) return
-    showResult(result)
+    showResult(result, undoPreset(undoAction))
     if (result.ok) rememberUndo(null)
   }
 
-  function move(id: string, direction: FilterPresetMoveDirection) {
+  function move(preset: FilterPreset, direction: FilterPresetMoveDirection) {
     if (hasQuery) return
-    showResult(onMove(id, direction))
+    showResult(onMove(preset.id, direction), preset)
   }
 
   const renameLabel = renaming && presetLabel(renaming.original)
@@ -470,7 +472,7 @@ export function FilterPresetManagerSheet({
                           type="button"
                           disabled={hasQuery || presetIndex === 0}
                           aria-label={`上移${rowLabel}`}
-                          onClick={() => move(preset.id, 'up')}
+                          onClick={() => move(preset, 'up')}
                           className={rowAction}
                         >
                           上移
@@ -479,7 +481,7 @@ export function FilterPresetManagerSheet({
                           type="button"
                           disabled={hasQuery || presetIndex === presets.length - 1}
                           aria-label={`下移${rowLabel}`}
-                          onClick={() => move(preset.id, 'down')}
+                          onClick={() => move(preset, 'down')}
                           className={rowAction}
                         >
                           下移
@@ -496,7 +498,7 @@ export function FilterPresetManagerSheet({
                         <button
                           type="button"
                           aria-label={`删除${rowLabel}`}
-                          onClick={() => remove(preset.id)}
+                          onClick={() => remove(preset)}
                           className={`${rowAction} text-[#c98b8b]`}
                         >
                           删除

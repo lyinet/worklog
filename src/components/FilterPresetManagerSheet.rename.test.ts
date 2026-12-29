@@ -504,7 +504,7 @@ describe('重命名与既有撤销', () => {
     const failWrite = () => app.setItem.mockImplementationOnce(() => { throw new Error('写入失败') })
     const checkFailure: Step = view => {
       expectConflict(view, '保留的草稿')
-      expect(view.alerts).toContain('保存失败')
+      expect(view.alerts).toContain('保存失败：计划（关键词 "安排"）')
       expect(view.statuses).toEqual(previous)
     }
     app.open(

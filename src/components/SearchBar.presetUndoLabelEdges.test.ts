@@ -334,7 +334,7 @@ describe('管理面板的编辑按钮与撤销条', () => {
       click(undo),
       view => {
         expect(view.buttons.has('删除常用筛选：林间（#石径）')).toBe(true)
-        expect(view.messages).toEqual([groveMessage, '已有相同筛选，无法恢复'])
+        expect(view.messages).toEqual([groveMessage, '已有相同筛选，无法恢复：林间（#松树）'])
         expectButton(view, '撤销', undo)
         view.sync([lake])
       },

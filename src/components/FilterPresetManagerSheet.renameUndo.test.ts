@@ -270,7 +270,7 @@ describe('撤销冲突和失败后的操作', () => {
         },
         view => {
           expect(view.statuses).toEqual([status])
-          expect(view.alerts).toEqual([message])
+          expect(view.alerts).toEqual([`${message}：${renamed.name}（${targetConditions}）`])
           expect(view.query).toBe(query)
           expect(app.stored()).toStrictEqual(latest)
           expect(app.setItem).toHaveBeenCalledOnce()
@@ -291,7 +291,7 @@ describe('撤销冲突和失败后的操作', () => {
   it('读取和写入先后失败都保留保存失败提示与撤销入口，重试成功清除两者', () => {
     const app = session()
     function expectFailure(view: View) {
-      expect(view.alerts).toEqual(['保存失败'])
+      expect(view.alerts).toEqual([`保存失败：${renamed.name}（${targetConditions}）`])
       expect(view.statuses).toEqual([status])
       expect(app.stored()).toStrictEqual([renamed, other])
     }
@@ -377,7 +377,7 @@ describe('撤销冲突和失败后的操作', () => {
           undo(view)
         },
         view => {
-          expect(view.alerts).toEqual(['这个筛选已变化，无法撤销'])
+          expect(view.alerts).toEqual([`这个筛选已变化，无法撤销：${renamed.name}（${targetConditions}）`])
           view.click('上移常用筛选：计划（关键词 "安排"）')
         },
         view => {
