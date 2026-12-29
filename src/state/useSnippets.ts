@@ -4,9 +4,11 @@ import {
   deleteSnippet as deleteSnippetValue,
   moveSnippet,
   restoreSnippet,
+  snippetCopyDraft,
   updateSnippet as updateSnippetValue,
   type DeletedSnippet,
   type Snippet,
+  type SnippetCopyResult,
   type SnippetDraft,
   type SnippetMoveDirection,
   type SnippetMutationResult,
@@ -18,6 +20,7 @@ import {
 export interface UseSnippets {
   snippets: Snippet[]
   reload: () => void
+  readCopyDraft: (id: string) => SnippetCopyResult
   add: (draft: SnippetDraft) => SnippetMutationResult
   update: (id: string, draft: SnippetDraft) => SnippetMutationResult
   remove: (id: string) => SnippetMutationResult
@@ -40,18 +43,14 @@ export function useSnippets(storage?: SnippetStorage): UseSnippets {
     if (current) sync(current)
   }, [sync])
 
-  const publish = useCallback((result: SnippetMutationResult): SnippetMutationResult => {
-    if (!result.ok) return result
-    if (!saveSnippets(result.snippets, storageRef.current)) {
-      return {
-        ok: false,
-        snippets: [...state.current],
-        error: 'storage-failed',
-      }
-    }
-    sync(result.snippets)
-    return result
-  }, [sync])
+  const readCopyDraft = useCallback((id: string): SnippetCopyResult => {
+    // 只读来源，避免其他页面的改名使正在确认的编辑行从查找结果中消失。
+    const current = tryLoadSnippetsForAppend(storageRef.current)
+    if (!current) return { ok: false, error: 'storage-read-failed' }
+    const source = current.find((snippet) => snippet.id === id)
+    if (!source) return { ok: false, error: 'not-found' }
+    return { ok: true, draft: snippetCopyDraft(source) }
+  }, [])
 
   const mutateLatest = useCallback((
     mutate: (current: readonly Snippet[]) => SnippetMutationResult,
@@ -60,15 +59,25 @@ export function useSnippets(storage?: SnippetStorage): UseSnippets {
     if (!current) return { ok: false, snippets: [...state.current], error: 'storage-read-failed' }
     // 即使操作冲突或写入失败，也显示其他页面已保存的列表。
     sync(current)
-    return publish(mutate(current))
-  }, [publish, sync])
+    const result = mutate(current)
+    if (!result.ok) return result
+    // 越界移动等操作只刷新列表，不写回。
+    const next = result.snippets
+    if (next.length === current.length && next.every((item, i) => item === current[i])) return result
+    if (!saveSnippets(next, storageRef.current)) {
+      return { ok: false, snippets: [...current], error: 'storage-failed' }
+    }
+    sync(next)
+    return result
+  }, [sync])
+
   const add = useCallback(
     (draft: SnippetDraft) => mutateLatest((current) => addSnippetValue(current, draft)),
     [mutateLatest],
   )
   const update = useCallback(
-    (id: string, draft: SnippetDraft) => publish(updateSnippetValue(state.current, id, draft)),
-    [publish],
+    (id: string, draft: SnippetDraft) => mutateLatest((current) => updateSnippetValue(current, id, draft)),
+    [mutateLatest],
   )
   const remove = useCallback(
     (id: string) => mutateLatest((current) => deleteSnippetValue(current, id)),
@@ -78,12 +87,12 @@ export function useSnippets(storage?: SnippetStorage): UseSnippets {
     (deleted: DeletedSnippet) => mutateLatest((current) => restoreSnippet(current, deleted)),
     [mutateLatest],
   )
-  const move = useCallback((id: string, direction: SnippetMoveDirection) => {
-    const current = state.current
-    const next = moveSnippet(current, id, direction)
-    const result = { ok: true, snippets: next }
-    return next.every((item, i) => item === current[i]) ? result : publish(result)
-  }, [publish])
+  const move = useCallback(
+    (id: string, direction: SnippetMoveDirection) => mutateLatest((current) => ({
+      ok: true, snippets: moveSnippet(current, id, direction),
+    })),
+    [mutateLatest],
+  )
 
-  return { snippets, reload, add, update, remove, restore, move }
+  return { snippets, reload, readCopyDraft, add, update, remove, restore, move }
 }

@@ -59,6 +59,7 @@ interface MenuSheetProps extends Pick<FilteredExportOptions, 'matchedNotes'> {
   onViewKept: (ids: string[]) => void
   onDismissImportResult: () => void
   onRenameTag: TagManagerSheetProps['onRenameTag']
+  readSnippetCopyDraft?: SnippetManagerSheetProps['readCopyDraft']
   onAddSnippet: SnippetManagerSheetProps['onAdd']
   onUpdateSnippet: SnippetManagerSheetProps['onUpdate']
   onDeleteSnippet: SnippetManagerSheetProps['onDelete']
@@ -233,6 +234,7 @@ export function MenuSheet({
   onViewKept,
   onDismissImportResult,
   onRenameTag,
+  readSnippetCopyDraft,
   onAddSnippet,
   onUpdateSnippet,
   onDeleteSnippet,
@@ -332,6 +334,7 @@ export function MenuSheet({
       <SnippetManagerSheet
         snippets={snippets}
         onClose={closeSheet}
+        readCopyDraft={readSnippetCopyDraft}
         onAdd={onAddSnippet}
         onUpdate={onUpdateSnippet}
         onDelete={onDeleteSnippet}

@@ -11,6 +11,10 @@ export interface SnippetDraft {
   body: string
 }
 
+export type SnippetCopyResult =
+  | { ok: true; draft: Required<SnippetDraft> }
+  | { ok: false; error: 'not-found' | 'storage-read-failed' }
+
 export interface DeletedSnippet {
   snippet: Snippet
   index: number
@@ -67,21 +71,55 @@ function failure(snippets: readonly Snippet[], error: SnippetError): SnippetMuta
   return { ok: false, snippets: [...snippets], error }
 }
 
+// 旧 WebView 缺少字素分段器。前置符、韩文字母和带组合符的连写文字在边界处保守地一起保留或舍去。
+const prepend = /[\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2\u0d4e\u{110bd}\u{110cd}\u{111c2}\u{111c3}\u{113d1}\u{1193f}\u{11941}\u{11a3a}\u{11a84}-\u{11a89}\u{11d46}\u{11f02}]/u
+const hangulLeading = /[\u1100-\u115f\ua960-\ua97c]/u
+const hangulVowelOrTrailing = /[\u1160-\u11ff\ud7b0-\ud7c6\ud7cb-\ud7fb]/u
+const conjunctScript = /[\u0900-\u0dff\u1000-\u109f\u1780-\u17ff\u1a00-\u1cff\ua800-\uabff\u{11000}-\u{11fff}]/u
+
+function fallbackLabelPrefix(text: string, limit: number): string {
+  let end = 0
+  let index = 0
+  let previous = ''
+  let regionalCount = 0
+  for (const char of text) {
+    if (index > limit) break
+    const regional = /\p{Regional_Indicator}/u.test(char)
+    // 也要看起点恰好在 limit 的码点，它可能和前面的码点属于同一字素。
+    const joined = /[\p{Grapheme_Extend}\p{M}\p{Emoji_Modifier}\u200d\u0e33\u0eb3]/u.test(char)
+      || previous === '\u200d' || prepend.test(previous)
+      || (regional && regionalCount % 2 === 1)
+      || (previous === '\r' && char === '\n')
+      || (hangulLeading.test(previous) && /\p{Script=Hangul}/u.test(char))
+      || (/\p{Script=Hangul}/u.test(previous) && hangulVowelOrTrailing.test(char))
+      || (/[\p{Grapheme_Extend}\p{M}]/u.test(previous) && conjunctScript.test(char))
+    if (!joined) end = index
+    regionalCount = regional ? regionalCount + 1 : 0
+    previous = char
+    index += char.length
+  }
+  return text.slice(0, end)
+}
+
+// 长度按 UTF-16 计数，保留完整后缀，截断点取第一个放不下的字素的起点。
+function labelWithSuffix(label: string, suffix: string): string {
+  const limit = MAX_SNIPPET_LABEL_LENGTH - suffix.length
+  if (label.length <= limit) return label + suffix
+  if (typeof Intl === 'undefined' || typeof Intl.Segmenter !== 'function') {
+    return fallbackLabelPrefix(label, limit) + suffix
+  }
+  const segments = new Intl.Segmenter().segment(label)
+  return label.slice(0, segments.containing(limit)?.index ?? 0) + suffix
+}
+
 export function snippetLabel(body: string, label?: string): string {
   const candidate = label?.trim() || body.trimStart().split(/[\r\n]/, 1)[0]?.trimEnd() || ''
   if (candidate.length <= MAX_SNIPPET_LABEL_LENGTH) return candidate
+  return labelWithSuffix(candidate, '…')
+}
 
-  // 长度沿用 UTF-16 计数，截断按字素。旧 WebView 至少按码点迭代，避免拆开代理对。
-  const parts = typeof Intl.Segmenter === 'function'
-    ? new Intl.Segmenter().segment(candidate)
-    : candidate
-  let prefix = ''
-  for (const part of parts) {
-    const text = typeof part === 'string' ? part : part.segment
-    if (prefix.length + text.length >= MAX_SNIPPET_LABEL_LENGTH) break
-    prefix += text
-  }
-  return prefix + '…'
+export function snippetCopyDraft({ label, body }: Pick<Snippet, 'label' | 'body'>): Required<SnippetDraft> {
+  return { label: labelWithSuffix(label, '（副本）'), body }
 }
 
 type BodyResult = { value: string } | { error: SnippetError }

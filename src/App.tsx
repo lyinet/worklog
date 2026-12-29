@@ -685,6 +685,7 @@ export default function App() {
           }
           return result
         }}
+        readSnippetCopyDraft={snippets.readCopyDraft}
         onAddSnippet={snippets.add}
         onUpdateSnippet={snippets.update}
         onDeleteSnippet={snippets.remove}

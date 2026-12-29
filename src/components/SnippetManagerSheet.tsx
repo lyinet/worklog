@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { filterSnippets, normalizeSnippetQuery } from '../domain/snippets'
 import type {
-  DeletedSnippet, Snippet, SnippetDraft, SnippetMoveDirection, SnippetMutationResult,
+  DeletedSnippet, Snippet, SnippetCopyResult, SnippetDraft, SnippetMoveDirection, SnippetMutationResult,
 } from '../domain/snippets'
 import { snippetErrorMessage } from './snippetError'
 
 export interface SnippetManagerSheetProps {
   snippets: readonly Snippet[]
   onClose: () => void
+  readCopyDraft?: (id: string) => SnippetCopyResult
   onAdd: (draft: SnippetDraft) => SnippetMutationResult
   onUpdate: (id: string, draft: SnippetDraft) => SnippetMutationResult
   onDelete: (id: string) => SnippetMutationResult
@@ -16,7 +17,12 @@ export interface SnippetManagerSheetProps {
   onMove: (id: string, direction: SnippetMoveDirection) => SnippetMutationResult
 }
 
-type EditState = { id: string; draft: SnippetDraft }
+type EditState = {
+  id: string
+  original: SnippetDraft
+  draft: SnippetDraft
+  confirmingReplace?: boolean
+}
 
 const primary = 'rounded-xl bg-[#7ee2a8] py-3 text-[15px] font-medium text-[#0b0b0c] disabled:opacity-40'
 const secondary = 'rounded-xl bg-[#1b1b1f] py-3 text-[15px] text-[#c9c9ce] disabled:opacity-40'
@@ -29,6 +35,7 @@ function draftOf(snippet: Snippet): SnippetDraft {
 export function SnippetManagerSheet({
   snippets,
   onClose,
+  readCopyDraft,
   onAdd,
   onUpdate,
   onDelete,
@@ -37,6 +44,8 @@ export function SnippetManagerSheet({
 }: SnippetManagerSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const queryInput = useRef<HTMLInputElement>(null)
+  const newBody = useRef<HTMLTextAreaElement>(null)
+  const focusCopy = useRef(false)
   const [query, setQuery] = useState('')
   const [newDraft, setNewDraft] = useState<SnippetDraft>({ label: '', body: '' })
   const [editing, setEditing] = useState<EditState | null>(null)
@@ -57,9 +66,70 @@ export function SnippetManagerSheet({
     }
   }, [])
 
+  // 等受控输入框显示新正文后再移动光标，普通输入不改变选区。
+  useLayoutEffect(() => {
+    if (!focusCopy.current) return
+    focusCopy.current = false
+    const body = newBody.current
+    if (!body) return
+    body.form?.scrollIntoView?.({ block: 'center' })
+    body.focus({ preventScroll: true })
+    body.setSelectionRange(body.value.length, body.value.length)
+  }, [newDraft])
+
+  function cancelReplace() {
+    if (editing?.confirmingReplace) setEditing({ ...editing, confirmingReplace: false })
+  }
+
+  function changeQuery(value: string) {
+    cancelReplace()
+    setQuery(value)
+  }
+
   function clearQuery() {
-    setQuery('')
+    changeQuery('')
     queryInput.current?.focus()
+  }
+
+  function changeNewDraft(field: keyof SnippetDraft, value: string) {
+    cancelReplace()
+    setNewDraft((current) => ({ ...current, [field]: value }))
+  }
+
+  function changeEditDraft(field: keyof SnippetDraft, value: string) {
+    setEditing((current) => current && {
+      ...current,
+      confirmingReplace: false,
+      draft: { ...current.draft, [field]: value },
+    })
+  }
+
+  function copyToNewDraft() {
+    if (!editing || !readCopyDraft || busy) return
+    setMessage(null)
+    // 确认期间只记住来源，点击「替换」时再读取一次最新保存的版本。
+    let result: SnippetCopyResult
+    try {
+      result = readCopyDraft(editing.id)
+    } catch {
+      result = { ok: false, error: 'storage-read-failed' }
+    }
+    if (!result.ok) {
+      cancelReplace()
+      setError(snippetErrorMessage(result.error))
+      return
+    }
+    setError(null)
+    if (!editing.confirmingReplace && (newDraft.label || newDraft.body)) {
+      setEditing({ ...editing, confirmingReplace: true })
+      return
+    }
+    focusCopy.current = true
+    setNewDraft(result.draft)
+    // 列表可能已刷新，是否有未保存的修改只和打开编辑时的内容比较。
+    const { original, draft } = editing
+    if (draft.label === original.label && draft.body === original.body) setEditing(null)
+    else cancelReplace()
   }
 
   function showResult(result: SnippetMutationResult, successMessage: string | null): boolean {
@@ -76,6 +146,7 @@ export function SnippetManagerSheet({
   function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
+    cancelReplace()
     setBusy(true)
     try {
       if (showResult(onAdd(newDraft), '已添加片段')) {
@@ -116,6 +187,7 @@ export function SnippetManagerSheet({
 
   function remove(id: string) {
     if (busy) return
+    cancelReplace()
     try {
       const result = onDelete(id)
       if (showResult(result, null) && result.deleted) rememberDeletion(result.deleted)
@@ -127,6 +199,7 @@ export function SnippetManagerSheet({
 
   function restore() {
     if (busy || !deleted || pendingDelete.current !== deleted) return
+    cancelReplace()
     try {
       if (showResult(onRestore(deleted), '已恢复片段')) rememberDeletion(null)
     } catch {
@@ -137,6 +210,7 @@ export function SnippetManagerSheet({
 
   function move(id: string, direction: SnippetMoveDirection) {
     if (busy || hasQuery) return
+    cancelReplace()
     try {
       showResult(onMove(id, direction), '已调整顺序')
     } catch {
@@ -208,15 +282,16 @@ export function SnippetManagerSheet({
             value={newDraft.label ?? ''}
             placeholder="名称，可选"
             autoComplete="off"
-            onChange={(event) => setNewDraft((current) => ({ ...current, label: event.target.value }))}
+            onChange={(event) => changeNewDraft('label', event.target.value)}
             className="mb-2 w-full rounded-xl border border-[#2f2f34] bg-[#1b1b1f] px-3 py-2.5 text-[15px] text-[#f2f2f4] outline-none placeholder:text-[#8b8b90] focus:border-[#7ee2a8]"
           />
           <textarea
+            ref={newBody}
             aria-label="片段内容"
             rows={2}
             value={newDraft.body}
             placeholder="例如：今天完成了… #项目"
-            onChange={(event) => setNewDraft((current) => ({ ...current, body: event.target.value }))}
+            onChange={(event) => changeNewDraft('body', event.target.value)}
             className="w-full resize-none rounded-xl border border-[#2f2f34] bg-[#1b1b1f] px-3 py-2.5 text-[15px] leading-6 text-[#f2f2f4] outline-none placeholder:text-[#8b8b90] focus:border-[#7ee2a8]"
           />
           <button type="submit" disabled={busy} className={`mt-2 w-full ${primary}`}>添加片段</button>
@@ -233,7 +308,7 @@ export function SnippetManagerSheet({
               autoComplete="off"
               autoCapitalize="none"
               spellCheck={false}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => changeQuery(event.target.value)}
               className="w-full rounded-xl border border-[#2f2f34] bg-[#1b1b1f] py-2.5 pr-16 pl-3 text-[16px] text-[#f2f2f4] outline-none placeholder:text-[#8b8b90] focus:border-[#7ee2a8]"
             />
             {query && (
@@ -280,25 +355,39 @@ export function SnippetManagerSheet({
                         aria-label={`编辑片段名称：${snippet.label}`}
                         value={currentEdit.draft.label ?? ''}
                         autoComplete="off"
-                        onChange={(event) => setEditing((current) => current && {
-                          ...current,
-                          draft: { ...current.draft, label: event.target.value },
-                        })}
+                        onChange={(event) => changeEditDraft('label', event.target.value)}
                         className="mb-2 w-full rounded-xl border border-[#2f2f34] bg-[#1b1b1f] px-3 py-2.5 text-[15px] text-[#f2f2f4] outline-none focus:border-[#7ee2a8]"
                       />
                       <textarea
                         aria-label={`编辑片段内容：${snippet.label}`}
                         rows={2}
                         value={currentEdit.draft.body}
-                        onChange={(event) => setEditing((current) => current && {
-                          ...current,
-                          draft: { ...current.draft, body: event.target.value },
-                        })}
+                        onChange={(event) => changeEditDraft('body', event.target.value)}
                         className="w-full resize-none rounded-xl border border-[#2f2f34] bg-[#1b1b1f] px-3 py-2.5 text-[15px] leading-6 text-[#f2f2f4] outline-none focus:border-[#7ee2a8]"
                       />
                       <div className="mt-2 grid grid-cols-2 gap-2">
-                        <button type="button" disabled={busy} onClick={() => setEditing(null)} className={secondary}>取消</button>
-                        <button type="button" disabled={busy} onClick={saveEdit} className={primary}>保存</button>
+                        {currentEdit.confirmingReplace ? (
+                          <>
+                            <p role="status" className="col-span-2 text-[15px]">替换新增片段中的内容？</p>
+                            <button type="button" disabled={busy} onClick={cancelReplace} className={secondary}>取消</button>
+                            <button type="button" disabled={busy} onClick={copyToNewDraft} className={primary}>替换</button>
+                          </>
+                        ) : (
+                          <>
+                            <button type="button" disabled={busy} onClick={() => setEditing(null)} className={secondary}>取消</button>
+                            <button type="button" disabled={busy} onClick={saveEdit} className={primary}>保存</button>
+                            {readCopyDraft && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={copyToNewDraft}
+                                className={`col-span-2 ${secondary}`}
+                              >
+                                复制为新片段
+                              </button>
+                            )}
+                          </>
+                        )}
                       </div>
                     </div>
                   ) : (
@@ -330,7 +419,8 @@ export function SnippetManagerSheet({
                           aria-label={`编辑片段：${snippet.label}`}
                           onClick={() => {
                             setError(null)
-                            setEditing({ id: snippet.id, draft: draftOf(snippet) })
+                            const original = draftOf(snippet)
+                            setEditing({ id: snippet.id, original, draft: original })
                           }}
                           className={`${rowAction} text-[#7ee2a8]`}
                         >
