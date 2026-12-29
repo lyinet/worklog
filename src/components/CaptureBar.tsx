@@ -1,12 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { canInsertSnippet, insertSnippetAtCursor, snippetBodyPreview, type Snippet } from '../domain/snippets'
+import {
+  canInsertSnippet,
+  insertSnippetAtCursor,
+  snippetBodyPreview,
+  snippetPreviewLine,
+  snippetPreviewText,
+  type Snippet,
+} from '../domain/snippets'
 import type { TagSuggestion } from '../domain/tagSuggest'
 import { appendVoiceText, clampVoiceText } from '../domain/voiceText'
 import { voiceMessage } from '../domain/voiceErrors'
 import { createVoiceEngine, type VoiceEngine } from '../plugins/voice'
 import { clearCaptureDraft, loadCaptureDraft, saveCaptureDraft } from '../storage/captureDraft'
 import { MicButton } from './MicButton'
+import { SnippetPreviewLine } from './SnippetPreviewLine'
 import { TagSuggestBar } from './TagSuggestBar'
 import { useTagSuggest } from './useTagSuggest'
 import { VoiceStatus } from './VoiceStatus'
@@ -87,6 +95,16 @@ export function CaptureBar(props: CaptureBarProps) {
   const { suggest, busy, submit, appendVoice } = useCaptureDraft(props, giveFeedback)
   const { text, tags, inputProps, listProps, onBlur, isComposing, replaceDraft } = suggest
   const [flash, setFlash] = useState(0)
+  const [focusedSnippetId, setFocusedSnippetId] = useState<string | null>(null)
+  const [insertedSnippetId, setInsertedSnippetId] = useState<string | null>(null)
+  const inputEmpty = text === ''
+  const previewLine = snippetPreviewLine(snippets, focusedSnippetId, insertedSnippetId, inputEmpty)
+
+  // 提交后清空或手动删空时，忘掉最近插入的片段，避免再次输入时重现。
+  useEffect(() => {
+    if (inputEmpty && insertedSnippetId !== null) setInsertedSnippetId(null)
+  }, [inputEmpty, insertedSnippetId])
+
   // 语音：录音态 / 状态文案 / 当前平台是否支持。
   const [voiceState, setVoiceState] = useState<{
     status: 'idle' | 'recording' | 'error'
@@ -155,6 +173,7 @@ export function CaptureBar(props: CaptureBarProps) {
       snippet.body,
     )
     replaceDraft(inserted.text, inserted.caret)
+    setInsertedSnippetId(snippet.id)
   }
 
   /** 一次极轻的反馈：边框闪一下 + 轻微缩放，180ms 内结束，不堆 toast。 */
@@ -189,12 +208,20 @@ export function CaptureBar(props: CaptureBarProps) {
         {snippets.length > 0 && (
           <div data-testid="snippet-chips" className="mb-2 flex min-w-0 max-w-full items-center gap-2 pl-1">
             <span aria-hidden="true" className="shrink-0 text-[12px] text-[#929299]">片段</span>
-            <div role="group" aria-label="常用片段" className="no-scrollbar flex min-w-0 gap-1.5 overflow-x-auto whitespace-nowrap">
+            <div
+              role="group"
+              aria-label="常用片段"
+              className="no-scrollbar flex min-w-0 gap-1.5 overflow-x-auto whitespace-nowrap"
+              onBlur={(event) => {
+                // 组内切换交给下一个按钮的 onFocus，离组才回到最近插入的片段。
+                const next = event.relatedTarget
+                if (next instanceof HTMLButtonElement && event.currentTarget.contains(next)) return
+                setFocusedSnippetId(null)
+              }}
+            >
               {snippets.map((snippet) => {
                 const preview = snippetBodyPreview(snippet.body)
-                const accessibleLabel = preview
-                  ? `插入片段：${snippet.label}（${preview}）`
-                  : `插入片段：${snippet.label}`
+                const accessibleLabel = `插入片段：${snippetPreviewText(snippet.label, preview)}`
                 return (
                   <button
                     key={snippet.id}
@@ -203,6 +230,7 @@ export function CaptureBar(props: CaptureBarProps) {
                     title={preview || snippet.label}
                     onPointerDown={(event) => event.preventDefault()}
                     onMouseDown={(event) => event.preventDefault()}
+                    onFocus={() => setFocusedSnippetId(snippet.id)}
                     onClick={() => insertSnippet(snippet)}
                     className="flex h-8 max-w-[10rem] shrink-0 items-center rounded-full border border-[#2a2a2e] bg-[#131315] px-2.5 text-[13px] text-[#c9c9ce] transition-colors hover:bg-[#1b1b1f] active:bg-[#232326] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8]"
                   >
@@ -213,6 +241,7 @@ export function CaptureBar(props: CaptureBarProps) {
             </div>
           </div>
         )}
+        <SnippetPreviewLine text={previewLine} />
         <div className="flex items-end gap-2">
           <input
             ref={inputRef}

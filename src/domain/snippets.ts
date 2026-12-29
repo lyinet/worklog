@@ -138,6 +138,24 @@ export function snippetBodyPreview(body: string): string {
   return textWithSuffix(normalized, '…', MAX_SNIPPET_PREVIEW_LENGTH).replace(/ +…$/u, '…')
 }
 
+export function snippetPreviewText(label: string, bodyPreview: string): string {
+  return bodyPreview ? `${label}（${bodyPreview}）` : label
+}
+
+export function snippetPreviewLine(
+  snippets: readonly Snippet[],
+  focusedId: string | null,
+  insertedId: string | null,
+  inputEmpty: boolean,
+): string | null {
+  const byId = (id: string | null) =>
+    id === null ? undefined : snippets.find((snippet) => snippet.id === id)
+
+  // 按当前列表取最新内容，跳过已删除的片段。焦点优先，空草稿只显示焦点片段。
+  const snippet = byId(focusedId) ?? (inputEmpty ? undefined : byId(insertedId))
+  return snippet ? snippetPreviewText(snippet.label, snippetBodyPreview(snippet.body)) : null
+}
+
 export function snippetCopyDraft({ label, body }: Pick<Snippet, 'label' | 'body'>): Required<SnippetDraft> {
   return { label: labelWithSuffix(label, '（副本）'), body }
 }
