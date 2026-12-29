@@ -411,8 +411,7 @@ export function useEntries(store: EntryStore): UseEntries {
           return { updatedCount: result.updatedCount, skippedCount: result.skippedCount }
         } catch (cause) {
           fail(cause)
-          if (pinned !== undefined) throw cause
-          return { updatedCount: 0, skippedCount: 0 }
+          throw cause
         }
       }),
     [store, writer, recordWrites],

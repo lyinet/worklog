@@ -246,7 +246,7 @@ export function EntryRow({
         <EntryRowActions
           pinned={pinned}
           busy={busy}
-          onTogglePin={() => void runAction(onTogglePin)}
+          onTogglePin={() => void runAction(onTogglePin).catch(() => {})}
           onEdit={() => {
             const current = loadEditDraft()
             if (current?.entryId !== entry.id) clearEditDraftForEntry(current?.entryId ?? '')

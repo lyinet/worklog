@@ -237,7 +237,7 @@ describe('置顶与编辑撤销', () => {
     else if (batch) vi.spyOn(store, 'putMany').mockRejectedValueOnce(cause)
     else vi.spyOn(store, 'put').mockRejectedValueOnce(cause)
     if (batch) await expect(api.batchSetPinned(['a'], true)).rejects.toBe(cause)
-    else await expect(api.togglePin('a')).resolves.toBeUndefined()
+    else await expect(api.togglePin('a')).rejects.toBe(cause)
     expect(view().error).toBe(cause.message)
     expect(view().pendingEdit).toBe(pending)
     expect(view().entries).toStrictEqual([kite, edited])
