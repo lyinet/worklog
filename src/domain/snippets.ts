@@ -11,6 +11,11 @@ export interface SnippetDraft {
   body: string
 }
 
+export interface DeletedSnippet {
+  snippet: Snippet
+  index: number
+}
+
 export type SnippetMoveDirection = 'up' | 'down'
 
 export type SnippetError =
@@ -19,6 +24,8 @@ export type SnippetError =
   | 'invalid-input'
   | 'limit-reached'
   | 'duplicate-body'
+  | 'restore-limit-reached'
+  | 'restore-duplicate'
   | 'not-found'
   | 'storage-read-failed'
   | 'storage-failed'
@@ -27,6 +34,7 @@ export interface SnippetMutationResult {
   ok: boolean
   snippets: Snippet[]
   snippet?: Snippet
+  deleted?: DeletedSnippet
   error?: SnippetError
 }
 
@@ -145,8 +153,28 @@ export function updateSnippet(
 }
 
 export function deleteSnippet(snippets: readonly Snippet[], id: string): SnippetMutationResult {
-  if (!snippets.some((snippet) => snippet.id === id)) return failure(snippets, 'not-found')
-  return { ok: true, snippets: snippets.filter((snippet) => snippet.id !== id) }
+  const index = snippets.findIndex((snippet) => snippet.id === id)
+  const snippet = snippets[index]
+  if (!snippet) return failure(snippets, 'not-found')
+
+  const next = [...snippets]
+  next.splice(index, 1)
+  return { ok: true, snippets: next, deleted: { snippet: snippetFields(snippet), index } }
+}
+
+/** 只插回删除时的版本，保留当前列表中其他片段的内容和相对顺序。 */
+export function restoreSnippet(
+  snippets: readonly Snippet[],
+  { snippet, index }: DeletedSnippet,
+): SnippetMutationResult {
+  if (snippets.length >= MAX_SNIPPETS) return failure(snippets, 'restore-limit-reached')
+  if (snippets.some((item) => item.id === snippet.id) || hasDuplicateBody(snippets, snippet.body)) {
+    return failure(snippets, 'restore-duplicate')
+  }
+
+  const next = [...snippets]
+  next.splice(clampIndex(index, next.length) ?? next.length, 0, snippet)
+  return { ok: true, snippets: next, snippet }
 }
 
 export function moveSnippet(

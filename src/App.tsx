@@ -688,6 +688,7 @@ export default function App() {
         onAddSnippet={snippets.add}
         onUpdateSnippet={snippets.update}
         onDeleteSnippet={snippets.remove}
+        onRestoreSnippet={snippets.restore}
         onMoveSnippet={snippets.move}
         onOpenStats={() => setStatsOpen(true)}
       />

@@ -24,7 +24,8 @@ vi.mock('react', async (importOriginal) => {
 function renderManager(snippets: readonly Snippet[], query = '') {
   initialQuery = query
   return renderToStaticMarkup(createElement(SnippetManagerSheet, {
-    snippets, onClose: vi.fn(), onAdd: vi.fn(), onUpdate: vi.fn(), onDelete: vi.fn(), onMove: vi.fn(),
+    snippets, onClose: vi.fn(), onAdd: vi.fn(), onUpdate: vi.fn(),
+    onDelete: vi.fn(), onRestore: vi.fn(), onMove: vi.fn(),
   }))
 }
 

@@ -65,7 +65,7 @@ function renderMenu(
     onViewKept: vi.fn(), onDismissImportResult: vi.fn(),
     onClose: vi.fn(), onClearAll: vi.fn(), onOpenStats: vi.fn(), onPreviewBackup: vi.fn(),
     onImportBackup: vi.fn(), onRenameTag: vi.fn(), onAddSnippet: vi.fn(),
-    onUpdateSnippet: vi.fn(), onDeleteSnippet: vi.fn(), onMoveSnippet: vi.fn(),
+    onUpdateSnippet: vi.fn(), onDeleteSnippet: vi.fn(), onRestoreSnippet: vi.fn(), onMoveSnippet: vi.fn(),
   }))
 }
 

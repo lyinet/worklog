@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { filterSnippets, normalizeSnippetQuery } from '../domain/snippets'
-import type { Snippet, SnippetDraft, SnippetMoveDirection, SnippetMutationResult } from '../domain/snippets'
+import type {
+  DeletedSnippet, Snippet, SnippetDraft, SnippetMoveDirection, SnippetMutationResult,
+} from '../domain/snippets'
 import { snippetErrorMessage } from './snippetError'
 
 export interface SnippetManagerSheetProps {
@@ -10,6 +12,7 @@ export interface SnippetManagerSheetProps {
   onAdd: (draft: SnippetDraft) => SnippetMutationResult
   onUpdate: (id: string, draft: SnippetDraft) => SnippetMutationResult
   onDelete: (id: string) => SnippetMutationResult
+  onRestore: (deleted: DeletedSnippet) => SnippetMutationResult
   onMove: (id: string, direction: SnippetMoveDirection) => SnippetMutationResult
 }
 
@@ -29,6 +32,7 @@ export function SnippetManagerSheet({
   onAdd,
   onUpdate,
   onDelete,
+  onRestore,
   onMove,
 }: SnippetManagerSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -38,6 +42,8 @@ export function SnippetManagerSheet({
   const [editing, setEditing] = useState<EditState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [deleted, setDeleted] = useState<DeletedSnippet | null>(null)
+  const pendingDelete = useRef<DeletedSnippet | null>(null)
   const [busy, setBusy] = useState(false)
   const visibleSnippets = filterSnippets(snippets, query)
   const hasQuery = snippets.length > 0 && normalizeSnippetQuery(query) !== ''
@@ -56,7 +62,7 @@ export function SnippetManagerSheet({
     queryInput.current?.focus()
   }
 
-  function showResult(result: SnippetMutationResult, successMessage: string): boolean {
+  function showResult(result: SnippetMutationResult, successMessage: string | null): boolean {
     if (!result.ok) {
       setError(snippetErrorMessage(result.error))
       setMessage(null)
@@ -96,12 +102,35 @@ export function SnippetManagerSheet({
     }
   }
 
-  function remove(snippet: Snippet) {
+  function rememberDeletion(snapshot: DeletedSnippet | null) {
+    // 同步记录当前快照，拦住旧按钮的回调和重新渲染前的重复点击。
+    pendingDelete.current = snapshot
+    setDeleted(snapshot)
+  }
+
+  function close() {
+    if (busy) return
+    rememberDeletion(null)
+    onClose()
+  }
+
+  function remove(id: string) {
     if (busy) return
     try {
-      showResult(onDelete(snippet.id), '已删除片段')
+      const result = onDelete(id)
+      if (showResult(result, null) && result.deleted) rememberDeletion(result.deleted)
     } catch {
       setError('删除失败，请重试')
+      setMessage(null)
+    }
+  }
+
+  function restore() {
+    if (busy || !deleted || pendingDelete.current !== deleted) return
+    try {
+      if (showResult(onRestore(deleted), '已恢复片段')) rememberDeletion(null)
+    } catch {
+      setError('恢复失败，请重试')
       setMessage(null)
     }
   }
@@ -128,7 +157,7 @@ export function SnippetManagerSheet({
       }}
       onCancel={(event) => {
         event.preventDefault()
-        if (!busy) onClose()
+        close()
       }}
       className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none items-end bg-transparent text-[#e6e6e8] open:flex backdrop:bg-black/60 backdrop:backdrop-blur-sm"
     >
@@ -137,7 +166,7 @@ export function SnippetManagerSheet({
         tabIndex={-1}
         aria-label="关闭常用片段"
         disabled={busy}
-        onClick={onClose}
+        onClick={close}
         className="absolute inset-0"
       />
       <div className="safe-bottom relative max-h-[85dvh] w-full overflow-y-auto overscroll-contain rounded-t-3xl border-t border-[#232326] bg-[#131315] p-4">
@@ -149,7 +178,26 @@ export function SnippetManagerSheet({
           </span>
         </div>
 
-        {error && <p role="alert" className="sticky top-0 z-10 mb-3 rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">{error}</p>}
+        {(deleted || error) && (
+          <div className="sticky top-0 z-10 -mx-4 -mt-3 space-y-2 bg-[#131315] px-4 py-3">
+            {deleted && (
+              <div className="flex items-center gap-2 rounded-xl bg-[#14201a] px-3 py-1 text-[#7ee2a8]">
+                <p role="status" className="min-w-0 flex-1 py-1 text-[13px] [overflow-wrap:anywhere]">
+                  已删除片段：{deleted.snippet.label}
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={restore}
+                  className="min-h-11 shrink-0 rounded-lg px-3 text-[15px] font-medium active:bg-[#213b2c]"
+                >
+                  撤销
+                </button>
+              </div>
+            )}
+            {error && <p role="alert" className="rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">{error}</p>}
+          </div>
+        )}
         {message && <p role="status" className="mb-3 rounded-xl bg-[#14201a] px-3 py-2 text-[13px] text-[#7ee2a8]">{message}</p>}
 
         <form aria-label="新增常用片段" onSubmit={add} className="rounded-xl border border-[#232326] p-3">
@@ -174,7 +222,7 @@ export function SnippetManagerSheet({
           <button type="submit" disabled={busy} className={`mt-2 w-full ${primary}`}>添加片段</button>
         </form>
 
-        {snippets.length > 0 && (
+        {(snippets.length > 0 || query !== '') && (
           <div className="relative mt-3">
             <input
               ref={queryInput}
@@ -292,7 +340,7 @@ export function SnippetManagerSheet({
                           type="button"
                           disabled={busy}
                           aria-label={`删除片段：${snippet.label}`}
-                          onClick={() => remove(snippet)}
+                          onClick={() => remove(snippet.id)}
                           className={`${rowAction} text-[#c98b8b]`}
                         >
                           删除
@@ -306,7 +354,7 @@ export function SnippetManagerSheet({
           </ul>
         )}
 
-        <button type="button" disabled={busy} onClick={onClose} className={`mt-3 w-full ${secondary}`}>返回菜单</button>
+        <button type="button" disabled={busy} onClick={close} className={`mt-3 w-full ${secondary}`}>返回菜单</button>
       </div>
     </dialog>
   )
