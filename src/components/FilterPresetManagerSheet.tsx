@@ -408,6 +408,9 @@ export function FilterPresetManagerSheet({
                   {renaming?.original.id === preset.id ? editor : (
                     <div className="min-w-0">
                       <p className="text-[15px] text-[#7ee2a8] [overflow-wrap:anywhere]">{preset.name}</p>
+                      <p className="mt-1 min-w-0 whitespace-pre-wrap text-[13px] text-[#a1a1a8] [overflow-wrap:anywhere]">
+                        {describeSearchConditions(preset.filter) ?? '无筛选条件'}
+                      </p>
                       <div className="mt-2 grid grid-cols-4 gap-2 text-[13px] text-[#c9c9ce]">
                         <button
                           type="button"
