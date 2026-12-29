@@ -1,6 +1,6 @@
 type ClearNotice = { message: string; undo?: () => void }
 
-// 顶部提示会离开原行。清除和撤销失败都使用清除时的日期。
+// 顶部提示会离开原行。清除和同日冲突都使用清除时的日期。
 export function showDayNoteClearNotice<T extends { day: string }>(
   cleared: T,
   pending: { current: T | null },
@@ -16,7 +16,8 @@ export function showDayNoteClearNotice<T extends { day: string }>(
       if (pending.current !== cleared) return
       pending.current = null
       const error = restore(cleared)
-      setNotice(error ? { message: `${error}：${day}` } : null)
+      const message = error === '这一天已有备注，无法撤销' ? `${error}：${day}` : error
+      setNotice(message ? { message } : null)
     },
   })
 }

@@ -82,6 +82,10 @@ export function TagManagerSheet({ entries, onClose, onRenameTag }: TagManagerShe
     setView({ step: 'edit', sourceTag, input })
   }
 
+  function requestClose() {
+    if (!submitting.current) onClose()
+  }
+
   async function save(plan: TagRenamePreview) {
     // 同一次渲染内连续触发时，按钮的 disabled 可能还没生效。
     if (view.step !== 'confirm' || submitting.current) return
@@ -115,7 +119,7 @@ export function TagManagerSheet({ entries, onClose, onRenameTag }: TagManagerShe
       }}
       onCancel={(event) => {
         event.preventDefault()
-        if (!submitting.current) onClose()
+        requestClose()
       }}
       className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none items-end bg-transparent text-[#e6e6e8] open:flex backdrop:bg-black/60 backdrop:backdrop-blur-sm"
     >
@@ -124,7 +128,7 @@ export function TagManagerSheet({ entries, onClose, onRenameTag }: TagManagerShe
         tabIndex={-1}
         aria-label="关闭标签管理"
         disabled={saving}
-        onClick={onClose}
+        onClick={requestClose}
         className="absolute inset-0"
       />
       <div className="safe-bottom relative max-h-[85dvh] w-full overflow-y-auto overscroll-contain rounded-t-3xl border-t border-[#232326] bg-[#131315] p-4">
@@ -315,7 +319,13 @@ export function TagManagerSheet({ entries, onClose, onRenameTag }: TagManagerShe
               >
                 返回修改
               </button>
-              <button type="button" disabled={saving} onClick={() => void save(preview)} className={primary}>
+              <button
+                type="button"
+                aria-describedby="tag-confirm"
+                disabled={saving}
+                onClick={() => void save(preview)}
+                className={primary}
+              >
                 {saving ? '保存中…' : preview.kind === 'merge' ? '确认合并' : '确认重命名'}
               </button>
             </div>
