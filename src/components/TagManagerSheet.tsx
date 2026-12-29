@@ -16,7 +16,13 @@ export interface TagManagerSheetProps {
 
 type View =
   | { step: 'list'; focusTag?: string; message?: string }
-  | { step: 'edit' | 'confirm'; sourceTag: string; input: string; failed?: boolean }
+  | {
+      step: 'edit' | 'confirm'
+      sourceTag: string
+      input: string
+      failed?: boolean
+      failedPlan?: TagRenamePreview
+    }
   | { step: 'saving'; preview: TagRenamePreview }
 
 const primary = 'rounded-xl bg-[#7ee2a8] py-3 text-[15px] font-medium text-[#0b0b0c] disabled:opacity-40'
@@ -24,6 +30,11 @@ const secondary = 'rounded-xl bg-[#1b1b1f] py-3 text-[15px] text-[#c9c9ce] disab
 
 function actionText(plan: TagRenamePreview) {
   return plan.kind === 'merge' ? '合并到' : '重命名为'
+}
+
+function failureText(plan?: TagRenamePreview) {
+  if (!plan) return '保存失败，未修改记录。请重试。'
+  return `保存失败，未修改记录。请重试：#${plan.sourceTag} ${actionText(plan)} #${plan.targetTag}`
 }
 
 export function TagManagerSheet({ entries, onClose, onRenameTag }: TagManagerSheetProps) {
@@ -84,7 +95,7 @@ export function TagManagerSheet({ entries, onClose, onRenameTag }: TagManagerShe
         message: `已将 #${result.sourceTag} ${actionText(result)} #${result.targetTag}，修改了 ${result.affectedCount} 条记录`,
       })
     } catch {
-      setView({ ...view, step: 'edit', failed: true })
+      setView({ ...view, step: 'edit', failed: true, failedPlan: plan })
     } finally {
       submitting.current = false
     }
@@ -259,7 +270,11 @@ export function TagManagerSheet({ entries, onClose, onRenameTag }: TagManagerShe
                 </div>
               </div>
             )}
-            {view.failed && <p role="alert" className="mt-3 text-[13px] text-[#e8b4b4]">保存失败，未修改记录。请重试。</p>}
+            {view.failed && (
+              <p role="alert" className="mt-3 min-w-0 text-[13px] text-[#e8b4b4] [overflow-wrap:anywhere]">
+                {failureText(view.failedPlan)}
+              </p>
+            )}
             <div className="mt-4 grid grid-cols-2 gap-2">
               <button
                 type="button"
