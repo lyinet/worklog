@@ -277,24 +277,24 @@ describe('搜索栏删除常用筛选', () => {
     app.open(remove)
     app.manage(
       view => {
-        expect(view.buttons.has('删除常用筛选：计划')).toBe(false)
+        expect(view.buttons.has('删除常用筛选：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）')).toBe(false)
         app.data.raw = serializeFilterPresets([added])
-        view.click('删除常用筛选：复盘')
+        view.click('删除常用筛选：复盘（关键词 "总结"）')
       },
       view => {
         expect(view.messages).toEqual(['常用筛选不存在'])
         expect(view.buttons.has('撤销')).toBe(false)
         expect(app.setItem).toHaveBeenCalledOnce()
-        view.click('删除常用筛选：草稿')
+        view.click('删除常用筛选：草稿（关键词 "待写"）')
       },
       view => {
-        expect(view.messages).toEqual(['已删除筛选：草稿'])
+        expect(view.messages).toEqual(['已删除筛选：草稿（关键词 "待写"）'])
         expect(app.data.raw).toBe('[]')
         view.click('撤销')
       },
       view => {
         expect(view.messages).toEqual([])
-        expect(view.buttons.has('删除常用筛选：草稿')).toBe(true)
+        expect(view.buttons.has('删除常用筛选：草稿（关键词 "待写"）')).toBe(true)
       },
     )
     expect(app.data.raw).toBe(serializeFilterPresets([added]))

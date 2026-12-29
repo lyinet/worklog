@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { normalizeFilterPreset, serializeFilterPresets, type FilterPreset } from '../domain/filterPresets'
 import type { SearchFilters } from '../domain/search'
+import { describeSearchConditions } from '../domain/summary'
 import { useFilterPresets, type UseFilterPresets } from '../state/useFilterPresets'
 import { FilterPresetManagerSheet } from './FilterPresetManagerSheet'
 
@@ -17,10 +18,11 @@ const active: SearchFilters = {
 }
 const saved = normalizeFilterPreset({ ...target, filter: active })
 const query = '  复盘 '
-const renameLabel = '重命名常用筛选：复盘'
-const previewLabel = '用当前搜索更新'
-const updateStatus = '已更新筛选：复盘'
-const deleteStatus = '已删除筛选：计划'
+const presetLabel = (item: FilterPreset) => `${item.name}（${describeSearchConditions(item.filter) ?? '无筛选条件'}）`
+const renameLabel = '重命名常用筛选：' + presetLabel(target)
+const previewLabel = '用当前搜索更新：' + presetLabel(target)
+const updateStatus = '已更新筛选：' + presetLabel(saved)
+const deleteStatus = '已删除筛选：计划（关键词 "安排"）'
 
 function controls(dialog: JSX.Element) {
   const buttons = new Map<string, JSX.Element>()
@@ -75,7 +77,9 @@ const search: Step = view => view.change('查找筛选', query)
 const edit = click(renameLabel)
 const preview = click(previewLabel)
 const confirm = click('更新')
-const remove = click('删除常用筛选：计划')
+const editSaved = click('重命名常用筛选：' + presetLabel(saved))
+const previewSaved = click('用当前搜索更新：' + presetLabel(saved))
+const remove = click('删除常用筛选：计划（关键词 "安排"）')
 const undo = click('撤销')
 
 // 同一次打开保留真实 hook 和管理器状态，每步从重新渲染的 JSX 触发控件事件。
@@ -165,8 +169,9 @@ describe('用当前搜索更新常用筛选', () => {
       view => {
         expect(view.statuses).toEqual([updateStatus])
         expect(view.has('撤销')).toBe(true)
-        expect(view.has(renameLabel)).toBe(true)
+        expect(view.has('重命名常用筛选：' + presetLabel(saved))).toBe(true)
         expect(view.has(previewLabel)).toBe(false)
+        expect(view.has('用当前搜索更新：' + presetLabel(saved))).toBe(false)
         expect(view.query).toBe(query)
         expect(app.stored()).toStrictEqual([saved, other])
         undo(view)
@@ -202,7 +207,7 @@ describe('用当前搜索更新常用筛选', () => {
     expect(app.update).toHaveBeenCalledExactlyOnceWith(target, active)
     expect(app.stored()).toStrictEqual([saved, other])
     expect(html).toContain('sticky top-0')
-    expect(html).toContain(updateStatus)
+    expect(html).toContain(updateStatus.replaceAll('"', '&quot;'))
   })
 
   it('空条件和无效日期都显示预览与具体错误，取消后不写入', () => {
@@ -236,11 +241,11 @@ describe('管理器共用一次撤销', () => {
         expect(view.statuses).toEqual([updateStatus])
         oldUndo = () => undo(view)
         app.filters.query = '记录'
-        edit(view)
+        editSaved(view)
       },
-      preview, confirm,
+      previewSaved, confirm,
       view => {
-        expect(view.statuses).toEqual([updateStatus])
+        expect(view.statuses).toEqual(['已更新筛选：' + presetLabel(latest)])
         expect(app.stored()).toStrictEqual([latest, other])
         oldUndo()
         expect(app.undoUpdate).not.toHaveBeenCalled()
@@ -314,7 +319,7 @@ describe('管理器共用一次撤销', () => {
   it('条件未变化不写入，删除失败也不替换之前的更新撤销', () => {
     const app = session()
     app.open(
-      edit, preview, confirm, edit, preview, confirm,
+      edit, preview, confirm, editSaved, previewSaved, confirm,
       view => {
         expect(app.setItem).toHaveBeenCalledOnce()
         expect(view.alerts).toEqual(['筛选条件未变化'])
@@ -408,7 +413,7 @@ describe('预览期间的列表变化与关闭', () => {
       },
       view => {
         expect(view.conditions).toEqual([])
-        expect(view.value('重命名常用筛选：总结')).toBe('总结')
+        expect(view.value('重命名常用筛选：' + presetLabel(renamed))).toBe('总结')
         expect(view.query).toBe(query)
         view.click('取消')
       },
@@ -453,7 +458,7 @@ describe('预览期间的列表变化与关闭', () => {
       let oldConfirm!: () => void
       let oldUndo!: () => void
       app.open(
-        edit, preview, confirm, click('重命名常用筛选：计划'), preview,
+        edit, preview, confirm, click('重命名常用筛选：计划（关键词 "安排"）'), click('用当前搜索更新：计划（关键词 "安排"）'),
         view => {
           expect(view.has('更新')).toBe(true)
           expect(view.has('撤销')).toBe(true)

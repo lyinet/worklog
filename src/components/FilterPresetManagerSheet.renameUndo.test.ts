@@ -2,6 +2,7 @@ import { Children, createElement, isValidElement, useState, type JSX, type React
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { normalizeFilterPreset, serializeFilterPresets, type FilterPreset } from '../domain/filterPresets'
+import { describeSearchConditions } from '../domain/summary'
 import { useFilterPresets, type UseFilterPresets } from '../state/useFilterPresets'
 import { FilterPresetManagerSheet } from './FilterPresetManagerSheet'
 
@@ -12,7 +13,9 @@ const renamed = { ...target, name: '总结' }
 const other = normalizeFilterPreset({ id: 'plan', name: '计划', filter: { query: '安排', tag: null } })
 const active = { query: ' 待办 ', tag: null, untaggedOnly: true, dayKey: '2028-03-01' }
 const query = ' 复盘  '
-const status = '已重命名筛选：总结'
+const targetConditions = '关键词 "进度" · #甲 / #乙（满足任意）'
+const updatedConditions = '关键词 "待办" · 2028-03-01 · 无标签'
+const status = `已重命名筛选：总结（${targetConditions}）`
 
 function controls(dialog: JSX.Element) {
   const buttons = new Map<string, JSX.Element>()
@@ -52,12 +55,13 @@ function controls(dialog: JSX.Element) {
 type View = ReturnType<typeof controls>
 type Step = (view: View) => void
 const click = (label: string): Step => view => view.click(label)
-const edit = (item: FilterPreset) => click('重命名常用筛选：' + item.name)
+const presetLabel = (item: FilterPreset) => `${item.name}（${describeSearchConditions(item.filter) ?? '无筛选条件'}）`
+const edit = (item: FilterPreset) => click('重命名常用筛选：' + presetLabel(item))
 const type = (name: string): Step => view => view.type(name)
 const save = click('保存')
 const cancel = click('取消')
-const preview = click('用当前搜索更新')
-const remove = click('删除常用筛选：计划')
+const preview = (item: FilterPreset) => click('用当前搜索更新：' + presetLabel(item))
+const remove = click('删除常用筛选：计划（关键词 "安排"）')
 const undo = click('撤销')
 const rename = [edit(target), type(' 总结 '), save]
 
@@ -119,7 +123,7 @@ describe('管理器撤销常用筛选重命名', () => {
       view => {
         expectCleared(view)
         expect(view.query).toBe(query)
-        expect(view.rows).toEqual(['常用筛选：复盘'])
+        expect(view.rows).toEqual([`常用筛选：复盘（${targetConditions}）`])
       },
     )
     expect(app.undoRename).toHaveBeenCalledExactlyOnceWith({ before: target, after: renamed })
@@ -139,7 +143,7 @@ describe('管理器撤销常用筛选重命名', () => {
       },
       type('长'.repeat(30)), save,
       view => {
-        expect(view.statuses).toEqual(['已重命名筛选：' + '长'.repeat(23) + '…'])
+        expect(view.statuses).toEqual([`已重命名筛选：${'长'.repeat(23)}…（${targetConditions}）`])
         undo(previous)
         expect(app.undoRename).not.toHaveBeenCalled()
         undo(view)
@@ -160,20 +164,20 @@ describe('管理器撤销常用筛选重命名', () => {
         previous.push(view)
         edit(renamed)(view)
       },
-      preview, click('更新'),
+      preview(renamed), click('更新'),
       view => {
-        expect(view.statuses).toEqual(['已更新筛选：总结'])
+        expect(view.statuses).toEqual([`已更新筛选：总结（${updatedConditions}）`])
         previous.push(view)
         remove(view)
       },
       view => {
-        expect(view.statuses).toEqual(['已删除筛选：计划'])
+        expect(view.statuses).toEqual(['已删除筛选：计划（关键词 "安排"）'])
         previous.push(view)
-        edit(renamed)(view)
+        edit({ ...renamed, filter: active })(view)
       },
       type('月报'), save,
       view => {
-        expect(view.statuses).toEqual(['已重命名筛选：月报'])
+        expect(view.statuses).toEqual([`已重命名筛选：月报（${updatedConditions}）`])
         const reads = app.getItem.mock.calls.length
         previous.forEach(undo)
         expect(app.getItem).toHaveBeenCalledTimes(reads)
@@ -193,7 +197,7 @@ describe('管理器撤销常用筛选重命名', () => {
       edit(target), type(renamed.name),
       view => {
         previous = view
-        preview(view)
+        preview(target)(view)
       },
       view => {
         save(previous)
@@ -272,7 +276,7 @@ describe('撤销冲突和失败后的操作', () => {
         view => {
           expectCleared(view)
           expect(view.query).toBe(query)
-          expect(view.rows).toEqual(['常用筛选：复盘'])
+          expect(view.rows).toEqual([`常用筛选：复盘（${targetConditions}）`])
         },
       )
       expect(app.stored()).toStrictEqual([other, target])
@@ -370,17 +374,19 @@ describe('撤销冲突和失败后的操作', () => {
         },
         view => {
           expect(view.alerts).toEqual(['这个筛选已变化，无法撤销'])
-          view.click('上移常用筛选：计划')
+          view.click('上移常用筛选：计划（关键词 "安排"）')
         },
         view => {
           expect(view.alerts).toEqual([])
           expect(view.statuses).toEqual([status])
-          expect(view.rows).toEqual(['常用筛选：计划', '常用筛选：月报'])
+          expect(view.rows).toEqual(['常用筛选：计划（关键词 "安排"）', `常用筛选：月报（${targetConditions}）`])
           previous = view
         },
         ...(action === '删除' ? [remove] : [edit(other), type('新计划'), save]),
         view => {
-          expect(view.statuses).toEqual([action === '删除' ? '已删除筛选：计划' : '已重命名筛选：新计划'])
+          expect(view.statuses).toEqual([action === '删除'
+            ? '已删除筛选：计划（关键词 "安排"）'
+            : '已重命名筛选：新计划（关键词 "安排"）'])
           undo(previous)
           expect(app.undoRename).toHaveBeenCalledOnce()
           undo(view)

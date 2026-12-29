@@ -130,8 +130,8 @@ describe('当前常用筛选的条件说明', () => {
   it('在管理面板重命名匹配的筛选后显示新名称', () => {
     const html = session([keyword], keyword.filter).open(
       click('管理常用筛选'),
-      view => view.manager().click('重命名常用筛选：春日'),
-      view => view.manager().change('重命名常用筛选：春日', '春游'),
+      view => view.manager().click('重命名常用筛选：春日（关键词 "花园"）'),
+      view => view.manager().change('重命名常用筛选：春日（关键词 "花园"）', '春游'),
       view => view.manager().click('保存'),
       view => view.manager().click('关闭'),
     )
@@ -142,8 +142,8 @@ describe('当前常用筛选的条件说明', () => {
   it('在管理面板用当前搜索更新筛选后显示名称和新条件', () => {
     const html = session([keyword], { query: '草地', tag: null, pinnedOnly: true }).open(
       click('管理常用筛选'),
-      view => view.manager().click('重命名常用筛选：春日'),
-      view => view.manager().click('用当前搜索更新'),
+      view => view.manager().click('重命名常用筛选：春日（关键词 "花园"）'),
+      view => view.manager().click('用当前搜索更新：春日（关键词 "花园"）'),
       view => view.manager().click('更新'),
       view => view.manager().click('关闭'),
     )

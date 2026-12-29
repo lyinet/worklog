@@ -320,12 +320,12 @@ describe('管理面板与搜索栏各自的撤销', () => {
         expect(view.messages).toEqual([])
         oldUndo()
         expect(app.onRestore).not.toHaveBeenCalled()
-        view.manager().click('删除常用筛选：复盘')
+        view.manager().click('删除常用筛选：复盘（关键词 "总结"）')
       },
       view => {
         expect(view.messages).toEqual([])
         expect(view.buttons.has('撤销')).toBe(false)
-        expect(view.manager().messages).toEqual(['已删除筛选：复盘'])
+        expect(view.manager().messages).toEqual(['已删除筛选：复盘（关键词 "总结"）'])
         view.manager().click('撤销')
       },
       view => {
@@ -362,13 +362,13 @@ describe('管理面板与搜索栏各自的撤销', () => {
       },
       view => {
         expect(view.messages).toEqual([])
-        view.manager().click('删除常用筛选：归档')
+        view.manager().click('删除常用筛选：归档（关键词 "入库"）')
       },
-      view => view.manager().click('重命名常用筛选：复盘'),
-      view => view.manager().change('重命名常用筛选：复盘', '周末复盘'),
+      view => view.manager().click('重命名常用筛选：复盘（关键词 "总结"）'),
+      view => view.manager().change('重命名常用筛选：复盘（关键词 "总结"）', '周末复盘'),
       view => view.manager().click('保存'),
       view => {
-        expect(view.manager().messages).toEqual(['已重命名筛选：周末复盘'])
+        expect(view.manager().messages).toEqual(['已重命名筛选：周末复盘（关键词 "总结"）'])
         view.manager().click('关闭')
       },
       view => {
@@ -389,12 +389,12 @@ describe('管理面板与搜索栏各自的撤销', () => {
     const app = session([review, plan, archive], current)
     app.open(
       removePlan, manage,
-      view => view.manager().click('重命名常用筛选：复盘'),
-      view => view.manager().click('用当前搜索更新'),
+      view => view.manager().click('重命名常用筛选：复盘（关键词 "总结"）'),
+      view => view.manager().click('用当前搜索更新：复盘（关键词 "总结"）'),
       view => view.manager().click('更新'),
       view => {
-        expect(view.manager().messages).toEqual(['已更新筛选：复盘'])
-        view.manager().click('上移常用筛选：归档')
+        expect(view.manager().messages).toEqual(['已更新筛选：复盘（关键词 "整理" · 排除：完成 · 仅看置顶）'])
+        view.manager().click('上移常用筛选：归档（关键词 "入库"）')
       },
       view => view.manager().click('关闭'),
       view => {
@@ -424,7 +424,7 @@ describe('管理面板与搜索栏各自的撤销', () => {
         view.sync([review, plan])
       },
       view => {
-        expect(view.manager().buttons.has('删除常用筛选：计划')).toBe(true)
+        expect(view.manager().buttons.has('删除常用筛选：计划（关键词 "安排"）')).toBe(true)
         view.manager().click('关闭')
       },
       view => {
@@ -479,8 +479,8 @@ describe('管理面板与搜索栏各自的撤销', () => {
     const app = session([plan, review])
     app.open(
       removePlan, manage,
-      view => view.manager().click('重命名常用筛选：复盘'),
-      view => view.manager().change('重命名常用筛选：复盘', '计划'),
+      view => view.manager().click('重命名常用筛选：复盘（关键词 "总结"）'),
+      view => view.manager().change('重命名常用筛选：复盘（关键词 "总结"）', '计划'),
       view => view.manager().click('保存'),
       view => view.manager().click('关闭'),
       undo,
@@ -492,7 +492,7 @@ describe('管理面板与搜索栏各自的撤销', () => {
       view => {
         expect(view.messages).toEqual([])
         expect(view.manager().buttons.has('撤销')).toBe(false)
-        view.manager().click('删除常用筛选：计划')
+        view.manager().click('删除常用筛选：计划（关键词 "总结"）')
       },
       view => view.manager().click('关闭'),
       view => {

@@ -89,7 +89,11 @@ function renderSheet(items: readonly FilterPreset[], ...steps: ((tree: ReactNode
   return html
 }
 
-function rowNames(html: string) {
+const allLabels = [
+  '绘画（关键词 &quot;Blue Sky&quot;）', '折纸（#手工）', 'Blue 周报（排除：草稿）', '周计划（本周）', '日记（2026-05-12）',
+]
+
+function rowLabels(html: string) {
   return Array.from(html.matchAll(/aria-label="常用筛选：([^"]+)"/g), (match) => match[1])
 }
 
@@ -100,15 +104,15 @@ function moveButtons(html: string) {
 
 describe('常用筛选面板按名称和条件查找', () => {
   it.each([
-    ['  sKy  ', '绘画'],
-    ['#手工', '折纸'],
-    ['排除：草稿', 'Blue 周报'],
-    ['本周', '周计划'],
-    ['2026-05-12', '日记'],
-    ['周报', 'Blue 周报'],
-  ])('查找「%s」只显示「%s」', (query, name) => {
+    ['  sKy  ', '绘画（关键词 &quot;Blue Sky&quot;）'],
+    ['#手工', '折纸（#手工）'],
+    ['排除：草稿', 'Blue 周报（排除：草稿）'],
+    ['本周', '周计划（本周）'],
+    ['2026-05-12', '日记（2026-05-12）'],
+    ['周报', 'Blue 周报（排除：草稿）'],
+  ])('查找「%s」只显示「%s」', (query, label) => {
     const html = renderSheet(presets, search(query))
-    expect(rowNames(html)).toEqual([name])
+    expect(rowLabels(html)).toEqual([label])
     expect(html).toContain('匹配 1 / 5 个常用筛选')
   })
 
@@ -122,21 +126,21 @@ describe('常用筛选面板按名称和条件查找', () => {
     ['无标签', '待分类', '无标签'],
   ])('查找「%s」命中「%s」并显示对应条件', (query, name, text) => {
     const html = renderSheet(conditionPresets, search(query))
-    expect(rowNames(html)).toEqual([name])
+    expect(rowLabels(html)).toEqual([`${name}（${text}）`])
     expect(html).toContain(`>${text}</p>`)
   })
 
   it('条件中的尖括号、与号和引号可按原文查找，渲染时仍转义', () => {
     const raw = '<草图> & "修订"'
     const html = renderSheet([preset('画册', { excludeQuery: raw }), ...presets], search(raw))
-    expect(rowNames(html)).toEqual(['画册'])
+    expect(rowLabels(html)).toEqual(['画册（排除：&lt;草图&gt; &amp; &quot;修订&quot;）'])
     expect(html).toContain('>排除：&lt;草图&gt; &amp; &quot;修订&quot;</p>')
     expect(html).not.toContain('<草图>')
   })
 
   it('条件和名称命中时保持原顺序，禁用所有上移和下移按钮', () => {
     const html = renderSheet(presets, search('  bLuE  '))
-    expect(rowNames(html)).toEqual(['绘画', 'Blue 周报'])
+    expect(rowLabels(html)).toEqual(['绘画（关键词 &quot;Blue Sky&quot;）', 'Blue 周报（排除：草稿）'])
     expect(html).toContain('匹配 2 / 5 个常用筛选')
     const buttons = moveButtons(html)
     expect(buttons).toHaveLength(4)
@@ -145,7 +149,7 @@ describe('常用筛选面板按名称和条件查找', () => {
 
   it('只输入空白时显示全部行和总数，仍可调整顺序', () => {
     const html = renderSheet(presets, search('  \t  '))
-    expect(rowNames(html)).toEqual(presets.map(({ name }) => name))
+    expect(rowLabels(html)).toEqual(allLabels)
     expect(html).toContain('共 5 个')
     expect(html).not.toContain('查找时不能调整顺序')
     const disabled = moveButtons(html).filter((button) => button.includes(' disabled='))
@@ -154,11 +158,11 @@ describe('常用筛选面板按名称和条件查找', () => {
 
   it('按条件命中的行仍可重命名和删除', () => {
     const html = renderSheet(presets, search('#手工'))
-    expect(rowNames(html)).toEqual(['折纸'])
+    expect(rowLabels(html)).toEqual(['折纸（#手工）'])
     const buttons = html.match(/<button [^>]+>(?:重命名|删除)<\/button>/g) ?? []
     expect(buttons).toHaveLength(2)
-    expect(buttons[0]).toContain('aria-label="重命名常用筛选：折纸"')
-    expect(buttons[1]).toContain('aria-label="删除常用筛选：折纸"')
+    expect(buttons[0]).toContain('aria-label="重命名常用筛选：折纸（#手工）"')
+    expect(buttons[1]).toContain('aria-label="删除常用筛选：折纸（#手工）"')
     for (const button of buttons) expect(button).not.toContain(' disabled=')
   })
 
@@ -166,14 +170,14 @@ describe('常用筛选面板按名称和条件查找', () => {
     const html = renderSheet(
       presets,
       search('sky'),
-      click('重命名常用筛选：绘画'),
-      change('重命名常用筛选：绘画', '未保存的画册'),
+      click('重命名常用筛选：绘画（关键词 "Blue Sky"）'),
+      change('重命名常用筛选：绘画（关键词 "Blue Sky"）', '未保存的画册'),
       search('#手工'),
     )
     expect(html).toContain('匹配 1 / 5 个常用筛选')
-    expect(rowNames(html)).toEqual(['折纸'])
+    expect(rowLabels(html)).toEqual(['折纸（#手工）'])
     const beforeList = html.split('<ul')[0]
-    expect(beforeList).toContain('aria-label="重命名常用筛选：绘画"')
+    expect(beforeList).toContain('aria-label="重命名常用筛选：绘画（关键词 &quot;Blue Sky&quot;）"')
     expect(beforeList).toContain('value="未保存的画册"')
     expect(beforeList).toContain('>保存</button>')
     expect(beforeList).toContain('>用当前搜索更新</button>')
@@ -181,7 +185,7 @@ describe('常用筛选面板按名称和条件查找', () => {
 
   it('名称和条件都不匹配时显示空结果和清除查找按钮', () => {
     const html = renderSheet(presets, search('归档'))
-    expect(rowNames(html)).toEqual([])
+    expect(rowLabels(html)).toEqual([])
     expect(html).toContain('匹配 0 / 5 个常用筛选')
     expect(html).toContain('没有匹配的常用筛选')
     expect(html).toContain('>清除查找</button>')
@@ -189,7 +193,7 @@ describe('常用筛选面板按名称和条件查找', () => {
 
   it('清除查找后恢复全部行和可用的移动按钮', () => {
     const html = renderSheet(presets, search('归档'), click('清除查找'))
-    expect(rowNames(html)).toEqual(presets.map(({ name }) => name))
+    expect(rowLabels(html)).toEqual(allLabels)
     expect(html).toContain('共 5 个')
     expect(html).not.toContain('没有匹配的常用筛选')
     expect(moveButtons(html).some((button) => !button.includes('disabled=""'))).toBe(true)

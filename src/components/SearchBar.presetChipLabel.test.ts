@@ -125,8 +125,8 @@ describe('常用筛选变化后搜索栏的应用按钮', () => {
   it('管理面板重命名后显示新名称并保留条件', () => {
     session([plan]).open(
       click('管理常用筛选'),
-      view => view.manager().click('重命名常用筛选：计划'),
-      view => view.manager().change('重命名常用筛选：计划', '读书计划'),
+      view => view.manager().click('重命名常用筛选：计划（#阅读）'),
+      view => view.manager().change('重命名常用筛选：计划（#阅读）', '读书计划'),
       view => view.manager().click('保存'),
       view => view.manager().click('关闭'),
       view => {
@@ -143,8 +143,8 @@ describe('常用筛选变化后搜索栏的应用按钮', () => {
         expectChip(view.buttons, '计划', '#阅读')
         view.click('管理常用筛选')
       },
-      view => view.manager().click('重命名常用筛选：计划'),
-      view => view.manager().click('用当前搜索更新'),
+      view => view.manager().click('重命名常用筛选：计划（#阅读）'),
+      view => view.manager().click('用当前搜索更新：计划（#阅读）'),
       view => view.manager().click('更新'),
       view => view.manager().click('关闭'),
       view => {
@@ -212,7 +212,7 @@ describe('常用筛选变化后搜索栏的应用按钮', () => {
         expect(apply).not.toBe(manage)
         view.click('管理常用筛选')
       },
-      view => expect(view.manager().buttons.has(`重命名常用筛选：${name}`)).toBe(true),
+      view => expect(view.manager().buttons.has(`重命名常用筛选：${name}（#阅读）`)).toBe(true),
     )
   })
 })

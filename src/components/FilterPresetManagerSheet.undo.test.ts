@@ -2,6 +2,7 @@ import { Children, createElement, isValidElement, useState, type JSX, type React
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { normalizeFilterPreset, serializeFilterPresets, type FilterPreset } from '../domain/filterPresets'
+import { describeSearchConditions } from '../domain/summary'
 import { useFilterPresets, type UseFilterPresets } from '../state/useFilterPresets'
 import { FilterPresetManagerSheet } from './FilterPresetManagerSheet'
 
@@ -93,7 +94,8 @@ const a = preset('a', '计划')
 const b = preset('b', '复盘')
 const c = preset('c', '清单')
 const click = (label: string): Step => view => view.click(label)
-const remove = (item: FilterPreset) => click('删除常用筛选：' + item.name)
+const presetLabel = (item: FilterPreset) => `${item.name}（${describeSearchConditions(item.filter) ?? '无筛选条件'}）`
+const remove = (item: FilterPreset) => click('删除常用筛选：' + presetLabel(item))
 const undo = click('撤销')
 
 describe('常用筛选管理器撤销删除', () => {
@@ -103,18 +105,18 @@ describe('常用筛选管理器撤销删除', () => {
     app.open(
       view => view.change('查找筛选', ' 复盘 '),
       view => {
-        expect(view.rows).toEqual(['常用筛选：复盘'])
+        expect(view.rows).toEqual(['常用筛选：复盘（关键词 "b"）'])
         app.otherTab([c, a, latest])
         remove(b)(view)
       },
       view => {
-        expect(view.statuses).toEqual(['已删除筛选：阶段复盘'])
+        expect(view.statuses).toEqual(['已删除筛选：阶段复盘（关键词 "b"）'])
         expect(view.text).toContain('没有匹配的常用筛选')
         expect(view.query).toBe(' 复盘 ')
         undo(view)
       },
       view => {
-        expect(view.rows).toEqual(['常用筛选：阶段复盘'])
+        expect(view.rows).toEqual(['常用筛选：阶段复盘（关键词 "b"）'])
         expect(view.query).toBe(' 复盘 ')
         expect(view.hasUndo).toBe(false)
       },
@@ -131,14 +133,14 @@ describe('常用筛选管理器撤销删除', () => {
       remove(long),
       view => {
         expect(view.text).toContain('还没有常用筛选')
-        expect(view.statuses).toEqual(['已删除筛选：' + long.name])
+        expect(view.statuses).toEqual(['已删除筛选：' + presetLabel(long)])
         expect(view.query).toBe('xx')
         expect(app.saved()).toEqual([])
         undo(view)
       },
       view => {
         expect(view.query).toBe('xx')
-        expect(view.rows).toEqual(['常用筛选：' + long.name])
+        expect(view.rows).toEqual(['常用筛选：' + presetLabel(long)])
         expect(view.hasUndo).toBe(false)
       },
     )
@@ -151,12 +153,12 @@ describe('常用筛选管理器撤销删除', () => {
     app.open(
       remove(a),
       view => {
-        expect(view.statuses).toEqual(['已删除筛选：计划'])
+        expect(view.statuses).toEqual(['已删除筛选：计划（关键词 "a"）'])
         oldUndo = () => undo(view)
         remove(b)(view)
       },
       view => {
-        expect(view.statuses).toEqual(['已删除筛选：复盘'])
+        expect(view.statuses).toEqual(['已删除筛选：复盘（关键词 "b"）'])
         oldUndo()
         expect(app.onRestore).not.toHaveBeenCalled()
         undo(view)
@@ -183,7 +185,7 @@ describe('常用筛选管理器撤销删除', () => {
       app.open(view => {
         expect(view.hasUndo).toBe(false)
         expect(view.statuses).toEqual([])
-        expect(view.rows).toEqual(['常用筛选：复盘'])
+        expect(view.rows).toEqual(['常用筛选：复盘（关键词 "b"）'])
         oldUndo()
         expect(app.onRestore).not.toHaveBeenCalled()
       })
@@ -193,25 +195,25 @@ describe('常用筛选管理器撤销删除', () => {
   it('删除替换重命名提示，移动其他筛选保留删除撤销，恢复后仍可操作', () => {
     const app = session([a, b, c])
     app.open(
-      click('重命名常用筛选：计划'),
-      view => view.change('重命名常用筛选：计划', '新计划'),
+      click('重命名常用筛选：计划（关键词 "a"）'),
+      view => view.change('重命名常用筛选：计划（关键词 "a"）', '新计划'),
       click('保存'),
       remove(b),
       view => {
-        expect(view.statuses).toEqual(['已删除筛选：复盘'])
-        view.click('上移常用筛选：清单')
+        expect(view.statuses).toEqual(['已删除筛选：复盘（关键词 "b"）'])
+        view.click('上移常用筛选：清单（关键词 "c"）')
       },
       view => {
-        expect(view.rows).toEqual(['常用筛选：清单', '常用筛选：新计划'])
+        expect(view.rows).toEqual(['常用筛选：清单（关键词 "c"）', '常用筛选：新计划（关键词 "a"）'])
         undo(view)
       },
-      click('下移常用筛选：复盘'),
-      click('重命名常用筛选：复盘'),
-      view => view.change('重命名常用筛选：复盘', '新复盘'),
+      click('下移常用筛选：复盘（关键词 "b"）'),
+      click('重命名常用筛选：复盘（关键词 "b"）'),
+      view => view.change('重命名常用筛选：复盘（关键词 "b"）', '新复盘'),
       click('保存'),
       view => {
         expect(view.hasUndo).toBe(true)
-        expect(view.statuses).toEqual(['已重命名筛选：新复盘'])
+        expect(view.statuses).toEqual(['已重命名筛选：新复盘（关键词 "b"）'])
       },
     )
     expect(app.saved()).toEqual([c, { ...a, name: '新计划' }, { ...b, name: '新复盘' }])
@@ -232,8 +234,8 @@ describe('常用筛选管理器撤销删除', () => {
         },
         view => {
           expect(view.alerts).toEqual([message])
-          expect(view.statuses).toEqual(['已删除筛选：复盘'])
-          expect(view.rows).toEqual(items.map(item => '常用筛选：' + item.name))
+          expect(view.statuses).toEqual(['已删除筛选：复盘（关键词 "b"）'])
+          expect(view.rows).toEqual(items.map(item => '常用筛选：' + presetLabel(item)))
           expect(app.saved()).toEqual(items)
           expect(app.setItem).toHaveBeenCalledOnce()
           app.otherTab([c])
@@ -255,10 +257,10 @@ describe('常用筛选管理器撤销删除', () => {
       expect(view.alerts).toEqual(['保存失败'])
       expect(view.statuses).toEqual([])
       expect(view.hasUndo).toBe(false)
-      expect(view.rows).toEqual(['常用筛选：计划'])
+      expect(view.rows).toEqual(['常用筛选：计划（关键词 "a"）'])
       remove(a)(view)
     })
-    expect(html).toContain('已删除筛选：计划')
+    expect(html).toContain('已删除筛选：计划（关键词 &quot;a&quot;）')
     expect(html).not.toContain('role="alert"')
     expect(html).toContain('[overflow-wrap:anywhere]')
     const sticky = html.match(/class="(sticky [^"]*)"/)?.[1]?.split(' ')
@@ -275,15 +277,15 @@ describe('常用筛选管理器撤销删除', () => {
       },
       view => {
         expect(view.alerts).toEqual(['保存失败'])
-        expect(view.statuses).toEqual(['已删除筛选：计划'])
+        expect(view.statuses).toEqual(['已删除筛选：计划（关键词 "a"）'])
         expect(app.saved()).toEqual([b, c])
         app.otherTab([c])
         remove(b)(view)
       },
       view => {
         expect(view.alerts).toEqual(['常用筛选不存在'])
-        expect(view.statuses).toEqual(['已删除筛选：计划'])
-        expect(view.rows).toEqual(['常用筛选：清单'])
+        expect(view.statuses).toEqual(['已删除筛选：计划（关键词 "a"）'])
+        expect(view.rows).toEqual(['常用筛选：清单（关键词 "c"）'])
         undo(view)
       },
     )
@@ -294,8 +296,8 @@ describe('常用筛选管理器撤销删除', () => {
     const app = session([a, b])
     const verifyFailure: Step = view => {
       expect(view.alerts).toEqual(['保存失败'])
-      expect(view.statuses).toEqual(['已删除筛选：复盘'])
-      expect(view.rows).toEqual(['常用筛选：计划'])
+      expect(view.statuses).toEqual(['已删除筛选：复盘（关键词 "b"）'])
+      expect(view.rows).toEqual(['常用筛选：计划（关键词 "a"）'])
       expect(app.saved()).toEqual([a])
     }
     app.open(
@@ -317,7 +319,7 @@ describe('常用筛选管理器撤销删除', () => {
         expect(view.alerts).toEqual([])
         expect(view.statuses).toEqual([])
         expect(view.hasUndo).toBe(false)
-        expect(view.rows).toEqual(['常用筛选：计划', '常用筛选：复盘'])
+        expect(view.rows).toEqual(['常用筛选：计划（关键词 "a"）', '常用筛选：复盘（关键词 "b"）'])
       },
     )
     expect(app.saved()).toEqual([a, b])
@@ -326,13 +328,13 @@ describe('常用筛选管理器撤销删除', () => {
   it('删除时另一页移除了重命名目标，Escape 先取消草稿，关闭后撤销失效', () => {
     const app = session([a, b, c])
     app.open(
-      click('重命名常用筛选：计划'),
+      click('重命名常用筛选：计划（关键词 "a"）'),
       view => {
         app.otherTab([b, c])
         remove(b)(view)
       },
       view => {
-        expect(view.rows).toEqual(['常用筛选：清单'])
+        expect(view.rows).toEqual(['常用筛选：清单（关键词 "c"）'])
         expect(view.alerts).toEqual(['这个筛选已变化，请取消后重新编辑'])
         expect(view.hasUndo).toBe(true)
         view.escape()

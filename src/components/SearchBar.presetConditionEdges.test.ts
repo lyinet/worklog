@@ -148,8 +148,8 @@ describe('管理面板操作后的搜索栏条件提示', () => {
   it('重命名后按钮和说明一起换名，条件保持不变', () => {
     const html = session([grove], grove.filter).open(
       click('管理常用筛选'),
-      view => view.manager().click('重命名常用筛选：林间'),
-      view => view.manager().change('重命名常用筛选：林间', '松林'),
+      view => view.manager().click('重命名常用筛选：林间（#松树）'),
+      view => view.manager().change('重命名常用筛选：林间（#松树）', '松林'),
       view => view.manager().click('保存'),
       view => view.manager().click('关闭'),
       view => {
@@ -164,8 +164,8 @@ describe('管理面板操作后的搜索栏条件提示', () => {
     const html = session([grove], mist).open(
       view => expectChip(view, '林间', '#松树', false),
       click('管理常用筛选'),
-      view => view.manager().click('重命名常用筛选：林间'),
-      view => view.manager().click('用当前搜索更新'),
+      view => view.manager().click('重命名常用筛选：林间（#松树）'),
+      view => view.manager().click('用当前搜索更新：林间（#松树）'),
       view => view.manager().click('更新'),
       view => view.manager().click('关闭'),
       view => expectChip(view, '林间', mistConditions),

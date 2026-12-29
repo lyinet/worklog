@@ -48,11 +48,19 @@ function renameDraft(preset: FilterPreset): RenameState {
   return { original: snapshotFilterPreset(preset), name: preset.name }
 }
 
+function presetConditions(preset: FilterPreset): string {
+  return describeSearchConditions(preset.filter) ?? '无筛选条件'
+}
+
+function presetLabel(preset: FilterPreset, conditions = presetConditions(preset)): string {
+  return `${preset.name}（${conditions}）`
+}
+
 function undoMessage(action: UndoAction): string {
   switch (action.kind) {
-    case 'rename': return `已重命名筛选：${action.renamed.after.name}`
-    case 'update': return `已更新筛选：${action.updated.after.name}`
-    case 'delete': return `已删除筛选：${action.deleted.preset.name}`
+    case 'rename': return `已重命名筛选：${presetLabel(action.renamed.after)}`
+    case 'update': return `已更新筛选：${presetLabel(action.updated.after)}`
+    case 'delete': return `已删除筛选：${presetLabel(action.deleted.preset)}`
   }
 }
 
@@ -258,7 +266,7 @@ export function FilterPresetManagerSheet({
       )}
       <input
         type="text"
-        aria-label={`重命名常用筛选：${editingPreset?.name ?? renaming.original.name}`}
+        aria-label={`重命名常用筛选：${editingPreset?.name ?? renaming.original.name}（${presetConditions(renaming.original)}）`}
         value={renaming.name}
         autoComplete="off"
         autoFocus
@@ -276,7 +284,12 @@ export function FilterPresetManagerSheet({
         <button type="button" onClick={cancelRename} className={secondary}>取消</button>
         <button type="button" disabled={conflicted} onClick={saveRename} className={primary}>保存</button>
         {filters && onUpdate && !conflicted && (
-          <button type="button" onClick={previewUpdate} className={`col-span-2 ${secondary}`}>
+          <button
+            type="button"
+            aria-label={`用当前搜索更新：${presetLabel(renaming.original)}`}
+            onClick={previewUpdate}
+            className={`col-span-2 ${secondary}`}
+          >
             用当前搜索更新
           </button>
         )}
@@ -404,19 +417,21 @@ export function FilterPresetManagerSheet({
           <ul className="divide-y divide-[#232326] rounded-xl border border-[#232326]">
             {visiblePresets.map((preset) => {
               const presetIndex = presets.findIndex((item) => item.id === preset.id)
+              const conditions = presetConditions(preset)
+              const rowLabel = `常用筛选：${presetLabel(preset, conditions)}`
               return (
-                <li key={preset.id} role="group" aria-label={`常用筛选：${preset.name}`} className="min-w-0 p-3">
+                <li key={preset.id} role="group" aria-label={rowLabel} className="min-w-0 p-3">
                   {renaming?.original.id === preset.id ? editor : (
                     <div className="min-w-0">
                       <p className="text-[15px] text-[#7ee2a8] [overflow-wrap:anywhere]">{preset.name}</p>
                       <p className="mt-1 min-w-0 whitespace-pre-wrap text-[13px] text-[#a1a1a8] [overflow-wrap:anywhere]">
-                        {describeSearchConditions(preset.filter) ?? '无筛选条件'}
+                        {conditions}
                       </p>
                       <div className="mt-2 grid grid-cols-4 gap-2 text-[13px] text-[#c9c9ce]">
                         <button
                           type="button"
                           disabled={hasQuery || presetIndex === 0}
-                          aria-label={`上移常用筛选：${preset.name}`}
+                          aria-label={`上移${rowLabel}`}
                           onClick={() => move(preset.id, 'up')}
                           className={rowAction}
                         >
@@ -425,7 +440,7 @@ export function FilterPresetManagerSheet({
                         <button
                           type="button"
                           disabled={hasQuery || presetIndex === presets.length - 1}
-                          aria-label={`下移常用筛选：${preset.name}`}
+                          aria-label={`下移${rowLabel}`}
                           onClick={() => move(preset.id, 'down')}
                           className={rowAction}
                         >
@@ -434,7 +449,7 @@ export function FilterPresetManagerSheet({
                         <button
                           type="button"
                           disabled={conflicted}
-                          aria-label={`重命名常用筛选：${preset.name}`}
+                          aria-label={`重命名${rowLabel}`}
                           onClick={() => beginRename(preset)}
                           className={`${rowAction} text-[#7ee2a8]`}
                         >
@@ -442,7 +457,7 @@ export function FilterPresetManagerSheet({
                         </button>
                         <button
                           type="button"
-                          aria-label={`删除常用筛选：${preset.name}`}
+                          aria-label={`删除${rowLabel}`}
                           onClick={() => remove(preset.id)}
                           className={`${rowAction} text-[#c98b8b]`}
                         >

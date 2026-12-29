@@ -2,6 +2,7 @@ import { Children, createElement, isValidElement, useState, type JSX, type React
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { serializeFilterPresets, type FilterPreset } from '../domain/filterPresets'
+import { describeSearchConditions } from '../domain/summary'
 import { useFilterPresets, type UseFilterPresets } from '../state/useFilterPresets'
 import { FilterPresetManagerSheet } from './FilterPresetManagerSheet'
 
@@ -16,7 +17,11 @@ const tagged: FilterPreset[] = [
 const conflict = '这个筛选已变化，请取消后重新编辑'
 const noMatch = '没有匹配的常用筛选'
 
-function controls(dialog: JSX.Element) {
+function presetLabel(preset: FilterPreset) {
+  return `${preset.name}（${describeSearchConditions(preset.filter) ?? '无筛选条件'}）`
+}
+
+function controls(dialog: JSX.Element, presets: readonly FilterPreset[]) {
   const buttons = new Map<string, JSX.Element>()
   const inputs = new Map<string, JSX.Element>()
   const rows: string[] = []
@@ -41,7 +46,11 @@ function controls(dialog: JSX.Element) {
   return {
     rows, text, preview, buttons,
     expectMatches(total: number, ...names: string[]) {
-      expect(rows).toEqual(names.map(name => '常用筛选：' + name))
+      expect(rows).toEqual(names.map(name => {
+        const preset = presets.find(item => item.name === name)
+        if (!preset) throw new Error('没有常用筛选 ' + name)
+        return '常用筛选：' + presetLabel(preset)
+      }))
       expect(text).toContain(`匹配 ${names.length} / ${total} 个常用筛选`)
     },
     value: (label: string) => inputs.get(label)?.props.value,
@@ -87,7 +96,7 @@ function run(initial: FilterPreset[], ...steps: Step[]) {
     const step = steps[index]
     if (step) {
       step({
-        ...controls(dialog),
+        ...controls(dialog, api.presets),
         otherTab(items) {
           raw = serializeFilterPresets(items)
           api.reload()
@@ -104,18 +113,18 @@ function run(initial: FilterPreset[], ...steps: Step[]) {
 
 const search = (value: string): Step => view => view.change('查找筛选', value)
 const click = (label: string): Step => view => view.click(label)
-const rename = (name: string) => '重命名常用筛选：' + name
-const preview = click('用当前搜索更新')
+const rename = (preset: FilterPreset) => '重命名常用筛选：' + presetLabel(preset)
+const preview = (preset: FilterPreset) => click('用当前搜索更新：' + presetLabel(preset))
 const undo = click('撤销')
 
 describe('条件查找中的重命名和更新', () => {
   it('按条件命中时，重命名和撤销都保留该行，编辑时不重复显示条件', () => {
     run([sketch, exclude],
-      search('废稿'), click(rename('画册')),
+      search('废稿'), click(rename(exclude)),
       view => {
         view.expectMatches(2, '画册')
         expect(view.text).not.toContain('排除：废稿')
-        view.change(rename('画册'), '插画集')
+        view.change(rename(exclude), '插画集')
       },
       click('保存'),
       view => {
@@ -132,13 +141,13 @@ describe('条件查找中的重命名和更新', () => {
 
   it('只按保存的名称匹配，草稿单独保留，保存后旧名称失去匹配', () => {
     run([sketch, exclude],
-      search('速写'), click(rename('速写本')),
-      view => view.change(rename('速写本'), '新画集'),
+      search('速写'), click(rename(sketch)),
+      view => view.change(rename(sketch), '新画集'),
       view => view.expectMatches(2, '速写本'),
       search('新画集'),
       view => {
         view.expectMatches(2)
-        expect(view.value(rename('速写本'))).toBe('新画集')
+        expect(view.value(rename(sketch))).toBe('新画集')
       },
       search('速写'), click('保存'),
       view => {
@@ -155,7 +164,7 @@ describe('条件查找中的重命名和更新', () => {
 
   it('预览中的新条件不参与查找，取消预览和改名后仍按原条件显示', () => {
     const app = run([sketch],
-      search('草图'), click(rename('速写本')), preview,
+      search('草图'), click(rename(sketch)), preview(sketch),
       view => view.expectMatches(1, '速写本'),
       search('海边'),
       view => {
@@ -174,7 +183,7 @@ describe('条件查找中的重命名和更新', () => {
 
   it('确认更新和撤销后，条件文字及新旧查找结果一起切换', () => {
     const app = run([sketch, exclude],
-      search('草图'), click(rename('速写本')), preview,
+      search('草图'), click(rename(sketch)), preview(sketch),
       view => {
         expect(view.preview).toEqual(['当前条件', '关键词 "草图"', '更新为', '关键词 "海边"'])
         view.click('更新')
@@ -182,7 +191,7 @@ describe('条件查找中的重命名和更新', () => {
       view => {
         view.expectMatches(2)
         expect(view.text).toContain(noMatch)
-        expect(view.text).toContain('已更新筛选：速写本')
+        expect(view.text).toContain('已更新筛选：速写本（关键词 "海边"）')
       },
       search('海边'),
       view => {
@@ -208,11 +217,11 @@ describe('按条件删除和恢复', () => {
       search('草图'),
       view => {
         view.expectMatches(3, '速写本', '备选')
-        view.click('删除常用筛选：速写本')
+        view.click('删除常用筛选：速写本（关键词 "草图"）')
       },
       view => {
         view.expectMatches(2, '备选')
-        expect(view.text).toContain('已删除筛选：速写本')
+        expect(view.text).toContain('已删除筛选：速写本（关键词 "草图"）')
         view.click('撤销')
       },
       view => {
@@ -220,13 +229,15 @@ describe('按条件删除和恢复', () => {
         expect(view.text).toContain('关键词 "草图"')
       },
       click('清除查找'),
-      view => expect(view.rows).toEqual(['常用筛选：画册', '常用筛选：速写本', '常用筛选：备选']),
+      view => expect(view.rows).toEqual([
+        '常用筛选：画册（排除：废稿）', '常用筛选：速写本（关键词 "草图"）', '常用筛选：备选（关键词 "草图集"）',
+      ]),
     )
   })
 
   it('删完命中行后显示清除查找，换词再撤销只恢复符合当前查找的行到结果中', () => {
     run([exclude, sketch],
-      search('废稿'), click('删除常用筛选：画册'),
+      search('废稿'), click('删除常用筛选：画册（排除：废稿）'),
       view => {
         view.expectMatches(1)
         expect(view.text).toContain(noMatch)
@@ -247,7 +258,7 @@ describe('按条件删除和恢复', () => {
 
   it('删掉最后一个筛选显示空列表，保留查找词，撤销即重新命中', () => {
     run([exclude],
-      search('废稿'), click('删除常用筛选：画册'),
+      search('废稿'), click('删除常用筛选：画册（排除：废稿）'),
       view => {
         expect(view.text).toContain('共 0 个')
         expect(view.text).toContain('还没有常用筛选')
@@ -293,7 +304,7 @@ describe('条件查找与跨页修改', () => {
   it('预览时跨页改名和改条件，标明现名和最新条件，保留待更新内容并禁止提交', () => {
     const changed = { ...exclude, filter: { query: '', tag: null, excludeQuery: '旧稿' } }
     const app = run([exclude, sketch],
-      search('废稿'), click(rename('画册')), preview,
+      search('废稿'), click(rename(exclude)), preview(exclude),
       view => {
         expect(view.preview).toEqual(['当前条件', '排除：废稿', '更新为', '关键词 "海边"'])
         view.otherTab([changed, sketch])
@@ -358,37 +369,39 @@ describe('条件查找与标签同步', () => {
       search('手工'), view => view.expectMatches(2),
       click('清除查找'),
       view => {
-        expect(view.rows).toEqual(['常用筛选：单标签', '常用筛选：速写本'])
+        expect(view.rows).toEqual(['常用筛选：单标签（#素描）', '常用筛选：速写本（关键词 "草图"）'])
         expect(view.text).toContain('共 2 个')
       },
     )
   })
 
   it('合并移除改名目标时，草稿独立保留，既不参与匹配也不创建撤销', () => {
+    const label = rename(tagged[1]!)
     run(tagged,
-      search('手工'), click(rename('任意')),
-      view => view.change(rename('任意'), '手工草稿'),
+      search('手工'), click(label),
+      view => view.change(label, '手工草稿'),
       view => view.syncTags('手工', '绘画'),
       view => {
         view.expectMatches(1)
         expect(view.text).toContain(noMatch)
         expect(view.text).toContain(conflict)
-        expect(view.value(rename('任意'))).toBe('手工草稿')
+        expect(view.value(label)).toBe('手工草稿')
         expect(view.buttons.get('保存')?.props.disabled).toBe(true)
         expect(view.buttons.has('撤销')).toBe(false)
         view.click('取消')
       },
       view => {
-        expect(view.value(rename('任意'))).toBeUndefined()
+        expect(view.value(label)).toBeUndefined()
         expect(view.text).not.toContain(conflict)
       },
     )
   })
 
   it('合并移除预览目标时退回草稿，仍能撤销上一次面板删除', () => {
+    const all = tagged[2]!
     run([...tagged, exclude],
-      click('删除常用筛选：画册'), search('绘画'), click(rename('全部')),
-      view => view.change(rename('全部'), '组合草稿'), preview,
+      click('删除常用筛选：画册（排除：废稿）'), search('绘画'), click(rename(all)),
+      view => view.change(rename(all), '组合草稿'), preview(all),
       view => {
         view.expectMatches(3, '单标签', '任意', '全部')
         expect(view.preview[1]).toBe('#绘画 + #手工（满足全部）')
@@ -398,16 +411,16 @@ describe('条件查找与标签同步', () => {
         view.expectMatches(1, '单标签')
         expect(view.preview).toEqual([])
         expect(view.buttons.has('更新')).toBe(false)
-        expect(view.value(rename('全部'))).toBe('组合草稿')
+        expect(view.value(rename(all))).toBe('组合草稿')
         expect(view.buttons.get('保存')?.props.disabled).toBe(true)
         expect(view.text).toContain(conflict)
-        expect(view.text).toContain('已删除筛选：画册')
+        expect(view.text).toContain('已删除筛选：画册（排除：废稿）')
         view.click('撤销')
       },
       view => {
         view.expectMatches(2, '单标签')
         expect(view.buttons.has('撤销')).toBe(false)
-        expect(view.value(rename('全部'))).toBe('组合草稿')
+        expect(view.value(rename(all))).toBe('组合草稿')
       },
       search('废稿'), view => view.expectMatches(2, '画册'),
     )

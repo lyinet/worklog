@@ -112,12 +112,12 @@ describe('常用筛选变化后搜索栏的删除按钮', () => {
   const groveLabel = '删除常用筛选：林间（#松树）'
   const lakeLabel = '删除常用筛选：湖畔（关键词 "水面"）'
 
-  it('打开管理面板时搜索栏保留带括号的完整名称，面板删除按钮只读名称', () => {
+  it('搜索栏和管理面板的删除按钮都保留带括号的完整名称和条件', () => {
     const named = { ...grove, name: '林间（清晨(小雨)）' }
     const app = session([named, lake])
     app.open(click('管理常用筛选'), view => {
       const manager = view.manager()
-      expect(deleteLabels(manager)).toEqual(['删除常用筛选：林间（清晨(小雨)）', '删除常用筛选：湖畔'])
+      expect(deleteLabels(manager)).toEqual(['删除常用筛选：林间（清晨(小雨)）（#松树）', lakeLabel])
       expect(manager.names).toEqual([])
       expect(view.names).toEqual([named.name, lake.name])
       expect(deleteLabels(view)).toEqual(['删除常用筛选：林间（清晨(小雨)）（#松树）', lakeLabel])
@@ -129,8 +129,8 @@ describe('常用筛选变化后搜索栏的删除按钮', () => {
     const app = session([grove])
     app.open(
       click('管理常用筛选'),
-      view => view.manager().click('重命名常用筛选：林间'),
-      view => view.manager().change('重命名常用筛选：林间', '山林'),
+      view => view.manager().click('重命名常用筛选：林间（#松树）'),
+      view => view.manager().change('重命名常用筛选：林间（#松树）', '山林'),
       view => {
         expect(deleteLabels(view)).toEqual([groveLabel])
         expect(app.setItem).not.toHaveBeenCalled()
@@ -151,8 +151,8 @@ describe('常用筛选变化后搜索栏的删除按钮', () => {
     const app = session([grove], current)
     app.open(
       click('管理常用筛选'),
-      view => view.manager().click('重命名常用筛选：林间'),
-      view => view.manager().click('用当前搜索更新'),
+      view => view.manager().click('重命名常用筛选：林间（#松树）'),
+      view => view.manager().click('用当前搜索更新：林间（#松树）'),
       view => {
         expect(deleteLabels(view)).toEqual([groveLabel])
         expect(app.setItem).not.toHaveBeenCalled()

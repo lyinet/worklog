@@ -34,7 +34,8 @@ const changed = { ...target, filter: { ...target.filter, pinnedOnly: true } }
 const active = { query: '待办', tag: null, untaggedOnly: true }
 const query = ' 复盘  '
 const conflict = '这个筛选已变化，请取消后重新编辑'
-const editLabel = '重命名常用筛选：复盘'
+const targetConditions = '关键词 "进展" · #甲 + #乙（满足全部） · 2028-02-29 ~ 2028-03-02'
+const editLabel = `重命名常用筛选：复盘（${targetConditions}）`
 
 function controls(dialog: JSX.Element) {
   const buttons = new Map<string, JSX.Element>()
@@ -89,8 +90,8 @@ const search: Step = view => view.search(query)
 const edit = click(editLabel)
 const save = click('保存')
 const cancel = click('取消')
-const preview = click('用当前搜索更新')
-const remove = click('删除常用筛选：计划')
+const preview = click(`用当前搜索更新：复盘（${targetConditions}）`)
+const remove = click('删除常用筛选：计划（关键词 "安排"）')
 const undo = click('撤销')
 
 function session(initialRenamingId?: string) {
@@ -215,7 +216,7 @@ describe('保存重命名时核对编辑快照', () => {
         expect(snapshot.filter.customRange).not.toBe(app.initialTarget.filter.customRange)
         view.key('Escape')
       },
-      edit, type('新草稿'),
+      click(`重命名常用筛选：复盘（${targetConditions} · 仅看置顶）`), type('新草稿'),
       () => {
         previous.type('过期输入')
         save(previous)
@@ -277,11 +278,11 @@ describe('保存重命名时核对编辑快照', () => {
       view => {
         expect(view.draft).toBeUndefined()
         expect(view.query).toBe(' 盘 ')
-        expect(view.statuses).toEqual(['已重命名筛选：阶段复盘'])
+        expect(view.statuses).toEqual([`已重命名筛选：阶段复盘（${targetConditions}）`])
         expect(view.button('撤销').disabled).toBe(false)
-        expect(view.rows).toEqual(['常用筛选：阶段复盘'])
-        expect(view.button('上移常用筛选：阶段复盘').disabled).toBe(true)
-        expect(view.button('下移常用筛选：阶段复盘').disabled).toBe(true)
+        expect(view.rows).toEqual([`常用筛选：阶段复盘（${targetConditions}）`])
+        expect(view.button(`上移常用筛选：阶段复盘（${targetConditions}）`).disabled).toBe(true)
+        expect(view.button(`下移常用筛选：阶段复盘（${targetConditions}）`).disabled).toBe(true)
       },
     )
     expect(app.stored()).toStrictEqual([other, third, { ...target, name: '阶段复盘' }])
@@ -395,7 +396,7 @@ describe('重命名期间收到跨页同步', () => {
       () => app.sync([other, target]),
       view => {
         expectConflict(view, '第二稿')
-        expect(view.rows).toEqual(['常用筛选：复盘'])
+        expect(view.rows).toEqual([`常用筛选：复盘（${targetConditions}）`])
         view.escape()
       },
       view => {
@@ -412,9 +413,10 @@ describe('重命名期间收到跨页同步', () => {
 describe('重命名与既有撤销', () => {
   it('更新后重名、空名称、取消和未变化都保留原撤销，可恢复更新前的条件', () => {
     const app = session()
-    const status = ['已更新筛选：复盘']
+    const status = ['已更新筛选：复盘（关键词 "待办" · 无标签）']
+    const editUpdated = click('重命名常用筛选：复盘（关键词 "待办" · 无标签）')
     app.open(
-      search, edit, preview, click('更新'), edit, type(other.name), save,
+      search, edit, preview, click('更新'), editUpdated, type(other.name), save,
       view => {
         expect(view.alerts).toEqual(['名称已存在'])
         expect(view.statuses).toEqual(status)
@@ -429,7 +431,7 @@ describe('重命名与既有撤销', () => {
       },
       view => {
         expect(view.statuses).toEqual(status)
-        edit(view)
+        editUpdated(view)
       },
       type(' 复盘 '), save,
       view => {
@@ -448,7 +450,7 @@ describe('重命名与既有撤销', () => {
 
   it('删除后改名写失败、取消、未变化或冲突仍可撤销删除，撤销后草稿仍在', () => {
     const app = session()
-    const status = ['已删除筛选：计划']
+    const status = ['已删除筛选：计划（关键词 "安排"）']
     app.open(
       remove, search, edit, type('初稿'),
       view => {
@@ -493,8 +495,8 @@ describe('重命名与既有撤销', () => {
 
   it('移动失败同时发现冲突，两种提示都保留，移动和删除其他行只在成功删除时替换撤销', () => {
     const app = session()
-    const up = click('上移常用筛选：计划')
-    const previous = ['已删除筛选：清单']
+    const up = click('上移常用筛选：计划（关键词 "安排"）')
+    const previous = ['已删除筛选：清单（关键词 "材料"）']
     const failWrite = () => app.setItem.mockImplementationOnce(() => { throw new Error('写入失败') })
     const checkFailure: Step = view => {
       expectConflict(view, '保留的草稿')
@@ -502,20 +504,20 @@ describe('重命名与既有撤销', () => {
       expect(view.statuses).toEqual(previous)
     }
     app.open(
-      click('删除常用筛选：清单'), edit, type('保留的草稿'),
+      click('删除常用筛选：清单（关键词 "材料"）'), edit, type('保留的草稿'),
       view => {
         app.otherTab([changed, other])
         failWrite()
         up(view)
       },
-      view => expect(view.button('重命名常用筛选：计划').disabled).toBe(true),
+      view => expect(view.button('重命名常用筛选：计划（关键词 "安排"）').disabled).toBe(true),
       checkFailure, up,
       view => {
         expectConflict(view, '保留的草稿')
         expect(view.alerts).toEqual([conflict])
         expect(view.statuses).toEqual(previous)
-        expect(view.rows).toEqual(['常用筛选：计划', '常用筛选：复盘'])
-        expect(view.button('下移常用筛选：计划').disabled).toBe(false)
+        expect(view.rows).toEqual(['常用筛选：计划（关键词 "安排"）', `常用筛选：复盘（${targetConditions} · 仅看置顶）`])
+        expect(view.button('下移常用筛选：计划（关键词 "安排"）').disabled).toBe(false)
         failWrite()
         remove(view)
       },
@@ -523,7 +525,7 @@ describe('重命名与既有撤销', () => {
       view => {
         expectConflict(view, '保留的草稿')
         expect(view.alerts).toEqual([conflict])
-        expect(view.statuses).toEqual(['已删除筛选：计划'])
+        expect(view.statuses).toEqual(['已删除筛选：计划（关键词 "安排"）'])
         undo(view)
       },
       view => {
@@ -531,7 +533,7 @@ describe('重命名与既有撤销', () => {
         expect(view.statuses).toEqual([])
         cancel(view)
       },
-      view => expect(view.button('重命名常用筛选：计划').disabled).toBeFalsy(),
+      view => expect(view.button('重命名常用筛选：计划（关键词 "安排"）').disabled).toBeFalsy(),
     )
     expect(app.stored()).toStrictEqual([other, changed])
   })
