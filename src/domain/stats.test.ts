@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseBackup } from './import'
 import type { Entry } from './types'
 import {
@@ -10,6 +10,7 @@ import {
   tagDistribution,
   tagStatsForCustomRange,
   tagStatsForRange,
+  tagStatsToPlainText,
   weekCompare,
 } from './stats'
 
@@ -355,6 +356,7 @@ describe('按时间查看标签分布', () => {
       customRange: { start, end },
       tags: [{ tag: 'first', count: 1 }, { tag: 'last', count: 1 }],
       untagged: 1,
+      hasMultiTagEntry: false,
     })
   })
 
@@ -401,6 +403,7 @@ describe('自选日期标签分布', () => {
       customRange: { start, end },
       tags: [{ tag: 'first', count: 1 }, { tag: 'last', count: 1 }],
       untagged: 0,
+      hasMultiTagEntry: false,
     })
   })
 
@@ -415,6 +418,7 @@ describe('自选日期标签分布', () => {
       customRange: range,
       tags: [{ tag: 'b', count: 2 }, { tag: 'a', count: 1 }],
       untagged: 1,
+      hasMultiTagEntry: true,
     })
   })
 
@@ -434,8 +438,83 @@ describe('自选日期标签分布', () => {
   it('有效空区间保留原日期且计数为零', () => {
     const range = { start: '2026-04-01', end: '2026-04-30' }
     expect(tagStatsForCustomRange([entryAt('a', NOW, ['a'])], range)).toEqual({
-      customRange: range, tags: [], untagged: 0,
+      customRange: range, tags: [], untagged: 0, hasMultiTagEntry: false,
     })
+  })
+})
+
+describe('标签分布纯文本', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('全部按完整排名输出，保留长标签，区分 #无标签 和无标签记录', () => {
+    const long = '这是一个在手机上会被截断的完整标签名'
+    const names = ['i', 'b', 'c', 'h', 'a', 'd', 'g', 'f', 'e', long, '无标签']
+    const all = computeStats([
+      entryAt('many', NOW, names), entryAt('again', NOW, ['h']), entryAt('plain', NOW),
+    ], NOW).tagsByRange.all
+    const lines = tagStatsToPlainText(all).split('\n')
+    expect(lines[0]).toBe('标签分布：全部')
+    expect(lines[1]).toBe('#h：2 条')
+    expect(all.tags).toHaveLength(names.length)
+    expect(lines.slice(1, -2)).toEqual(all.tags.map(({ tag, count }) => `#${tag}：${count} 条`))
+    expect(lines).toContain(`#${long}：1 条`)
+    expect(lines).toContain('#无标签：1 条')
+    expect(lines.slice(-2)).toEqual(['无标签：1 条', '多标签记录会分别计入各个标签。'])
+  })
+
+  it.each([
+    ['thisWeek', '2025-12-31', '2025-12-29', '2026-01-04'],
+    ['thisWeek', '2026-03-04', '2026-03-02', '2026-03-08'],
+    ['thisWeek', '2026-10-29', '2026-10-26', '2026-11-01'],
+    ['thisMonth', '2024-02-10', '2024-02-01', '2024-02-29'],
+    ['lastMonth', '2024-03-01', '2024-02-01', '2024-02-29'],
+  ] as const)('%s 使用快照 %s 的完整自然范围，忽略当前系统时间', (preset, day, start, end) => {
+    const snapshot = new Date(day + 'T12:00:00').getTime()
+    const stats = computeStats([
+      entryAt('first', new Date(start + 'T00:00:00').getTime(), ['a']),
+      entryAt('last', new Date(end + 'T23:59:59.999').getTime(), ['a']),
+    ], snapshot)
+    expect(tagStatsToPlainText(stats.tagsByRange[preset])).toBe(`标签分布：${start} ~ ${end}\n#a：2 条`)
+  })
+
+  it.each(['2024-02-29', '2026-03-08', '2026-11-01'])('自选单日 %s 保留两个日期，排除相邻毫秒的多标签记录', day => {
+    const first = new Date(day + 'T00:00:00').getTime()
+    const last = new Date(day + 'T23:59:59.999').getTime()
+    const stats = tagStatsForCustomRange([
+      entryAt('before', first - 1, ['x', 'y']),
+      entryAt('first', first, ['a']),
+      entryAt('last', last, ['b']),
+      entryAt('after', last + 1, ['x', 'y']),
+    ], { start: day, end: day })
+    expect(stats?.hasMultiTagEntry).toBe(false)
+    expect(tagStatsToPlainText(stats!)).toBe(`标签分布：${day} ~ ${day}\n#a：1 条\n#b：1 条`)
+  })
+
+  it('仅有无标签记录时省略标签行和说明', () => {
+    const stats = tagStatsForRange([entryAt('one', NOW), entryAt('two', NOW)], 'all', NOW)
+    expect(tagStatsToPlainText(stats)).toBe('标签分布：全部\n无标签：2 条')
+  })
+
+  it('同条重复同一标签只计一次，不同记录各有一个标签也不加说明', () => {
+    const stats = tagStatsForRange([
+      entryAt('repeat', NOW, ['b', 'b']), entryAt('single', NOW, ['a']),
+    ], 'thisWeek', NOW)
+    expect(stats.hasMultiTagEntry).toBe(false)
+    expect(tagStatsToPlainText(stats)).toBe('标签分布：2026-05-04 ~ 2026-05-10\n#a：1 条\n#b：1 条')
+  })
+
+  it('自选范围内有多条多标签记录时，末尾只加一次说明', () => {
+    const stats = tagStatsForCustomRange([
+      entryAt('one', NOW, ['a', 'b', 'a']), entryAt('two', NOW, ['b', 'a']),
+    ], { start: '2026-04-30', end: '2026-05-06' })
+    expect(stats?.hasMultiTagEntry).toBe(true)
+    expect(tagStatsToPlainText(stats!)).toBe(
+      '标签分布：2026-04-30 ~ 2026-05-06\n#a：2 条\n#b：2 条\n多标签记录会分别计入各个标签。',
+    )
   })
 })
 

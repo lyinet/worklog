@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  DEFAULT_TAG_LIMIT, tagStatsForCustomRange, type DayCount, type Stats, type TagStatsRange,
+  DEFAULT_TAG_LIMIT, tagStatsForCustomRange, tagStatsToPlainText,
+  type DayCount, type Stats, type TagStatsRange,
 } from '../domain/stats'
 import type { DayRange, Entry } from '../domain/types'
+import { useCopyFeedback } from './clipboard'
 
 type TagSearchTarget = ({ tag: string } | { untaggedOnly: true }) & { customRange?: DayRange }
 
@@ -119,6 +121,16 @@ function TagBars({ stats, entries, onSelect }: {
   const customRange = result?.customRange
   const visible = expanded ? tags : tags.slice(0, DEFAULT_TAG_LIMIT)
   const max = Math.max(tags[0]?.count ?? 0, untagged)
+  const hasRecords = tags.length > 0 || untagged > 0
+  const { copy, feedback } = useCopyFeedback(2000)
+  // 每次选择独立标识，即使切回原范围或文本相同，也不显示上一次的反馈。
+  const copyKey = useMemo(() => Symbol(), [range, dateDraft, stats])
+  const copied = feedback?.key === copyKey ? feedback.ok : null
+
+  function copyDistribution() {
+    if (!result || !hasRecords) return
+    void copy(tagStatsToPlainText(result), copyKey)
+  }
 
   function renderBar(tag: string | null, count: number) {
     const label = tag === null ? '无标签' : `#${tag}`
@@ -187,7 +199,7 @@ function TagBars({ stats, entries, onSelect }: {
         <p role="status" className="py-3 text-[13px] text-[#e8b4b4]">
           请选择有效日期，结束日期不能早于开始日期。
         </p>
-      ) : tags.length === 0 && untagged === 0 && (
+      ) : !hasRecords && (
         <p className="py-3 text-[13px] text-[#8b8b90]">这段时间没有记录</p>
       )}
       {visible.map(({ tag, count }) => renderBar(tag, count))}
@@ -202,6 +214,21 @@ function TagBars({ stats, entries, onSelect }: {
           {expanded ? '收起' : `显示全部 ${tags.length} 个标签`}
         </button>
       )}
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-x-3">
+        {hasRecords && (
+          <span role="status" className={`text-[13px] ${copied === false ? 'text-[#e8b4b4]' : 'text-[#7ee2a8]'}`}>
+            {copied === null ? null : copied ? '已复制' : '复制失败，请重试'}
+          </span>
+        )}
+        <button
+          type="button"
+          disabled={!hasRecords}
+          onClick={copyDistribution}
+          className="min-h-11 rounded-xl bg-[#14201a] px-4 text-[14px] text-[#7ee2a8] enabled:active:opacity-70 disabled:opacity-40"
+        >
+          复制标签分布
+        </button>
+      </div>
     </section>
   )
 }

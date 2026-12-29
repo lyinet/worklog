@@ -24,6 +24,7 @@ export interface TagStats {
   customRange?: DayRange
   tags: TagCount[]
   untagged: number
+  hasMultiTagEntry: boolean
 }
 
 /** One cell of the 30-day heatmap. */
@@ -108,15 +109,18 @@ function sortedTagCounts(totals: ReadonlyMap<string, number>): TagCount[] {
 function countTags(entries: readonly Entry[], customRange?: DayRange): TagStats {
   const totals = new Map<string, number>()
   let untagged = 0
+  let hasMultiTagEntry = false
   for (const entry of entries) {
     if (customRange && !isInDayRange(entry.createdAt, customRange)) continue
     if (entry.tags.length === 0) {
       untagged += 1
       continue
     }
-    for (const tag of new Set(entry.tags)) totals.set(tag, (totals.get(tag) ?? 0) + 1)
+    const uniqueTags = new Set(entry.tags)
+    if (uniqueTags.size > 1) hasMultiTagEntry = true
+    for (const tag of uniqueTags) totals.set(tag, (totals.get(tag) ?? 0) + 1)
   }
-  return { customRange, tags: sortedTagCounts(totals), untagged }
+  return { customRange, tags: sortedTagCounts(totals), untagged, hasMultiTagEntry }
 }
 
 export function tagStatsForRange(
@@ -131,6 +135,16 @@ export function tagStatsForRange(
 /** 无效日期返回 null，与有效范围内没有记录区分。 */
 export function tagStatsForCustomRange(entries: readonly Entry[], range: DayRange): TagStats | null {
   return isValidDayRange(range) ? countTags(entries, range) : null
+}
+
+/** 沿用统计快照的起止日和完整排名，不受面板折叠影响。 */
+export function tagStatsToPlainText({ customRange, tags, untagged, hasMultiTagEntry }: TagStats): string {
+  const range = customRange ? `${customRange.start} ~ ${customRange.end}` : '全部'
+  const lines = [`标签分布：${range}`]
+  for (const { tag, count } of tags) lines.push(`#${tag}：${count} 条`)
+  if (untagged > 0) lines.push(`无标签：${untagged} 条`)
+  if (hasMultiTagEntry) lines.push('多标签记录会分别计入各个标签。')
+  return lines.join('\n')
 }
 
 export function summarize(entries: readonly Entry[], now = Date.now(), weekStartsOn = 1): Summary {

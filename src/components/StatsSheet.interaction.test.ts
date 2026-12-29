@@ -1,5 +1,5 @@
 import {
-  Children, createElement, isValidElement, useEffect, useRef, useState,
+  Children, createElement, isValidElement, useEffect, useMemo, useRef, useState,
   type ComponentProps, type JSX, type ReactNode,
 } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -11,7 +11,7 @@ import { computeStats } from '../domain/stats'
 import type { Entry } from '../domain/types'
 import * as entriesState from '../state/useEntries'
 import { MenuSheet } from './MenuSheet'
-import { SearchBar } from './SearchBar'
+import { SearchBar, useSearchCopy } from './SearchBar'
 import { StatsSheet } from './StatsSheet'
 import { TopBar } from './TopBar'
 
@@ -20,6 +20,7 @@ vi.mock('react', async (importOriginal) => {
   return {
     ...react,
     useState: vi.fn(react.useState),
+    useMemo: vi.fn(react.useMemo),
     useRef: vi.fn(react.useRef),
     useEffect: vi.fn(react.useEffect),
   }
@@ -46,19 +47,18 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-// 和 EntryToSnippetSheet 一样，从实际 JSX 取事件。仅在展开面板子树时替代
-// hooks，每次挂载各自保留状态，App 的重新渲染仍由 React 驱动。
+// 从实际 JSX 取事件，单独收集可由读屏软件播报的状态。
 function mountSheet(props: ComponentProps<typeof StatsSheet>) {
-  const state: unknown[] = []
-  function render() {
-    let index = 0
+  const { render, unmount } = mountView(() => {
     const buttons = new Map<string, JSX.Element>()
     const inputs = new Map<string, JSX.Element>()
     const text: string[] = []
+    const statuses: string[] = []
     function visit(nodes: ReactNode) {
       Children.forEach(nodes, child => {
         if (typeof child === 'string' || typeof child === 'number') text.push(String(child))
-        if (!isValidElement<{ children?: ReactNode; 'aria-label'?: string }>(child)) return
+        if (!isValidElement<{ children?: ReactNode; 'aria-label'?: string; role?: string }>(child)) return
+        if (child.props.role === 'status') statuses.push(Children.toArray(child.props.children).join(''))
         if (typeof child.type === 'function') {
           const elementProps = child.props
           const component = child.type as (props: typeof elementProps) => ReactNode
@@ -80,25 +80,10 @@ function mountSheet(props: ComponentProps<typeof StatsSheet>) {
         }
       })
     }
-    vi.mocked(useState).mockImplementation((initial?: unknown) => {
-      const slot = index++
-      if (!(slot in state)) state[slot] = initial
-      return [state[slot], (value: unknown) => {
-        state[slot] = typeof value === 'function' ? value(state[slot]) : value
-      }]
-    })
-    vi.mocked(useRef).mockImplementation((initial: unknown) => ({ current: initial }))
-    vi.mocked(useEffect).mockImplementation(() => {})
-    try {
-      const dialog = StatsSheet(props)
-      visit(dialog)
-      return { dialog, buttons, inputs, text }
-    } finally {
-      vi.mocked(useState).mockReset()
-      vi.mocked(useRef).mockReset()
-      vi.mocked(useEffect).mockReset()
-    }
-  }
+    const dialog = StatsSheet(props)
+    visit(dialog)
+    return { dialog, buttons, inputs, text, statuses }
+  })
   function button(label: string) {
     const control = render().buttons.get(label)
     if (!control) throw new Error('未找到统计按钮 ' + label)
@@ -111,14 +96,17 @@ function mountSheet(props: ComponentProps<typeof StatsSheet>) {
   }
   return {
     button,
+    unmount,
     click: (label: string) => button(label).onClick(),
     labels: () => [...render().buttons.keys()],
     text: () => render().text,
+    statuses: () => render().statuses,
     dateInput,
     dates: () => ({ start: dateInput('开始日期').value, end: dateInput('结束日期').value }),
     changeDate: (label: string, value: string) => dateInput(label).onChange({ target: { value } }),
     updateEntries(entries: Entry[]) {
       props = { ...props, entries, stats: computeStats(entries) }
+      render()
     },
     escape() {
       const preventDefault = vi.fn()
@@ -128,12 +116,392 @@ function mountSheet(props: ComponentProps<typeof StatsSheet>) {
   }
 }
 
+// 仅在读取当前视图时替代 hooks，App 仍由 React 驱动。保留真实复制逻辑依赖的
+// ref 和挂载清理，记录清空时也卸载位于面板末尾的 TagBars。
+function mountView<T>(view: () => T) {
+  const state: unknown[] = []
+  const cleanups = new Map<number, () => void>()
+  function disposeFrom(first: number) {
+    for (const [slot, cleanup] of cleanups) {
+      if (slot < first) continue
+      cleanup()
+      cleanups.delete(slot)
+    }
+    state.length = first
+  }
+  function render() {
+    let index = 0
+    vi.mocked(useState).mockImplementation((initial?: unknown) => {
+      const slot = index++
+      if (!(slot in state)) state[slot] = initial
+      return [state[slot], (value: unknown) => {
+        state[slot] = typeof value === 'function' ? value(state[slot]) : value
+      }]
+    })
+    vi.mocked(useMemo).mockImplementation(<V>(factory: () => V, deps: readonly unknown[]) => {
+      const slot = index++
+      const cached = state[slot] as { deps: readonly unknown[]; value: V } | undefined
+      if (cached && cached.deps.length === deps.length && deps.every((dep, i) => Object.is(dep, cached.deps[i]))) {
+        return cached.value
+      }
+      const value = factory()
+      state[slot] = { deps, value }
+      return value
+    })
+    vi.mocked(useRef).mockImplementation((initial: unknown) => {
+      const slot = index++
+      return (state[slot] ??= { current: initial }) as { current: unknown }
+    })
+    vi.mocked(useEffect).mockImplementation(setup => {
+      const slot = index++
+      if (!cleanups.has(slot)) cleanups.set(slot, setup() || (() => {}))
+    })
+    try {
+      const result = view()
+      disposeFrom(index)
+      return result
+    } finally {
+      vi.mocked(useState).mockReset()
+      vi.mocked(useMemo).mockReset()
+      vi.mocked(useRef).mockReset()
+      vi.mocked(useEffect).mockReset()
+    }
+  }
+  return { render, unmount: () => disposeFrom(0) }
+}
+
 function openSheet(entries: Entry[], snapshot = now) {
   return mountSheet({ stats: computeStats(entries, snapshot), entries, onSearch: vi.fn(), onClose: vi.fn() })
 }
 
 const manyTags = Array.from({ length: 10 }, (_, i) => 'tag' + i)
 const many = [record('many', '2026-05-06', ...manyTags), record('plain', '2026-05-05')]
+
+describe('复制标签分布', () => {
+  const button = '复制标签分布'
+  const success = '已复制'
+  const failure = '复制失败，请重试'
+  const writeText = vi.fn<(text: string) => Promise<void>>()
+  const execCommand = vi.fn<(command: string) => boolean>()
+  const textarea = {
+    value: '', setAttribute: vi.fn(), select: vi.fn(), setSelectionRange: vi.fn(), remove: vi.fn(),
+  }
+
+  beforeEach(() => {
+    writeText.mockReset().mockResolvedValue(undefined)
+    execCommand.mockReset().mockReturnValue(false)
+    textarea.value = ''
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    vi.stubGlobal('document', {
+      createElement: () => textarea, body: { appendChild: vi.fn() }, execCommand,
+    })
+  })
+
+  async function copy(sheet: ReturnType<typeof openSheet>) {
+    sheet.click(button)
+    await vi.advanceTimersByTimeAsync(0)
+  }
+
+  // 只延后下一次浏览器写入，实际的回退、请求顺序和计时器仍由 useCopyFeedback 处理。
+  function deferWrite() {
+    let finish!: (ok: boolean) => void
+    writeText.mockReturnValueOnce(new Promise<void>((resolve, reject) => {
+      finish = ok => ok ? resolve() : reject(new Error('拒绝写入'))
+    }))
+    return async (ok: boolean) => {
+      finish(ok)
+      await vi.advanceTimersByTimeAsync(0)
+    }
+  }
+
+  it('折叠和展开都复制全部标签，展开收起保留状态提示，提示到期清除', async () => {
+    const sheet = openSheet(many)
+    const expected = [
+      '标签分布：全部', ...manyTags.map(tag => `#${tag}：1 条`),
+      '无标签：1 条', '多标签记录会分别计入各个标签。',
+    ].join('\n')
+    expect(sheet.labels()).not.toContain('查看 #tag9 的 1 条记录')
+    expect(sheet.statuses()).toEqual([''])
+    expect(sheet.button(button).disabled).toBe(false)
+    await copy(sheet)
+    expect(sheet.statuses()).toEqual([success])
+    sheet.click('显示全部 10 个标签')
+    expect(sheet.labels()).toContain('查看 #tag9 的 1 条记录')
+    expect(sheet.statuses()).toEqual([success])
+    const finish = deferWrite()
+    sheet.click(button)
+    expect(writeText.mock.calls).toEqual([[expected], [expected]])
+    sheet.click('收起')
+    expect(sheet.statuses()).toEqual([''])
+    await finish(true)
+    expect(sheet.statuses()).toEqual([success])
+    vi.advanceTimersByTime(2000)
+    expect(sheet.statuses()).toEqual([''])
+  })
+
+  it.each([
+    ['本周', '2026-05-25 ~ 2026-05-31', 'may'],
+    ['本月', '2026-05-01 ~ 2026-05-31', 'may'],
+    ['上月', '2026-04-01 ~ 2026-04-30', 'apr'],
+    ['自选日期', '2026-05-01 ~ 2026-05-31', 'may'],
+  ])('面板打开后跨周跨月，%s 复制原快照中的日期和条数', async (label, dates, tag) => {
+    const sheet = openSheet([
+      record('apr', '2026-04-30', 'apr'), record('may', '2026-05-31', 'may'), record('jun', '2026-06-01', 'jun'),
+    ], new Date(2026, 4, 31, 23, 59, 59, 999).getTime())
+    sheet.click(label)
+    vi.setSystemTime(new Date(2026, 5, 1))
+    await copy(sheet)
+    expect(writeText.mock.calls).toEqual([[`标签分布：${dates}\n#${tag}：1 条`]])
+  })
+
+  it('预设空范围禁用，只有无标签记录的范围可复制', async () => {
+    const sheet = openSheet([record('plain', '2026-04-30')])
+    sheet.click('本周')
+    expect(sheet.button(button).disabled).toBe(true)
+    await copy(sheet)
+    expect(writeText).not.toHaveBeenCalled()
+    expect(execCommand).not.toHaveBeenCalled()
+    sheet.click('上月')
+    expect(sheet.button(button).disabled).toBe(false)
+    await copy(sheet)
+    expect(writeText.mock.calls).toEqual([['标签分布：2026-04-01 ~ 2026-04-30\n无标签：1 条']])
+    expect(sheet.statuses()).toEqual([success])
+  })
+
+  it.each([
+    ['开始日期', ''], ['结束日期', ''], ['开始日期', '2026-05-07'], ['结束日期', '2026-05-04'],
+  ])('自选%s为「%s」时禁用，直接调用也不写入，修正后可复制', async (field, value) => {
+    const sheet = openSheet([record('a', '2026-05-06', 'a')])
+    sheet.click('自选日期')
+    sheet.changeDate(field, value)
+    expect(sheet.button(button).disabled).toBe(true)
+    await copy(sheet)
+    expect(writeText).not.toHaveBeenCalled()
+    expect(execCommand).not.toHaveBeenCalled()
+    sheet.changeDate(field, '2026-05-06')
+    expect(sheet.button(button).disabled).toBe(false)
+    await copy(sheet)
+    const start = field === '开始日期' ? '2026-05-06' : '2026-05-01'
+    expect(writeText.mock.calls).toEqual([[`标签分布：${start} ~ 2026-05-06\n#a：1 条`]])
+    expect(sheet.statuses()).toEqual([success])
+  })
+
+  it('主接口与备用复制都失败时播报失败，保留按钮供重试', async () => {
+    const sheet = openSheet([record('a', '2026-05-06', 'a')])
+    writeText.mockRejectedValueOnce(new Error('拒绝写入'))
+    await copy(sheet)
+    expect(execCommand).toHaveBeenCalledWith('copy')
+    expect(sheet.statuses()).toEqual([failure])
+    expect(sheet.button(button).disabled).toBe(false)
+    await copy(sheet)
+    expect(writeText.mock.calls).toEqual([['标签分布：全部\n#a：1 条'], ['标签分布：全部\n#a：1 条']])
+    expect(execCommand).toHaveBeenCalledOnce()
+    expect(sheet.statuses()).toEqual([success])
+  })
+
+  it('主接口拒绝但备用复制成功，写入同一份纯文本并清理临时输入框', async () => {
+    const sheet = openSheet([record('a', '2026-05-06', 'a')])
+    writeText.mockRejectedValueOnce(new Error('拒绝写入'))
+    execCommand.mockReturnValueOnce(true)
+    await copy(sheet)
+    expect(execCommand).toHaveBeenCalledWith('copy')
+    expect(textarea.value).toBe('标签分布：全部\n#a：1 条')
+    expect(writeText).toHaveBeenCalledWith(textarea.value)
+    expect(textarea.remove).toHaveBeenCalledOnce()
+    expect(sheet.statuses()).toEqual([success])
+  })
+
+  const outcomes = [{ ok: true, label: success }, { ok: false, label: failure }]
+  const monthEnd = new Date(2026, 4, 31, 12).getTime()
+
+  it.each(outcomes)('切换范围或修改任一端日期，立即清除「$label」', async ({ ok, label }) => {
+    const sheet = openSheet(many, monthEnd)
+    for (const change of [
+      () => sheet.click('本月'),
+      () => sheet.click('自选日期'),
+      () => sheet.changeDate('开始日期', '2026-05-02'),
+      () => sheet.changeDate('结束日期', '2026-05-30'),
+    ]) {
+      if (!ok) writeText.mockRejectedValueOnce(new Error('拒绝写入'))
+      await copy(sheet)
+      expect(sheet.statuses()).toEqual([label])
+      change()
+      expect(sheet.statuses()).toEqual([''])
+    }
+    // 月末的本月与未编辑的自选日期产生完全相同的文本。
+    expect(writeText).toHaveBeenCalledTimes(4)
+    expect(writeText.mock.calls[1]).toEqual(writeText.mock.calls[2])
+  })
+
+  it.each(outcomes)('切到相同日期的另一种范围，迟到的「$label」不显示', async ({ ok }) => {
+    const sheet = openSheet(many, monthEnd)
+    sheet.click('本月')
+    const finish = deferWrite()
+    sheet.click(button)
+    sheet.click('自选日期')
+    expect(sheet.dates()).toEqual({ start: '2026-05-01', end: '2026-05-31' })
+    await finish(ok)
+    expect(sheet.statuses()).toEqual([''])
+    sheet.click('本月')
+    expect(sheet.statuses()).toEqual([''])
+  })
+
+  it.each(outcomes)('写入完成前切换再切回或改回原日期，忽略迟到的「$label」', async ({ ok }) => {
+    const sheet = openSheet(many)
+    sheet.click('自选日期')
+    for (const roundTrip of [
+      () => {
+        sheet.click('本周')
+        sheet.click('自选日期')
+      },
+      () => {
+        sheet.changeDate('开始日期', '2026-05-02')
+        sheet.changeDate('开始日期', '2026-05-01')
+      },
+      () => {
+        sheet.changeDate('结束日期', '2026-05-07')
+        sheet.changeDate('结束日期', '2026-05-06')
+      },
+    ]) {
+      const finish = deferWrite()
+      sheet.click(button)
+      roundTrip()
+      expect(sheet.dates()).toEqual({ start: '2026-05-01', end: '2026-05-06' })
+      await finish(ok)
+      expect(sheet.statuses()).toEqual([''])
+    }
+    expect(writeText).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(outcomes)('旧范围迟到的「$label」不能覆盖新范围的相反结果', async ({ ok }) => {
+    const sheet = openSheet(many)
+    const finish = deferWrite()
+    sheet.click(button)
+    sheet.click('本周')
+    if (ok) writeText.mockRejectedValueOnce(new Error('拒绝写入'))
+    await copy(sheet)
+    const current = ok ? failure : success
+    expect(sheet.statuses()).toEqual([current])
+    vi.advanceTimersByTime(1000)
+    await finish(ok)
+    expect(sheet.statuses()).toEqual([current])
+    vi.advanceTimersByTime(1000)
+    expect(sheet.statuses()).toEqual([''])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each(outcomes)('关闭卸载后才返回「$label」，不创建提示计时器，重开无反馈', async ({ ok }) => {
+    const sheet = openSheet(many)
+    const finish = deferWrite()
+    sheet.click(button)
+    expect(writeText).toHaveBeenCalledOnce()
+    sheet.click('关闭')
+    sheet.unmount()
+    await finish(ok)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(openSheet(many).statuses()).toEqual([''])
+  })
+
+  it('写入期间同一周的记录改了标签，旧成功失效，重试复制更新后的分布', async () => {
+    const sheet = openSheet([record('one', '2026-05-06', 'a')])
+    sheet.click('本周')
+    const finish = deferWrite()
+    sheet.click(button)
+    sheet.updateEntries([record('one', '2026-05-06', 'b', 'c')])
+    expect(sheet.labels()).not.toContain('查看 #a 的 1 条记录')
+    expect(sheet.labels()).toContain('查看 #b 的 1 条记录')
+    await finish(true)
+    expect(sheet.statuses()).toEqual([''])
+    await copy(sheet)
+    expect(writeText.mock.calls).toEqual([
+      ['标签分布：2026-05-04 ~ 2026-05-10\n#a：1 条'],
+      ['标签分布：2026-05-04 ~ 2026-05-10\n#b：1 条\n#c：1 条\n多标签记录会分别计入各个标签。'],
+    ])
+    expect(sheet.statuses()).toEqual([success])
+  })
+
+  it('写入期间跨月更新记录，未编辑的自选日期、条数和下次复制一起更新', async () => {
+    const may = record('may', '2026-05-31', 'a')
+    const june = record('june', '2026-06-01', 'b')
+    const sheet = openSheet([may], monthEnd)
+    sheet.click('自选日期')
+    const finish = deferWrite()
+    sheet.click(button)
+    expect(writeText).toHaveBeenLastCalledWith('标签分布：2026-05-01 ~ 2026-05-31\n#a：1 条')
+    vi.setSystemTime(new Date(2026, 5, 1, 12))
+    sheet.updateEntries([may, june])
+    expect(sheet.dates()).toEqual({ start: '2026-06-01', end: '2026-06-01' })
+    expect(sheet.labels()).toContain('查看 #b 的 1 条记录')
+    await finish(true)
+    expect(sheet.statuses()).toEqual([''])
+    await copy(sheet)
+    expect(writeText).toHaveBeenLastCalledWith('标签分布：2026-06-01 ~ 2026-06-01\n#b：1 条')
+    expect(sheet.statuses()).toEqual([success])
+    sheet.updateEntries([may, june, record('added', '2026-06-01', 'b')])
+    expect(sheet.statuses()).toEqual([''])
+    await copy(sheet)
+    expect(writeText).toHaveBeenLastCalledWith('标签分布：2026-06-01 ~ 2026-06-01\n#b：2 条')
+  })
+
+  it('写入期间已编辑的范围变空又恢复，保留日期并忽略旧失败', async () => {
+    const sheet = openSheet(many)
+    sheet.click('自选日期')
+    sheet.changeDate('开始日期', '2026-05-06')
+    const finish = deferWrite()
+    sheet.click(button)
+    sheet.updateEntries([record('outside', '2026-05-05', 'x')])
+    expect(sheet.button(button).disabled).toBe(true)
+    expect(sheet.text()).toContain('这段时间没有记录')
+    await copy(sheet)
+    expect(writeText).toHaveBeenCalledOnce()
+    await finish(false)
+    expect(sheet.text()).not.toContain(failure)
+    sheet.updateEntries([record('plain', '2026-05-06')])
+    expect(sheet.dates()).toEqual({ start: '2026-05-06', end: '2026-05-06' })
+    expect(sheet.statuses()).toEqual([''])
+    await copy(sheet)
+    expect(writeText).toHaveBeenLastCalledWith('标签分布：2026-05-06 ~ 2026-05-06\n无标签：1 条')
+    expect(sheet.statuses()).toEqual([success])
+  })
+
+  it('所有记录清空时移除标签分布，迟到的结果不影响重新出现的控件', async () => {
+    const sheet = openSheet(many)
+    sheet.click('本周')
+    const finish = deferWrite()
+    sheet.click(button)
+    sheet.updateEntries([])
+    expect(sheet.labels()).not.toContain(button)
+    expect(sheet.text()).toContain('还没有记录')
+    sheet.updateEntries([record('next', '2026-05-06', 'new')])
+    await finish(true)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(sheet.statuses()).toEqual([''])
+    await copy(sheet)
+    expect(writeText).toHaveBeenLastCalledWith('标签分布：全部\n#new：1 条')
+  })
+
+  it('统计与搜索复制并发时各自播报，卸载统计不清除搜索的提示或计时器', async () => {
+    const search = mountView(() => useSearchCopy(many, EMPTY_FILTERS, 'newest'))
+    const sheet = openSheet(many)
+    const finish = deferWrite()
+    sheet.click(button)
+    search.render().copyPlainText()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('测试记录 many'))
+    expect(search.render().copyAnnouncement).toBe('已复制纯文本')
+    await finish(false)
+    expect(sheet.statuses()).toEqual([failure])
+    expect(search.render().plainCopyLabel).toBe('已复制纯文本')
+    sheet.unmount()
+    expect(vi.getTimerCount()).toBe(1)
+    vi.advanceTimersByTime(1799)
+    expect(search.render().copyAnnouncement).toBe('已复制纯文本')
+    vi.advanceTimersByTime(1)
+    expect(search.render().plainCopyLabel).toBe('复制纯文本')
+    expect(search.render().copyAnnouncement).toBe('')
+    search.unmount()
+  })
+})
 
 describe('标签分布控件', () => {
   it('默认全部且只显示前八，展开和收起不影响无标签行', () => {
