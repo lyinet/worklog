@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { filterSnippets, normalizeSnippetQuery } from '../domain/snippets'
 import type { Snippet, SnippetDraft, SnippetMoveDirection, SnippetMutationResult } from '../domain/snippets'
+import { snippetErrorMessage } from './snippetError'
 
 export interface SnippetManagerSheetProps {
   snippets: readonly Snippet[]
@@ -17,19 +18,6 @@ type EditState = { id: string; draft: SnippetDraft }
 const primary = 'rounded-xl bg-[#7ee2a8] py-3 text-[15px] font-medium text-[#0b0b0c] disabled:opacity-40'
 const secondary = 'rounded-xl bg-[#1b1b1f] py-3 text-[15px] text-[#c9c9ce] disabled:opacity-40'
 const rowAction = 'min-h-11 rounded-lg bg-[#1b1b1f] active:bg-[#232326] disabled:opacity-40'
-
-function errorMessage(error: SnippetMutationResult['error']): string {
-  switch (error) {
-    case 'empty-body': return '片段内容不能为空'
-    case 'body-too-long': return '片段内容太长了'
-    case 'limit-reached': return '最多保存 30 个片段'
-    case 'duplicate-body': return '已有相同内容的片段'
-    case 'not-found': return '片段已不存在'
-    case 'storage-failed': return '保存失败，请检查设备存储'
-    case 'invalid-input': return '片段内容无效'
-    default: return '保存失败，请重试'
-  }
-}
 
 function draftOf(snippet: Snippet): SnippetDraft {
   return { label: snippet.label, body: snippet.body }
@@ -70,7 +58,7 @@ export function SnippetManagerSheet({
 
   function showResult(result: SnippetMutationResult, successMessage: string): boolean {
     if (!result.ok) {
-      setError(errorMessage(result.error))
+      setError(snippetErrorMessage(result.error))
       setMessage(null)
       return false
     }

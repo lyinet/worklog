@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { toJSON } from './export'
 import { parseBackup } from './import'
 import {
@@ -15,6 +15,7 @@ import {
   normalizeSnippetQuery,
   parseSnippets,
   serializeSnippets,
+  snippetLabel,
   tryParseSnippets,
   updateSnippet,
   type Snippet,
@@ -50,6 +51,52 @@ describe('查找片段', () => {
     expect(result).not.toBe(snippets)
     expect(result).toEqual(snippets)
     result.forEach((item, index) => expect(item).toBe(snippets[index]))
+  })
+})
+
+describe('从记录生成片段', () => {
+  it('预填和空名称保存都取第一条非空行，保留正文内部的换行与空行', () => {
+    const body = ' \r\n\t\n  例行检查  \r\n\r\n第一项\n第二项\r第三项  '
+    expect(snippetLabel(body)).toBe('例行检查')
+    expect(addSnippet([], { label: '  ', body }).snippet).toMatchObject({
+      label: '例行检查', body: '例行检查  \r\n\r\n第一项\n第二项\r第三项',
+    })
+  })
+
+  it('名称刚好 48 个 UTF-16 代码单元时保留末尾的完整 emoji', () => {
+    const label = '甲'.repeat(46) + '🌱'
+    expect(snippetLabel(label + '\n下一行')).toBe(label)
+  })
+
+  it('没有字素分段器的旧环境也不会截断 emoji 代理对', () => {
+    const prefix = '甲'.repeat(46)
+    vi.stubGlobal('Intl', { Segmenter: undefined })
+    try {
+      expect(snippetLabel(prefix + '🌱末')).toBe(prefix + '…')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each([
+    { name: '代理对跨界', count: 46, symbol: '🌱', keep: false },
+    { name: '代理对恰好放下', count: 45, symbol: '🌱', keep: true },
+    { name: '组合音标', count: 46, symbol: 'e\u0301', keep: false },
+    { name: '零宽连接符', count: 44, symbol: '👩‍💻', keep: false },
+  ])('预填和手动改名截断时保留完整字素（$name）', ({ count, symbol, keep }) => {
+    const prefix = '甲'.repeat(count)
+    const label = prefix + symbol + '结束'
+    const expected = prefix + (keep ? symbol : '') + '…'
+    expect(snippetLabel('\n  ' + label + '\n下一行')).toBe(expected)
+    expect(addSnippet([], { body: '检查', label }).snippet?.label).toBe(expected)
+  })
+
+  it('正文去掉首尾空白后恰好 500 字可保存，多一个字拒绝且不截断', () => {
+    const body = '甲'.repeat(249) + '\n' + '乙'.repeat(250)
+    expect(addSnippet([], { body: '  ' + body + '\t' }).snippet?.body).toBe(body)
+    expect(addSnippet([], { body: body + '末' })).toMatchObject({
+      ok: false, error: 'body-too-long', snippets: [],
+    })
   })
 })
 

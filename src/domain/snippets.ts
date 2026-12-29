@@ -20,6 +20,7 @@ export type SnippetError =
   | 'limit-reached'
   | 'duplicate-body'
   | 'not-found'
+  | 'storage-read-failed'
   | 'storage-failed'
 
 export interface SnippetMutationResult {
@@ -58,14 +59,21 @@ function failure(snippets: readonly Snippet[], error: SnippetError): SnippetMuta
   return { ok: false, snippets: [...snippets], error }
 }
 
-function truncateLabel(label: string): string {
-  if (label.length <= MAX_SNIPPET_LABEL_LENGTH) return label
-  return `${label.slice(0, MAX_SNIPPET_LABEL_LENGTH - 1)}…`
-}
+export function snippetLabel(body: string, label?: string): string {
+  const candidate = label?.trim() || body.trimStart().split(/[\r\n]/, 1)[0]?.trimEnd() || ''
+  if (candidate.length <= MAX_SNIPPET_LABEL_LENGTH) return candidate
 
-function normalizedLabel(label: string | undefined, body: string): string {
-  const candidate = label?.trim() || body.split(/\r\n|\n|\r/, 1)[0]?.trim() || body
-  return truncateLabel(candidate)
+  // 长度沿用 UTF-16 计数，截断按字素。旧 WebView 至少按码点迭代，避免拆开代理对。
+  const parts = typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter().segment(candidate)
+    : candidate
+  let prefix = ''
+  for (const part of parts) {
+    const text = typeof part === 'string' ? part : part.segment
+    if (prefix.length + text.length >= MAX_SNIPPET_LABEL_LENGTH) break
+    prefix += text
+  }
+  return prefix + '…'
 }
 
 type BodyResult = { value: string } | { error: SnippetError }
@@ -83,7 +91,7 @@ function normalizeDraft(draft: SnippetDraft): { body: string; label: string } | 
   const body = normalizedBody(draft.body)
   if ('error' in body) return body.error
   if (draft.label !== undefined && typeof draft.label !== 'string') return 'invalid-input'
-  return { body: body.value, label: normalizedLabel(draft.label, body.value) }
+  return { body: body.value, label: snippetLabel(body.value, draft.label) }
 }
 
 function hasDuplicateBody(snippets: readonly Snippet[], body: string, exceptId?: string): boolean {
@@ -174,11 +182,26 @@ export function storedSnippet(value: unknown): Snippet | null {
   if ('error' in body) return null
   return {
     id: item.id,
-    label: normalizedLabel(item.label, body.value),
+    label: snippetLabel(body.value, item.label),
     body: body.value,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
   }
+}
+
+export function parseSnippetList(value: readonly unknown[]): Snippet[] {
+  const result: Snippet[] = []
+  const bodies = new Set<string>()
+  const ids = new Set<string>()
+  for (const item of value) {
+    const snippet = storedSnippet(item)
+    if (!snippet || bodies.has(snippet.body) || ids.has(snippet.id)) continue
+    result.push(snippet)
+    bodies.add(snippet.body)
+    ids.add(snippet.id)
+    if (result.length >= MAX_SNIPPETS) break
+  }
+  return result
 }
 
 /** 缺少存储值表示还没有片段。已有值无法解析时返回 null，防止合并或刷新覆盖原数据。 */
@@ -186,19 +209,7 @@ export function tryParseSnippets(raw: string | null | undefined): Snippet[] | nu
   if (raw == null) return []
   try {
     const value: unknown = JSON.parse(raw)
-    if (!Array.isArray(value)) return null
-    const result: Snippet[] = []
-    const bodies = new Set<string>()
-    const ids = new Set<string>()
-    for (const item of value) {
-      const snippet = storedSnippet(item)
-      if (!snippet || bodies.has(snippet.body) || ids.has(snippet.id)) continue
-      result.push(snippet)
-      bodies.add(snippet.body)
-      ids.add(snippet.id)
-      if (result.length >= MAX_SNIPPETS) break
-    }
-    return result
+    return Array.isArray(value) ? parseSnippetList(value) : null
   } catch {
     return null
   }

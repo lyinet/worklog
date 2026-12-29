@@ -64,6 +64,7 @@ export interface UseEntries {
   status: LoadStatus
   error: string | null
   add: (text: string, source?: NotificationEntrySource) => Promise<Entry | null>
+  readSavedEntry: (id: string) => Promise<Entry | null>
   duplicate: (id: string) => Promise<Entry | null>
   update: (id: string, text: string, createdAt?: number) => Promise<boolean>
   togglePin: (id: string) => Promise<void>
@@ -299,6 +300,12 @@ export function useEntries(store: EntryStore): UseEntries {
     [insert, store, writer],
   )
 
+  // 等待本页排队中的写入，再从共享库读已保存版本。撤销期内的墓碑也算已删除。
+  const readSavedEntry = useCallback((id: string) => writer.run(async () => {
+    const all = await store.all()
+    return all.find((entry) => entry.id === id && entry.deleteAfter === undefined) ?? null
+  }), [store, writer])
+
   const duplicate = useCallback(
     (id: string) =>
       insert((entries) => {
@@ -525,6 +532,7 @@ export function useEntries(store: EntryStore): UseEntries {
       status,
       error,
       add,
+      readSavedEntry,
       duplicate,
       update,
       togglePin,
@@ -554,6 +562,7 @@ export function useEntries(store: EntryStore): UseEntries {
       status,
       error,
       add,
+      readSavedEntry,
       duplicate,
       update,
       togglePin,

@@ -36,6 +36,7 @@ interface TimelineProps {
   onUpdate: (id: string, text: string, createdAt?: number) => Promise<boolean | void>
   onTogglePin: (id: string) => Promise<void>
   onDuplicate: (id: string) => Promise<void>
+  onSaveAsSnippet: (id: string, trigger: HTMLButtonElement) => void
   onDelete: (id: string) => Promise<void>
   onTagClick: (tag: string) => void
   onTryRecord: () => void
@@ -82,6 +83,7 @@ export function Timeline({
   onUpdate,
   onTogglePin,
   onDuplicate,
+  onSaveAsSnippet,
   onDelete,
   onTagClick,
   onTryRecord,
@@ -193,6 +195,7 @@ export function Timeline({
                   onUpdate={onUpdate}
                   onTogglePin={onTogglePin}
                   onDuplicate={onDuplicate}
+                  onSaveAsSnippet={onSaveAsSnippet}
                   onDelete={onDelete}
                   onTagClick={onTagClick}
                   highlightQuery={highlightQuery}

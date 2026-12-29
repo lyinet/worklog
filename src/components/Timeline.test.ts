@@ -42,6 +42,7 @@ function renderTimeline(
     onUpdate: vi.fn(),
     onTogglePin: vi.fn(),
     onDuplicate: vi.fn(),
+    onSaveAsSnippet: vi.fn(),
     onDelete: vi.fn(),
     onTagClick: vi.fn(),
     onTryRecord: vi.fn(),

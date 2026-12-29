@@ -7,11 +7,12 @@ interface EntryRowActionsProps {
   onEdit: () => void
   onCopy: (kind: EntryCopyKind) => void
   onDuplicate: () => void
+  onSaveAsSnippet: (trigger: HTMLButtonElement) => void
   onDelete: () => void
 }
 
 export function EntryRowActions({
-  pinned, busy, onTogglePin, onEdit, onCopy, onDuplicate, onDelete,
+  pinned, busy, onTogglePin, onEdit, onCopy, onDuplicate, onSaveAsSnippet, onDelete,
 }: EntryRowActionsProps) {
   const pinLabel = pinned ? '取消置顶' : '置顶'
   const button = 'rounded-lg border border-[#2a2a2e] px-2 text-[#9a9aa2]'
@@ -48,6 +49,15 @@ export function EntryRowActions({
         className={button}
       >
         复制为新记录
+      </button>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        disabled={busy}
+        onClick={(event) => onSaveAsSnippet(event.currentTarget)}
+        className={button}
+      >
+        存为常用片段
       </button>
       <button
         type="button"

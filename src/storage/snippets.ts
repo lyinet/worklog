@@ -1,4 +1,4 @@
-import { serializeSnippets, tryParseSnippets, type Snippet } from '../domain/snippets'
+import { parseSnippetList, serializeSnippets, tryParseSnippets, type Snippet } from '../domain/snippets'
 
 export const SNIPPETS_STORAGE_KEY = 'worklog.snippets.v1'
 
@@ -39,6 +39,14 @@ export function tryLoadRawSnippets(storage?: SnippetStorage): unknown[] | null {
     const list: unknown = JSON.parse(raw)
     return Array.isArray(list) ? list : null
   }, storage)
+}
+
+/** 允许旧片段规范化空白和字段。解析只会逐项保留或跳过，数量减少表示有数据会丢失。 */
+export function tryLoadSnippetsForAppend(storage?: SnippetStorage): Snippet[] | null {
+  const raw = tryLoadRawSnippets(storage)
+  if (!raw) return null
+  const snippets = parseSnippetList(raw)
+  return raw.length === snippets.length ? snippets : null
 }
 
 export function loadSnippets(storage?: SnippetStorage): Snippet[] {

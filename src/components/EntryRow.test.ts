@@ -20,6 +20,7 @@ function render(text: string, highlightQuery = '', selectionMode = false, restor
     onUpdate: vi.fn(),
     onTogglePin: vi.fn(),
     onDuplicate: vi.fn(),
+    onSaveAsSnippet: vi.fn(),
     onDelete: vi.fn(),
     onTagClick: vi.fn(),
     highlightQuery,
@@ -33,7 +34,7 @@ describe('EntryRow 展示模式', () => {
   function actions(busy = false) {
     return renderToStaticMarkup(createElement(EntryRowActions, {
       pinned: true, busy, onTogglePin: vi.fn(), onEdit: vi.fn(), onCopy: vi.fn(),
-      onDuplicate: vi.fn(), onDelete: vi.fn(),
+      onDuplicate: vi.fn(), onSaveAsSnippet: vi.fn(), onDelete: vi.fn(),
     }))
   }
 
@@ -82,6 +83,13 @@ describe('EntryRow 展示模式', () => {
 
   it('写入中禁用复制为新记录', () => {
     expect(actions(true)).toMatch(/<button[^>]*disabled[^>]*>复制为新记录<\/button>/)
+  })
+
+  it('只有展开后才显示存为常用片段，写入中禁用，多选时隐藏', () => {
+    expect(render('检查')).not.toContain('存为常用片段')
+    expect(actions()).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>存为常用片段<\/button>/)
+    expect(actions(true)).toMatch(/<button[^>]*disabled[^>]*>存为常用片段<\/button>/)
+    expect(render('检查', '', true)).not.toContain('存为常用片段')
   })
 })
 

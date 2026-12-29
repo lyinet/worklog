@@ -7,6 +7,7 @@ import { BatchTagBar, formatBatchPinFeedback } from './components/BatchTagBar'
 import { CaptureBar } from './components/CaptureBar'
 import { copyTextToClipboard } from './components/clipboard'
 import { consumeEntryHash, decideEntryJump, parseEntryHash, scheduleEntryJump } from './components/entryJump'
+import { EntryToSnippetSheet } from './components/EntryToSnippetSheet'
 import { FilterPresetManagerSheet } from './components/FilterPresetManagerSheet'
 import { KeptEntriesSheet } from './components/KeptEntriesSheet'
 import { MenuSheet, type MenuSheetHandle } from './components/MenuSheet'
@@ -76,6 +77,7 @@ export default function App() {
     status,
     error,
     add,
+    readSavedEntry,
     duplicate,
     update,
     togglePin,
@@ -97,6 +99,7 @@ export default function App() {
     undoImport,
   } = useEntries(store)
   const snippets = useSnippets()
+  const [entrySnippet, setEntrySnippet] = useState<{ id: string; trigger: HTMLButtonElement } | 'saved' | null>(null)
   const filterPresets = useFilterPresets()
   const backup = useImportUndo(importBackup, undoImport, snippets.reload, filterPresets.reload)
   const notificationReplyMessage = useNotificationReplies(add, status, !(store instanceof MemoryStore))
@@ -349,6 +352,12 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [duplicateId])
 
+  useEffect(() => {
+    if (entrySnippet !== 'saved') return
+    const timer = window.setTimeout(() => setEntrySnippet(null), 3000)
+    return () => window.clearTimeout(timer)
+  }, [entrySnippet])
+
   function updateFilters(changes: Partial<SearchFilters>) {
     setFilters((current) => mergeSearchFilters(current, changes))
   }
@@ -494,6 +503,10 @@ export default function App() {
         </p>
       )}
 
+      {entrySnippet === 'saved' && (
+        <p role="status" className="mx-4 mb-2 text-[12px] text-[#7ee2a8]">已存为常用片段</p>
+      )}
+
       {notificationReplyMessage && (
         <p role="status" className="mx-4 mb-2 text-[12px] text-[#7ee2a8]">
           {notificationReplyMessage}
@@ -544,6 +557,7 @@ export default function App() {
             onUpdate={update}
             onTogglePin={togglePin}
             onDuplicate={handleDuplicate}
+            onSaveAsSnippet={(id, trigger) => setEntrySnippet({ id, trigger })}
             onDelete={handleDelete}
             highlightQuery={highlightQuery}
             onTagClick={(tag) => {
@@ -619,6 +633,18 @@ export default function App() {
           snippets={snippets.snippets}
           onAdd={add}
           inputRef={captureInputRef}
+        />
+      )}
+
+      {entrySnippet && entrySnippet !== 'saved' && (
+        <EntryToSnippetSheet
+          key={entrySnippet.id}
+          entryId={entrySnippet.id}
+          trigger={entrySnippet.trigger}
+          readSavedEntry={readSavedEntry}
+          onAdd={snippets.add}
+          onSaved={() => setEntrySnippet('saved')}
+          onClose={() => setEntrySnippet(null)}
         />
       )}
 

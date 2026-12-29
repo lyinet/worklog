@@ -1,8 +1,8 @@
 import { createElement, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import type { SnippetMutationResult } from '../domain/snippets'
-import { loadSnippets, type SnippetStorage } from '../storage/snippets'
+import type { Snippet, SnippetMutationResult } from '../domain/snippets'
+import { loadSnippets, SNIPPETS_STORAGE_KEY, type SnippetStorage } from '../storage/snippets'
 import { useSnippets, type UseSnippets } from './useSnippets'
 
 function runMutation(storage: SnippetStorage, mutate: (api: UseSnippets) => SnippetMutationResult) {
@@ -72,6 +72,79 @@ describe('useSnippets', () => {
     expect(result.outcome).toMatchObject({ ok: false, error: 'storage-failed' })
     expect(result.outcome?.snippets).toEqual([])
     expect(result.current.snippets).toEqual([])
+  })
+})
+
+describe('useSnippets.add 保存前重读', () => {
+  const a = { id: 'a', label: '检查', body: '检查清单', createdAt: 1, updatedAt: 2 }
+  const b = { id: 'b', label: '整理', body: '整理结果', createdAt: 3, updatedAt: 4 }
+  const latest = Array.from({ length: 30 }, (_, i) => ({ ...a, id: String(i), body: '片段' + i }))
+
+  function appendAfter(initial: Snippet[], read: () => string | null) {
+    const storage = {
+      getItem: vi.fn(read).mockReturnValueOnce(JSON.stringify(initial)),
+      setItem: vi.fn(),
+    }
+    const result = runMutation(storage, ({ add }) => add({ body: '新内容' }))
+    return { ...result, storage }
+  }
+
+  it('另一页新增并调整顺序后按最新顺序追加，一次写回全部片段', () => {
+    const { current, storage, outcome } = appendAfter([a], () => JSON.stringify([b, a]))
+    expect(outcome?.ok).toBe(true)
+    expect(current.snippets).toEqual([b, a, expect.objectContaining({ body: '新内容' })])
+    expect(storage.setItem).toHaveBeenCalledOnce()
+    expect(storage.setItem).toHaveBeenCalledWith(SNIPPETS_STORAGE_KEY, JSON.stringify(current.snippets))
+  })
+
+  it('另一页从满额列表中删除一个片段后可追加，已删除项不会复活', () => {
+    const remaining = latest.slice(1)
+    const { current, outcome } = appendAfter(latest, () => JSON.stringify(remaining))
+    expect(outcome?.ok).toBe(true)
+    expect(current.snippets).toEqual([...remaining, expect.objectContaining({ body: '新内容' })])
+  })
+
+  it('另一页清空存储键后不再用旧片段判断重复', () => {
+    const { current } = appendAfter([{ ...a, body: '新内容' }], () => null)
+    expect(current.snippets).toEqual([expect.objectContaining({ label: '新内容', body: '新内容' })])
+  })
+
+  it.each([
+    { error: 'duplicate-body', items: [b, { ...a, body: '新内容' }] },
+    { error: 'limit-reached', items: latest },
+  ])('另一页导致 $error 时不写入并刷新当前显示', ({ error, items }) => {
+    const { current, storage, outcome } = appendAfter([a], () => JSON.stringify(items))
+    expect(outcome).toEqual({ ok: false, error, snippets: items })
+    expect(current.snippets).toEqual(items)
+    expect(storage.setItem).not.toHaveBeenCalled()
+  })
+
+  it('旧片段允许首尾空白、空名称和额外字段，沿用原有规范化与序列化规则', () => {
+    const legacy = [
+      { ...b, label: '  整理 ', body: '\n整理结果 ', extra: true },
+      { ...a, label: '', body: ' 检查清单 ' },
+    ]
+    const { current, storage, outcome } = appendAfter([], () => JSON.stringify(legacy))
+    expect(outcome?.ok).toBe(true)
+    expect(current.snippets).toEqual([
+      b, { ...a, label: a.body }, expect.objectContaining({ body: '新内容' }),
+    ])
+    expect(storage.setItem).toHaveBeenCalledWith(SNIPPETS_STORAGE_KEY, JSON.stringify(current.snippets))
+  })
+
+  it.each([
+    { name: '读取异常', read: () => { throw new Error('无法读取') } },
+    { name: '损坏的 JSON', read: () => '{bad' },
+    { name: '顶层非数组', read: () => '{}' },
+    { name: '混入坏项', read: () => JSON.stringify([a, { ...b, body: 1 }]) },
+    { name: '重复 id', read: () => JSON.stringify([a, { ...b, id: a.id }]) },
+    { name: '修剪后正文重复', read: () => JSON.stringify([a, { ...b, body: ' 检查清单 ' }]) },
+    { name: '超过存储上限', read: () => JSON.stringify([...latest, b]) },
+  ])('$name 时不覆盖原存储或发布残缺的列表', ({ read }) => {
+    const { current, storage, outcome } = appendAfter([b], read)
+    expect(outcome).toEqual({ ok: false, error: 'storage-read-failed', snippets: [b] })
+    expect(current.snippets).toEqual([b])
+    expect(storage.setItem).not.toHaveBeenCalled()
   })
 })
 

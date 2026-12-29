@@ -9,7 +9,9 @@ import {
   type SnippetMoveDirection,
   type SnippetMutationResult,
 } from '../domain/snippets'
-import { loadSnippets, saveSnippets, tryLoadSnippets, type SnippetStorage } from '../storage/snippets'
+import {
+  loadSnippets, saveSnippets, tryLoadSnippets, tryLoadSnippetsForAppend, type SnippetStorage,
+} from '../storage/snippets'
 
 export interface UseSnippets {
   snippets: Snippet[]
@@ -25,12 +27,15 @@ export function useSnippets(storage?: SnippetStorage): UseSnippets {
   const [snippets, setSnippets] = useState<Snippet[]>(() => loadSnippets(storageRef.current))
   const state = useRef(snippets)
 
-  const reload = useCallback(() => {
-    const current = tryLoadSnippets(storageRef.current)
-    if (!current) return
+  const sync = useCallback((current: Snippet[]) => {
     state.current = current
     setSnippets(current)
   }, [])
+
+  const reload = useCallback(() => {
+    const current = tryLoadSnippets(storageRef.current)
+    if (current) sync(current)
+  }, [sync])
 
   const publish = useCallback((result: SnippetMutationResult): SnippetMutationResult => {
     if (!result.ok) return result
@@ -41,15 +46,17 @@ export function useSnippets(storage?: SnippetStorage): UseSnippets {
         error: 'storage-failed',
       }
     }
-    state.current = result.snippets
-    setSnippets(result.snippets)
+    sync(result.snippets)
     return result
-  }, [])
+  }, [sync])
 
-  const add = useCallback(
-    (draft: SnippetDraft) => publish(addSnippetValue(state.current, draft)),
-    [publish],
-  )
+  const add = useCallback((draft: SnippetDraft): SnippetMutationResult => {
+    const current = tryLoadSnippetsForAppend(storageRef.current)
+    if (!current) return { ok: false, snippets: [...state.current], error: 'storage-read-failed' }
+    // 即使本次因重复或满额未能追加，界面也应显示其他页面已保存的片段。
+    sync(current)
+    return publish(addSnippetValue(current, draft))
+  }, [publish, sync])
   const update = useCallback(
     (id: string, draft: SnippetDraft) => publish(updateSnippetValue(state.current, id, draft)),
     [publish],

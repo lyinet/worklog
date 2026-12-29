@@ -34,6 +34,34 @@ async function loadEntries(store: EntryStore) {
   return api
 }
 
+describe('useEntries.readSavedEntry', () => {
+  it('等候本页已排队的编辑，随后也能读到其他页面保存的版本', async () => {
+    const store = new MemoryStore()
+    await store.put(records[0]!)
+    const api = await loadEntries(store)
+    const editing = api.update('a', '本页更新')
+    const reading = api.readSavedEntry('a')
+    expect(await editing).toBe(true)
+    expect((await reading)?.text).toBe('本页更新')
+    const latest = { ...records[0]!, text: '另一页更新', updatedAt: 9, pinned: true }
+    await store.put(latest)
+    expect(await api.readSavedEntry('a')).toStrictEqual(latest)
+    expect(await store.all()).toStrictEqual([latest])
+  })
+
+  it('读取失败不回退到内存，带删除标记或已彻底删除时都不提供正文', async () => {
+    const store = new MemoryStore()
+    await store.put(records[0]!)
+    const api = await loadEntries(store)
+    vi.spyOn(store, 'all').mockRejectedValueOnce(new Error('读取失败'))
+    await expect(api.readSavedEntry('a')).rejects.toThrow('读取失败')
+    await store.put({ ...records[0]!, deleteAfter: 0 })
+    expect(await api.readSavedEntry('a')).toBeNull()
+    await store.delete('a')
+    expect(await api.readSavedEntry('a')).toBeNull()
+  })
+})
+
 describe('useEntries 编辑结果', () => {
   it('更新成功返回 true，记录不存在返回 false，写入失败也返回 false', async () => {
     const store = new MemoryStore()

@@ -23,6 +23,7 @@ interface EntryRowProps {
   onUpdate: (id: string, text: string, createdAt?: number) => Promise<boolean | void>
   onTogglePin: (id: string) => Promise<void>
   onDuplicate: (id: string) => Promise<void>
+  onSaveAsSnippet: (id: string, trigger: HTMLButtonElement) => void
   onDelete: (id: string) => Promise<void>
   onTagClick: (tag: string) => void
   highlightQuery?: string
@@ -100,6 +101,7 @@ export function EntryRow({
   onUpdate,
   onTogglePin,
   onDuplicate,
+  onSaveAsSnippet,
   onDelete,
   onTagClick,
   highlightQuery = '',
@@ -260,6 +262,7 @@ export function EntryRow({
             await onDuplicate(id)
             setExpanded(false)
           })}
+          onSaveAsSnippet={(trigger) => onSaveAsSnippet(entry.id, trigger)}
           onDelete={() => {
             setExpanded(false)
             setMode('delete')
