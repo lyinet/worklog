@@ -1,4 +1,6 @@
 import {
+  filterPresetFields,
+  parseFilterPresetList,
   serializeFilterPresets,
   tryParseFilterPresets,
   type FilterPreset,
@@ -42,6 +44,25 @@ export function tryLoadRawFilterPresets(storage?: FilterPresetStorage): unknown[
     const list: unknown = JSON.parse(raw)
     return Array.isArray(list) ? list : null
   }, storage)
+}
+
+/** 旧数据可以补齐默认字段，原有字段值、数组长度和顺序都必须保留。 */
+function preservesStoredFields(raw: unknown, saved: unknown): boolean {
+  if (raw === saved) return true
+  if (Array.isArray(raw)) {
+    return Array.isArray(saved) && raw.length === saved.length &&
+      raw.every((item, index) => preservesStoredFields(item, saved[index]))
+  }
+  if (!raw || typeof raw !== 'object' || !saved || typeof saved !== 'object' || Array.isArray(saved)) return false
+  return Object.entries(raw).every(([key, value]) => Object.hasOwn(saved, key) &&
+    preservesStoredFields(value, (saved as Record<string, unknown>)[key]))
+}
+
+export function tryLoadFilterPresetsForUpdate(storage?: FilterPresetStorage): FilterPreset[] | null {
+  const raw = tryLoadRawFilterPresets(storage)
+  if (!raw) return null
+  const presets = parseFilterPresetList(raw)
+  return preservesStoredFields(raw, presets.map(filterPresetFields)) ? presets : null
 }
 
 export function loadFilterPresets(storage?: FilterPresetStorage): FilterPreset[] {

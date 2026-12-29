@@ -14,6 +14,11 @@ export interface FilterPreset {
   filter: SearchFilters
 }
 
+export interface DeletedFilterPreset {
+  preset: FilterPreset
+  index: number
+}
+
 export type FilterPresetMoveDirection = 'up' | 'down'
 
 export type FilterPresetError =
@@ -23,6 +28,8 @@ export type FilterPresetError =
   | 'limit-reached'
   | 'duplicate-name'
   | 'duplicate-filter'
+  | 'restore-limit-reached'
+  | 'restore-duplicate'
   | 'not-found'
   | 'storage-failed'
 
@@ -30,6 +37,7 @@ export interface FilterPresetMutationResult {
   ok: boolean
   presets: FilterPreset[]
   preset?: FilterPreset
+  deleted?: DeletedFilterPreset
   error?: FilterPresetError
 }
 
@@ -204,6 +212,23 @@ export function deleteFilterPreset(
   return { ok: true, presets: presets.filter((preset) => preset.id !== id) }
 }
 
+/** 在最新列表中插回删除时的版本，保留其他筛选的内容和相对顺序。 */
+export function restoreFilterPreset(
+  presets: readonly FilterPreset[],
+  { preset, index }: DeletedFilterPreset,
+): FilterPresetMutationResult {
+  if (presets.length >= MAX_FILTER_PRESETS) return failure(presets, 'restore-limit-reached')
+  const name = preset.name.trim()
+  if (presets.some((item) => item.id === preset.id || item.name.trim() === name) ||
+    hasSamePreset(presets, preset.filter)) {
+    return failure(presets, 'restore-duplicate')
+  }
+
+  const next = [...presets]
+  next.splice(Math.max(0, Math.min(index, next.length)), 0, preset)
+  return { ok: true, presets: next, preset }
+}
+
 export function moveFilterPreset(
   presets: readonly FilterPreset[],
   id: string,
@@ -281,22 +306,25 @@ export function storedFilterPreset(value: unknown): FilterPreset | null {
   return preset
 }
 
+export function parseFilterPresetList(value: readonly unknown[]): FilterPreset[] {
+  const result: FilterPreset[] = []
+  const ids = new Set<string>()
+  for (const item of value) {
+    const preset = storedFilterPreset(item)
+    if (!preset || ids.has(preset.id)) continue
+    result.push(preset)
+    ids.add(preset.id)
+    if (result.length >= MAX_FILTER_PRESETS) break
+  }
+  return result
+}
+
 /** 缺少存储值表示还没有预设，已有值损坏时返回 null。 */
 export function tryParseFilterPresets(raw: string | null | undefined): FilterPreset[] | null {
   if (raw == null) return []
   try {
     const value: unknown = JSON.parse(raw)
-    if (!Array.isArray(value)) return null
-    const result: FilterPreset[] = []
-    const ids = new Set<string>()
-    for (const item of value) {
-      const preset = storedFilterPreset(item)
-      if (!preset || ids.has(preset.id)) continue
-      result.push(preset)
-      ids.add(preset.id)
-      if (result.length >= MAX_FILTER_PRESETS) break
-    }
-    return result
+    return Array.isArray(value) ? parseFilterPresetList(value) : null
   } catch {
     return null
   }

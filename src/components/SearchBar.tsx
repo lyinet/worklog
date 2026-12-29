@@ -127,6 +127,8 @@ export function presetErrorMessage(error: FilterPresetMutationResult['error']): 
     case 'limit-reached': return '最多保存 20 个'
     case 'duplicate-name': return '名称已存在'
     case 'duplicate-filter': return '筛选已保存'
+    case 'restore-limit-reached': return '最多保存 20 个常用筛选，无法恢复'
+    case 'restore-duplicate': return '已有相同筛选，无法恢复'
     case 'storage-failed': return '保存失败'
     case 'not-found': return '常用筛选不存在'
     default: return '保存失败'

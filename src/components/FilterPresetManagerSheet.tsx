@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { handlePresetNameKeyDown, presetErrorMessage } from './SearchBar'
 import type {
+  DeletedFilterPreset,
   FilterPreset,
   FilterPresetMoveDirection,
   FilterPresetMutationResult,
@@ -12,6 +13,7 @@ export interface FilterPresetManagerSheetProps {
   onClose: () => void
   onRename: (id: string, name: string) => FilterPresetMutationResult
   onDelete: (id: string) => FilterPresetMutationResult
+  onRestore: (deleted: DeletedFilterPreset) => FilterPresetMutationResult
   onMove: (id: string, direction: FilterPresetMoveDirection) => FilterPresetMutationResult
   initialRenamingId?: string
 }
@@ -26,6 +28,7 @@ export function FilterPresetManagerSheet({
   onClose,
   onRename,
   onDelete,
+  onRestore,
   onMove,
   initialRenamingId,
 }: FilterPresetManagerSheetProps) {
@@ -35,6 +38,8 @@ export function FilterPresetManagerSheet({
   const initialRenameState = initialRename ? { id: initialRename.id, name: initialRename.name } : null
   const renamingRef = useRef<RenameState | null>(initialRenameState)
   const [renaming, setRenaming] = useState<RenameState | null>(initialRenameState)
+  const pendingUndo = useRef<DeletedFilterPreset | null>(null)
+  const [deleted, setDeleted] = useState<DeletedFilterPreset | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const normalizedQuery = normalizeFilterPresetQuery(query)
@@ -46,9 +51,21 @@ export function FilterPresetManagerSheet({
     if (!panel) return
     if (!panel.open) panel.showModal()
     return () => {
+      pendingUndo.current = null
       if (panel.open) panel.close()
     }
   }, [])
+
+  function rememberDeletion(next: DeletedFilterPreset | null) {
+    // 同步失效旧回调，避免下一次渲染前重复撤销。
+    pendingUndo.current = next
+    setDeleted(next)
+  }
+
+  function close() {
+    rememberDeletion(null)
+    onClose()
+  }
 
   function cancelRename() {
     renamingRef.current = null
@@ -68,31 +85,37 @@ export function FilterPresetManagerSheet({
     setRenaming(next)
   }
 
+  function showResult(result: FilterPresetMutationResult) {
+    // 重新读取存储后，另一页移除的行不能再保留编辑状态或拦截 Escape。
+    const editing = renamingRef.current
+    if (editing && !result.presets.some((item) => item.id === editing.id)) cancelRename()
+    setError(result.ok ? null : presetErrorMessage(result.error))
+  }
+
   function saveRename() {
     const current = renamingRef.current
     if (!current) return
     const result = onRename(current.id, current.name)
-    if (result.ok) {
-      cancelRename()
-      setError(null)
-    } else {
-      setError(presetErrorMessage(result.error))
-    }
+    if (result.ok) cancelRename()
+    else showResult(result)
   }
 
   function remove(id: string) {
     const result = onDelete(id)
-    if (!result.ok) setError(presetErrorMessage(result.error))
-    else {
-      setError(null)
-      if (renamingRef.current?.id === id) cancelRename()
-    }
+    showResult(result)
+    if (result.ok && result.deleted) rememberDeletion(result.deleted)
+  }
+
+  function undo() {
+    if (!deleted || pendingUndo.current !== deleted) return
+    const result = onRestore(deleted)
+    showResult(result)
+    if (result.ok) rememberDeletion(null)
   }
 
   function move(id: string, direction: FilterPresetMoveDirection) {
     if (hasQuery) return
-    const result = onMove(id, direction)
-    setError(result.ok ? null : presetErrorMessage(result.error))
+    showResult(onMove(id, direction))
   }
 
   return (
@@ -107,7 +130,7 @@ export function FilterPresetManagerSheet({
       onCancel={(event) => {
         event.preventDefault()
         if (renamingRef.current) cancelRename()
-        else onClose()
+        else close()
       }}
       className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none items-end bg-transparent text-[#e6e6e8] open:flex backdrop:bg-black/60 backdrop:backdrop-blur-sm"
     >
@@ -115,11 +138,11 @@ export function FilterPresetManagerSheet({
         type="button"
         tabIndex={-1}
         aria-label="关闭常用筛选管理"
-        onClick={onClose}
+        onClick={close}
         className="absolute inset-0"
       />
-      <div className="safe-bottom relative max-h-[85dvh] w-full overflow-y-auto overscroll-contain rounded-t-3xl border-t border-[#232326] bg-[#131315] p-4">
-        <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-[#2f2f34]" />
+      <div className="safe-bottom relative max-h-[85dvh] w-full min-w-0 overflow-y-auto overscroll-contain rounded-t-3xl border-t border-[#232326] bg-[#131315] px-4 pb-4">
+        <div className="mx-auto mt-4 mb-3 h-1 w-9 rounded-full bg-[#2f2f34]" />
         <div className="mb-3 flex items-center justify-between px-1">
           <h2 id="filter-preset-manager-title" className="text-[15px] font-semibold text-[#f2f2f4]">常用筛选</h2>
           <span aria-live="polite" className="text-[13px] text-[#a1a1a8]">
@@ -127,9 +150,27 @@ export function FilterPresetManagerSheet({
           </span>
         </div>
 
-        {error && <p role="alert" className="mb-3 rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">{error}</p>}
+        {(deleted || error) && (
+          <div className="sticky top-0 z-10 -mx-4 -mt-3 space-y-2 bg-[#131315] px-4 py-3">
+            {deleted && (
+              <div className="flex items-center gap-2 rounded-xl bg-[#14201a] px-3 py-1 text-[#7ee2a8]">
+                <p role="status" className="min-w-0 flex-1 py-1 text-[13px] [overflow-wrap:anywhere]">
+                  已删除筛选：{deleted.preset.name}
+                </p>
+                <button
+                  type="button"
+                  onClick={undo}
+                  className="min-h-11 shrink-0 rounded-lg px-3 text-[15px] font-medium active:bg-[#213b2c]"
+                >
+                  撤销
+                </button>
+              </div>
+            )}
+            {error && <p role="alert" className="rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">{error}</p>}
+          </div>
+        )}
 
-        {presets.length > 0 && (
+        {(presets.length > 0 || query !== '') && (
           <div className="relative mt-3">
             <input
               ref={queryInput}
@@ -257,7 +298,7 @@ export function FilterPresetManagerSheet({
           </ul>
         )}
 
-        <button type="button" onClick={onClose} className={`mt-3 w-full ${secondary}`}>返回</button>
+        <button type="button" onClick={close} className={`mt-3 w-full ${secondary}`}>返回</button>
       </div>
     </dialog>
   )

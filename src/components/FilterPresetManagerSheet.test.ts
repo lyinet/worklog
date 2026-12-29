@@ -25,6 +25,7 @@ function renderManager(presets: readonly FilterPreset[], initialRenamingId?: str
     onClose: vi.fn(),
     onRename: vi.fn(() => ({ ok: true, presets: [...presets] })),
     onDelete: vi.fn(() => ({ ok: true, presets: [...presets] })),
+    onRestore: vi.fn(() => ({ ok: true, presets: [...presets] })),
     onMove: vi.fn(() => ({ ok: true, presets: [...presets] })),
   }))
 }
