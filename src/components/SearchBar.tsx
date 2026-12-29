@@ -1,7 +1,8 @@
-import { useMemo, useState, type Ref } from 'react'
+import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import {
   isPresetActive,
   presetToFilters,
+  type DeletedFilterPreset,
   type FilterPreset,
   type FilterPresetMutationResult,
 } from '../domain/filterPresets'
@@ -116,7 +117,13 @@ interface SearchBarProps {
   onApplyPreset?: (filter: SearchFilters) => void
   onSavePreset?: (name: string, filter: SearchFilters) => FilterPresetMutationResult
   onDeletePreset?: (id: string) => FilterPresetMutationResult
+  onRestorePreset?: (deleted: DeletedFilterPreset) => FilterPresetMutationResult
   onManagePresets?: () => void
+}
+
+type PresetFeedback = {
+  action: 'save' | 'delete' | 'restore'
+  message: string
 }
 
 export function presetErrorMessage(error: FilterPresetMutationResult['error']): string {
@@ -153,6 +160,7 @@ export function SearchBar({
   onApplyPreset,
   onSavePreset,
   onDeletePreset,
+  onRestorePreset,
   onManagePresets,
 }: SearchBarProps) {
   const { query, dateRange = 'all', customRange, pinnedOnly = false, untaggedOnly = false } = filters
@@ -177,8 +185,31 @@ export function SearchBar({
   const recordCount = <>找到 {matchCount} 条<span className="sr-only">，共 {totalCount} 条</span></>
   const [savingPreset, setSavingPreset] = useState(false)
   const [presetName, setPresetName] = useState('')
-  const [presetFeedback, setPresetFeedback] = useState<string | null>(null)
+  const [presetFeedback, setPresetFeedback] = useState<PresetFeedback | null>(null)
+  const [deletedPreset, setDeletedPreset] = useState<DeletedFilterPreset | null>(null)
+  const pendingUndo = useRef<DeletedFilterPreset | null>(null)
   const hasPresetRow = presets.length > 0 || hasActiveFilter
+
+  useEffect(() => () => {
+    pendingUndo.current = null
+  }, [])
+
+  function rememberUndo(next: DeletedFilterPreset | null) {
+    // 让旧按钮的回调在下一次渲染前就失效。
+    pendingUndo.current = next
+    setDeletedPreset(next)
+  }
+
+  function showPresetResult(action: PresetFeedback['action'], result: FilterPresetMutationResult) {
+    setPresetFeedback(result.ok ? null : { action, message: presetErrorMessage(result.error) })
+  }
+
+  function applyPreset(preset: FilterPreset) {
+    if (!onApplyPreset) return
+    rememberUndo(null)
+    setPresetFeedback(current => current?.action === 'save' ? current : null)
+    onApplyPreset(presetToFilters(preset))
+  }
 
   function beginSavingPreset() {
     setPresetName('')
@@ -194,18 +225,32 @@ export function SearchBar({
   function savePreset() {
     if (!onSavePreset || invalidCustomRange) return
     const result = onSavePreset(presetName, filters)
+    showPresetResult('save', result)
     if (result.ok) {
       setSavingPreset(false)
-      setPresetFeedback(null)
-    } else {
-      setPresetFeedback(presetErrorMessage(result.error))
+      rememberUndo(null)
     }
   }
 
   function deletePreset(id: string) {
     if (!onDeletePreset) return
     const result = onDeletePreset(id)
-    setPresetFeedback(result.ok ? null : presetErrorMessage(result.error))
+    // 其他页面已删除时只同步列表。本页实际删掉筛选后才替换上次撤销。
+    if (result.error === 'not-found') {
+      setPresetFeedback(null)
+      return
+    }
+    showPresetResult('delete', result)
+    if (result.ok && result.deleted) rememberUndo(result.deleted)
+  }
+
+  function undoDeletePreset() {
+    if (!onRestorePreset || !deletedPreset || pendingUndo.current !== deletedPreset) return
+    // 同一个回调只提交一次。失败时保留原筛选和位置，交给下一次渲染的按钮重试。
+    pendingUndo.current = null
+    const result = onRestorePreset(deletedPreset)
+    showPresetResult('restore', result)
+    rememberUndo(result.ok ? null : { ...deletedPreset })
   }
 
   return (
@@ -389,7 +434,7 @@ export function SearchBar({
                 <button
                   type="button"
                   aria-pressed={active}
-                  onClick={() => onApplyPreset?.(presetToFilters(preset))}
+                  onClick={() => applyPreset(preset)}
                   className={chipClass(active)}
                 >
                   {preset.name}
@@ -443,9 +488,23 @@ export function SearchBar({
           )}
         </div>
       )}
-      {hasPresetRow && presetFeedback && (
+      {deletedPreset && onRestorePreset && (
+        <div className="mt-2 flex min-w-0 items-center gap-2 rounded-xl bg-[#14201a] px-3 text-[#7ee2a8]">
+          <p role="status" className="min-w-0 flex-1 py-1 text-[13px] [overflow-wrap:anywhere]">
+            {`已删除筛选：${deletedPreset.preset.name}`}
+          </p>
+          <button
+            type="button"
+            onClick={undoDeletePreset}
+            className="min-h-11 shrink-0 rounded-lg px-3 text-[15px] font-medium active:bg-[#213b2c]"
+          >
+            撤销
+          </button>
+        </div>
+      )}
+      {presetFeedback && (hasPresetRow || presetFeedback.action !== 'save') && (
         <p role="status" className="mt-1 text-[12px] text-[#e8b4b4]">
-          {presetFeedback}
+          {presetFeedback.message}
         </p>
       )}
       {(dayKey !== undefined || tagCounts.size > 0) && (

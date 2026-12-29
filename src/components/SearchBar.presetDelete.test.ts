@@ -1,98 +1,7 @@
-import { Children, createElement, isValidElement, useState, type JSX, type ReactNode } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
-import { normalizeFilterPreset, serializeFilterPresets, type FilterPreset } from '../domain/filterPresets'
-import { EMPTY_FILTERS, hasActiveFilters, mergeSearchFilters, type SearchFilters } from '../domain/search'
-import { useFilterPresets, type UseFilterPresets } from '../state/useFilterPresets'
-import { FilterPresetManagerSheet } from './FilterPresetManagerSheet'
-import { SearchBar } from './SearchBar'
-
-function controls(view: JSX.Element, filters: SearchFilters) {
-  const inputs = new Map<string, JSX.Element>()
-  const buttons = new Map<string, JSX.Element>()
-  const messages: string[] = []
-  const names: string[] = []
-  function visit(nodes: ReactNode) {
-    Children.forEach(nodes, node => {
-      if (!isValidElement<{ children?: ReactNode; role?: string; 'aria-label'?: string }>(node)) return
-      const { children, role, 'aria-label': label } = node.props
-      if ((role === 'status' || role === 'alert') && typeof children === 'string') messages.push(children)
-      if (node.type === 'input' && label) inputs.set(label, node)
-      if (node.type === 'button') {
-        const name = label ?? children
-        if (typeof name === 'string') buttons.set(name, node)
-        if (label?.startsWith('删除常用筛选 ')) names.push(label.slice('删除常用筛选 '.length))
-      }
-      visit(children)
-    })
-  }
-  visit(view)
-  const siblings = Children.toArray(view.props.children)
-  const row = siblings.findIndex(node =>
-    isValidElement<{ 'aria-label'?: string }>(node) && node.props['aria-label'] === '常用筛选',
-  )
-  const below = row >= 0 ? siblings[row + 1] : null
-  const feedback = isValidElement<{ role?: string; children?: ReactNode }>(below) &&
-    below.type === 'p' && below.props.role === 'status' ? below.props.children : undefined
-
-  return {
-    filters, names, buttons, messages, feedback, hasRow: row >= 0,
-    value: (label: string) => inputs.get(label)?.props.value,
-    click(label: string) {
-      const button = buttons.get(label)
-      if (!button || button.props.disabled) throw new Error('无法点击 ' + label)
-      button.props.onClick()
-    },
-    change(label: string, value: string) {
-      const input = inputs.get(label)
-      if (!input) throw new Error('没有输入框 ' + label)
-      input.props.onChange({ target: { value } })
-    },
-  }
-}
-
-type Step = (view: ReturnType<typeof controls>) => void
-type View = (api: UseFilterPresets, filters: SearchFilters, setFilters: (next: SearchFilters) => void) => JSX.Element
-
-function session(initial: FilterPreset[], initialFilters = EMPTY_FILTERS) {
-  const data = { raw: serializeFilterPresets(initial) }
-  const getItem = vi.fn(() => data.raw)
-  const setItem = vi.fn((_key: string, value: string) => { data.raw = value })
-  const storage = { getItem, setItem }
-
-  // 每次打开使用同一份存储，一次打开内保留筛选、组件和 hook 的状态。
-  function run(render: View, steps: Step[]) {
-    function Probe() {
-      const [index, setIndex] = useState(0)
-      const [filters, setFilters] = useState(initialFilters)
-      const api = useFilterPresets(storage)
-      const view = render(api, filters, setFilters)
-      const step = steps[index]
-      if (step) {
-        step(controls(view, filters))
-        setIndex(index + 1)
-      }
-      return view
-    }
-    return renderToStaticMarkup(createElement(Probe))
-  }
-  function open(...steps: Step[]) {
-    return run((api, filters, setFilters) => SearchBar({
-      inputRef: null, filters, tags: [], entries: [], reviewOrder: 'newest', totalCount: 0,
-      hasActiveFilter: hasActiveFilters(filters),
-      onChange: changes => setFilters(mergeSearchFilters(filters, changes)),
-      onClearFilters: () => setFilters(EMPTY_FILTERS),
-      presets: api.presets, onApplyPreset: setFilters, onSavePreset: api.create, onDeletePreset: api.remove,
-    }), steps)
-  }
-  function manage(...steps: Step[]) {
-    return run(api => FilterPresetManagerSheet({
-      presets: api.presets, onClose: () => {}, onRename: api.rename, onMove: api.move,
-      onDelete: api.removeWithUndo, onRestore: api.restore,
-    }), steps)
-  }
-  return { data, getItem, setItem, open, manage }
-}
+import { describe, expect, it } from 'vitest'
+import { normalizeFilterPreset, serializeFilterPresets } from '../domain/filterPresets'
+import { EMPTY_FILTERS } from '../domain/search'
+import { click, session } from './SearchBar.preset.testUtils'
 
 const target = normalizeFilterPreset({
   id: 'a', name: '计划',
@@ -100,7 +9,6 @@ const target = normalizeFilterPreset({
 })
 const review = normalizeFilterPreset({ id: 'b', name: '复盘', filter: { query: '总结', tag: null } })
 const added = normalizeFilterPreset({ id: 'c', name: '草稿', filter: { query: '待写', tag: null } })
-const click = (label: string): Step => view => view.click(label)
 const remove = click('删除常用筛选 计划')
 
 describe('搜索栏删除常用筛选', () => {
@@ -117,7 +25,7 @@ describe('搜索栏删除常用筛选', () => {
       view => {
         expect(view.names).toEqual(['归档', '草稿', '阶段复盘'])
         expect(view.filters).toEqual(EMPTY_FILTERS)
-        expect(view.messages).toEqual([])
+        expect(view.messages).toEqual(['已删除筛选：计划'])
         view.click('阶段复盘')
       },
       view => expect(view.filters).toEqual(changed.filter),
@@ -142,6 +50,7 @@ describe('搜索栏删除常用筛选', () => {
       view => {
         expect(view.names).toEqual(['草稿'])
         expect(view.messages).toEqual([])
+        expect(view.buttons.has('撤销')).toBe(false)
       },
     )
     expect(app.setItem).not.toHaveBeenCalled()
@@ -163,6 +72,7 @@ describe('搜索栏删除常用筛选', () => {
         expect(view.names).toEqual(['计划', '复盘'])
         expect(view.feedback).toBe('保存失败')
         expect(view.messages).toEqual(['保存失败'])
+        expect(view.buttons.has('撤销')).toBe(false)
         expect(app.data.raw).toBe(raw)
         expect(app.setItem).toHaveBeenCalledTimes(fault === '写入失败' ? 1 : 0)
         app.data.raw = valid
@@ -170,10 +80,84 @@ describe('搜索栏删除常用筛选', () => {
       },
       view => {
         expect(view.names).toEqual(['复盘'])
+        expect(view.messages).toEqual(['已删除筛选：计划'])
+      },
+    )
+    expect(app.data.raw).toBe(serializeFilterPresets([review]))
+  })
+
+  it('后续删除写入失败保留上次撤销，重试成功才替换并清除错误', () => {
+    const app = session([target, review])
+    app.open(
+      remove,
+      view => {
+        app.setItem.mockImplementationOnce(() => { throw new Error('写入失败') })
+        view.click('删除常用筛选 复盘')
+      },
+      view => {
+        expect(view.messages).toEqual(['已删除筛选：计划', '保存失败'])
+        expect(view.buttons.has('撤销')).toBe(true)
+        expect(app.data.raw).toBe(serializeFilterPresets([review]))
+        view.click('删除常用筛选 复盘')
+      },
+      view => {
+        expect(view.messages).toEqual(['已删除筛选：复盘'])
+        expect(app.data.raw).toBe('[]')
+        view.click('撤销')
+      },
+      view => {
+        expect(view.names).toEqual(['复盘'])
         expect(view.messages).toEqual([])
       },
     )
     expect(app.data.raw).toBe(serializeFilterPresets([review]))
+  })
+
+  it('后续删除读取失败时可以直接撤销上次删除，恢复成功清除错误', () => {
+    const app = session([target, review])
+    app.open(
+      remove,
+      view => {
+        app.getItem.mockImplementationOnce(() => { throw new Error('读取失败') })
+        view.click('删除常用筛选 复盘')
+      },
+      view => {
+        expect(view.messages).toEqual(['已删除筛选：计划', '保存失败'])
+        expect(app.setItem).toHaveBeenCalledOnce()
+        view.click('撤销')
+      },
+      view => {
+        expect(view.names).toEqual(['计划', '复盘'])
+        expect(view.messages).toEqual([])
+        expect(view.buttons.has('撤销')).toBe(false)
+      },
+    )
+    expect(app.onRestore).toHaveBeenCalledExactlyOnceWith({ preset: target, index: 0 })
+    expect(app.data.raw).toBe(serializeFilterPresets([target, review]))
+  })
+
+  it('其他页面已删除第二个目标时静默同步空列表，仍可撤销本页上次删除', () => {
+    const app = session([target, review])
+    app.open(
+      remove,
+      view => {
+        app.data.raw = '[]'
+        view.click('删除常用筛选 复盘')
+      },
+      view => {
+        expect(view.hasRow).toBe(false)
+        expect(view.messages).toEqual(['已删除筛选：计划'])
+        expect(app.setItem).toHaveBeenCalledOnce()
+        expect(app.data.raw).toBe('[]')
+        view.click('撤销')
+      },
+      view => {
+        expect(view.names).toEqual(['计划'])
+        expect(view.messages).toEqual([])
+      },
+    )
+    expect(app.data.raw).toBe(serializeFilterPresets([target]))
+    expect(app.setItem).toHaveBeenCalledTimes(2)
   })
 
   it('应用后删除最后一个筛选，保留搜索输入、排除词和全部筛选条件', () => {
@@ -190,7 +174,7 @@ describe('搜索栏删除常用筛选', () => {
         expect(view.value('排除')).toBe('完成')
         expect(view.filters).toEqual(target.filter)
         expect(view.buttons.has('保存当前筛选')).toBe(true)
-        expect(view.messages).toEqual([])
+        expect(view.messages).toEqual(['已删除筛选：计划'])
       },
     )
     expect(app.data.raw).toBe('[]')
@@ -255,7 +239,7 @@ describe('搜索栏删除常用筛选', () => {
         remove(view)
       },
       view => {
-        expect(view.messages).toEqual([])
+        expect(view.messages).toEqual(['已删除筛选：计划'])
         expect(view.names).toEqual([])
         expect(view.value('常用筛选名称')).toBe('计划')
         expect(view.filters).toEqual(review.filter)
