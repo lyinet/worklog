@@ -2749,7 +2749,7 @@ describe('总览撤销清除每日备注', () => {
     expect(loadDayNotes()).toEqual(props.dayNotes)
     expect(rowDays(html)).toEqual(days)
     expect(html).toContain(changed.text)
-    expect(html).toMatch(/role="status"[^>]*><span[^>]*>这一天已有备注，无法撤销<\/span>/)
+    expect(html).toMatch(/role="status"[^>]*><span[^>]*>这一天已有备注，无法撤销：2026-12-28<\/span>/)
     expect(html).not.toMatch(/已清除|>撤销<\/button>|终稿/)
   })
 
@@ -2850,7 +2850,7 @@ describe('总览撤销清除每日备注', () => {
     const { render, props, setItem, writeFromAnotherTab } = setupSession([source, other])
     setItem.mockImplementationOnce(failWrite)
     const html = render(editDay(today), clear, () => writeFromAnotherTab([replacement, other]), undo, list => {
-      expect(list.clearNotice?.message).toBe(conflict)
+      expect(list.clearNotice?.message).toBe(`${conflict}：${source.day}`)
       expect(list.rows[0]?.text).toBe(replacement.text)
       expect(props.dayNotesUnsaved).toBe(false)
       expect(setItem).toHaveBeenCalledOnce()

@@ -52,8 +52,9 @@ export function TagManagerSheet({ entries, onClose, onRenameTag }: TagManagerShe
     : visibleTags[0]?.tag
   const saving = view.step === 'saving'
   // 确认前始终按最新记录预览。开始保存后，乐观更新会移除源标签，沿用已确认的摘要。
+  // 只在目标输入处识别全角前缀。已有标签名本身可以以 ＃ 开头。
   const check = view.step === 'edit' || view.step === 'confirm'
-    ? previewTagRename(tags, view.sourceTag, view.input)
+    ? previewTagRename(tags, view.sourceTag, view.input.replace(/^＃/u, '#'))
     : null
   const preview = saving ? view.preview : check && 'kind' in check ? check : null
   const error = check && 'error' in check ? check.error : null
@@ -261,7 +262,7 @@ export function TagManagerSheet({ entries, onClose, onRenameTag }: TagManagerShe
                       key={tag}
                       type="button"
                       aria-pressed={preview?.targetTag === tag}
-                      onClick={() => edit(view.sourceTag, tag)}
+                      onClick={() => edit(view.sourceTag, tag.startsWith('＃') ? `#${tag}` : tag)}
                       className="max-w-full rounded-full border border-[#2a2a2e] px-3 py-2 text-[13px] break-all text-[#c9c9ce] aria-pressed:border-[#2f4a3c] aria-pressed:bg-[#14201a] aria-pressed:text-[#7ee2a8]"
                     >
                       #{tag}

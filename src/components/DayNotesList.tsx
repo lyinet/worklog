@@ -1,3 +1,4 @@
+import { showDayNoteClearNotice } from './dayNoteClearNotice'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import {
   canExpandDayNote, dayNoteLineCount, dayNotePresetRange, dayNoteRowPlainText, dayNotesMarkdown, dayNotesPlainText,
@@ -185,17 +186,10 @@ export function useDayNotesList({
     setActive(null)
     setSavedNote(null)
     if (!cleared) return
-    pendingClear.current = cleared
-    setClearNotice({
-      message: `已清除 ${cleared.day} 的备注`,
-      undo() {
-        // 先消费当前快照，重复点击和被替换的旧按钮都不能再次恢复。
-        if (pendingClear.current !== cleared) return
-        pendingClear.current = null
-        const error = onUndoClearDayNote(cleared)
-        setClearNotice(error ? { message: error } : null)
-        setSavedNote(error ? null : cleared)
-      },
+    showDayNoteClearNotice(cleared, pendingClear, setClearNotice, note => {
+      const error = onUndoClearDayNote(note)
+      setSavedNote(error ? null : note)
+      return error
     })
   }
 
