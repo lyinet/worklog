@@ -1,5 +1,6 @@
-import type { Entry } from './types'
-import { dayKey, startOfDay, startOfWeek } from './time'
+import type { DayRange, Entry } from './types'
+import { summaryRange } from './summary'
+import { dayKey, isInDayRange, startOfDay, startOfWeek } from './time'
 
 export interface Summary {
   total: number
@@ -13,6 +14,16 @@ export interface Summary {
 export interface TagCount {
   tag: string
   count: number
+}
+
+export const DEFAULT_TAG_LIMIT = 8
+export type TagStatsRange = 'all' | 'thisWeek' | 'thisMonth' | 'lastMonth'
+
+export interface TagStats {
+  /** 和搜索的自选日期共用闭区间，全部时间时不设日期。 */
+  customRange?: DayRange
+  tags: TagCount[]
+  untagged: number
 }
 
 /** One cell of the 30-day heatmap. */
@@ -46,7 +57,7 @@ export interface Stats {
   week: WeekCompare
   month: MonthCompare
   days: DayCount[]
-  tags: TagCount[]
+  tagsByRange: Record<TagStatsRange, TagStats>
 }
 
 /** 每本地日的条数。统计一律以 dayKey 分桶，不碰 UTC。 */
@@ -86,20 +97,38 @@ function weekStartKeys(now: number, weekStartsOn: number): [lastWeek: string, th
   return [dayKey(lastStart.getTime()), dayKey(thisStart.getTime())]
 }
 
-function countTags(entries: readonly Entry[]): TagCount[] {
-  const totals = new Map<string, number>()
-  for (const entry of entries) {
-    for (const tag of entry.tags) totals.set(tag, (totals.get(tag) ?? 0) + 1)
-  }
-  return [...totals.entries()]
+function sortedTagCounts(totals: ReadonlyMap<string, number>): TagCount[] {
+  return [...totals]
     .map(([tag, count]) => ({ tag, count }))
     .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
+}
+
+/** 每条记录对每个标签只贡献一次。无标签单独计数，不占标签排名。 */
+export function tagStatsForRange(
+  entries: readonly Entry[],
+  range: TagStatsRange,
+  now = Date.now(),
+): TagStats {
+  // 汇总用完整自然周和自然月，钻取时沿用相同起止日，避免搜索预设多算未来记录。
+  const customRange = range === 'all' ? undefined : summaryRange(range, now)
+  const totals = new Map<string, number>()
+  let untagged = 0
+  for (const entry of entries) {
+    if (customRange && !isInDayRange(entry.createdAt, customRange)) continue
+    if (entry.tags.length === 0) {
+      untagged += 1
+      continue
+    }
+    for (const tag of new Set(entry.tags)) totals.set(tag, (totals.get(tag) ?? 0) + 1)
+  }
+  return { customRange, tags: sortedTagCounts(totals), untagged }
 }
 
 export function summarize(entries: readonly Entry[], now = Date.now(), weekStartsOn = 1): Summary {
   const dayStart = startOfDay(now)
   const weekStart = startOfWeek(now, weekStartsOn)
   const days = new Set<string>()
+  const totals = new Map<string, number>()
   let today = 0
   let thisWeek = 0
 
@@ -107,9 +136,11 @@ export function summarize(entries: readonly Entry[], now = Date.now(), weekStart
     if (entry.createdAt >= dayStart) today += 1
     if (entry.createdAt >= weekStart) thisWeek += 1
     days.add(dayKey(entry.createdAt))
+    // 搜索栏沿用原来的出现次数，旧备份中的重复标签也保留计数。
+    for (const tag of entry.tags) totals.set(tag, (totals.get(tag) ?? 0) + 1)
   }
 
-  return { total: entries.length, today, thisWeek, activeDays: days.size, tags: countTags(entries) }
+  return { total: entries.length, today, thisWeek, activeDays: days.size, tags: sortedTagCounts(totals) }
 }
 
 /**
@@ -204,8 +235,8 @@ export function dailyCounts(
 }
 
 /** 标签分布：按条数降序，同数按名字排，取前 `limit` 个。 */
-export function tagDistribution(entries: readonly Entry[], limit = 8): TagCount[] {
-  return countTags(entries).slice(0, Math.max(0, Math.floor(limit)))
+export function tagDistribution(entries: readonly Entry[], limit = DEFAULT_TAG_LIMIT): TagCount[] {
+  return tagStatsForRange(entries, 'all').tags.slice(0, Math.max(0, Math.floor(limit)))
 }
 
 /** 面板一次算完，共用一个 `now`，避免跨午夜时各块对不上。 */
@@ -220,6 +251,11 @@ export function computeStats(
     week: weekCompare(entries, now, weekStartsOn),
     month: monthCompare(entries, now),
     days: dailyCounts(entries, now),
-    tags: tagDistribution(entries),
+    tagsByRange: {
+      all: tagStatsForRange(entries, 'all', now),
+      thisWeek: tagStatsForRange(entries, 'thisWeek', now),
+      thisMonth: tagStatsForRange(entries, 'thisMonth', now),
+      lastMonth: tagStatsForRange(entries, 'lastMonth', now),
+    },
   }
 }

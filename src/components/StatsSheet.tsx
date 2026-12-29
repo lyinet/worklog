@@ -1,9 +1,12 @@
-import { useEffect, useRef } from 'react'
-import type { DayCount, Stats, TagCount } from '../domain/stats'
+import { useEffect, useRef, useState } from 'react'
+import { DEFAULT_TAG_LIMIT, type DayCount, type Stats, type TagStatsRange } from '../domain/stats'
+import type { DayRange } from '../domain/types'
+
+type TagSearchTarget = ({ tag: string } | { untaggedOnly: true }) & { customRange?: DayRange }
 
 interface StatsSheetProps {
   stats: Stats
-  onSearch: (target: { tag: string } | { dayKey: string }) => void
+  onSearch: (target: TagSearchTarget | { dayKey: string }) => void
   onClose: () => void
 }
 
@@ -85,34 +88,83 @@ function Heatmap({ days, onSelect }: { days: readonly DayCount[]; onSelect: (key
   )
 }
 
-function TagBars({ tags, onSelect }: { tags: readonly TagCount[]; onSelect: (tag: string) => void }) {
-  const max = tags.reduce((m, t) => Math.max(m, t.count), 0)
+const TAG_RANGES = [
+  ['all', '全部'],
+  ['thisWeek', '本周'],
+  ['thisMonth', '本月'],
+  ['lastMonth', '上月'],
+] as const
+
+function TagBars({ tagsByRange, onSelect }: {
+  tagsByRange: Stats['tagsByRange']
+  onSelect: (target: TagSearchTarget) => void
+}) {
+  const [range, setRange] = useState<TagStatsRange>('all')
+  const [expanded, setExpanded] = useState(false)
+  const { tags, untagged, customRange } = tagsByRange[range]
+  const visible = expanded ? tags : tags.slice(0, DEFAULT_TAG_LIMIT)
+  const max = Math.max(tags[0]?.count ?? 0, untagged)
+
+  function renderBar(tag: string | null, count: number) {
+    const label = tag === null ? '无标签' : `#${tag}`
+    return (
+      <button
+        key={label}
+        type="button"
+        aria-label={tag === null ? `查看 ${count} 条无标签记录` : `查看 ${label} 的 ${count} 条记录`}
+        onClick={() => onSelect(tag === null ? { untaggedOnly: true, customRange } : { tag, customRange })}
+        className="flex min-h-11 w-full items-center gap-2 rounded-lg text-left active:bg-[#1b1b1f]"
+      >
+        <span className="w-20 shrink-0 truncate text-[12px] text-[#8b8b90]">{label}</span>
+        <span className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[#1b1b1f]">
+          <span
+            className="block h-full min-w-px rounded-full bg-[#7ee2a8]"
+            style={{ width: `${Math.round((count / max) * 100)}%` }}
+          />
+        </span>
+        <span className="min-w-6 shrink-0 text-right text-[12px] tabular-nums text-[#8b8b90]">
+          {count}
+        </span>
+      </button>
+    )
+  }
+
   return (
-    <div>
+    <section>
       <h3 className="text-[13px] font-medium text-[#c9c9ce]">标签分布</h3>
-      <div>
-        {tags.map(({ tag, count }) => (
+      <div role="group" aria-label="标签统计范围" className="my-2 grid grid-cols-4 gap-1.5">
+        {TAG_RANGES.map(([value, label]) => (
           <button
-            key={tag}
+            key={value}
             type="button"
-            aria-label={`查看 #${tag} 的 ${count} 条记录`}
-            onClick={() => onSelect(tag)}
-            className="flex min-h-11 w-full items-center gap-2 rounded-lg text-left active:bg-[#1b1b1f]"
+            aria-pressed={range === value}
+            onClick={() => {
+              if (range === value) return
+              setRange(value)
+              setExpanded(false)
+            }}
+            className="min-h-11 rounded-xl border border-[#232326] text-[13px] text-[#a1a1a8] aria-pressed:border-[#2f4a3c] aria-pressed:bg-[#14201a] aria-pressed:text-[#7ee2a8]"
           >
-            <span className="w-16 shrink-0 truncate text-[12px] text-[#8b8b90]">#{tag}</span>
-            <span className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[#1b1b1f]">
-              <span
-                className="block h-full rounded-full bg-[#7ee2a8]"
-                style={{ width: `${Math.round((count / max) * 100)}%` }}
-              />
-            </span>
-            <span className="min-w-6 shrink-0 text-right text-[12px] tabular-nums text-[#8b8b90]">
-              {count}
-            </span>
+            {label}
           </button>
         ))}
       </div>
-    </div>
+      {tags.length === 0 && untagged === 0 && (
+        <p className="py-3 text-[13px] text-[#8b8b90]">这段时间没有记录</p>
+      )}
+      {visible.map(({ tag, count }) => renderBar(tag, count))}
+      {untagged > 0 && renderBar(null, untagged)}
+      {tags.length > DEFAULT_TAG_LIMIT && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+          className="min-h-11 w-full rounded-lg text-[13px] text-[#7ee2a8] active:bg-[#1b1b1f]"
+        >
+          {expanded ? '收起' : `显示全部 ${tags.length} 个标签`}
+        </button>
+      )}
+    </section>
   )
 }
 
@@ -212,14 +264,7 @@ export function StatsSheet({ stats, onSearch, onClose }: StatsSheetProps) {
                 </dl>
               </section>
               <Heatmap days={stats.days} onSelect={(dayKey) => onSearch({ dayKey })} />
-              {stats.tags.length > 0 ? (
-                <TagBars tags={stats.tags} onSelect={(tag) => onSearch({ tag })} />
-              ) : (
-                <div>
-                  <h3 className="mb-2 text-[13px] font-medium text-[#c9c9ce]">标签分布</h3>
-                  <p className="text-[12px] text-[#4a4a50]">还没用过标签</p>
-                </div>
-              )}
+              <TagBars tagsByRange={stats.tagsByRange} onSelect={onSearch} />
             </div>
           </>
         )}

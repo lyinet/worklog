@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { parseBackup } from './import'
 import type { Entry } from './types'
 import {
   computeStats,
@@ -7,6 +8,7 @@ import {
   streakDays,
   summarize,
   tagDistribution,
+  tagStatsForRange,
   weekCompare,
 } from './stats'
 
@@ -294,6 +296,89 @@ describe('tagDistribution', () => {
   })
 })
 
+describe('按时间查看标签分布', () => {
+  it('全部时间包括早期和未来记录，按条数降序，同数按名称排序', () => {
+    const list = [
+      entry('old', 2024, 1, 1, ['z', 'b']),
+      entry('now', 2026, 5, 6, ['z', 'a']),
+      entry('later', 2027, 1, 1, ['z']),
+      entry('plain', 2026, 5, 6),
+    ]
+    const all = computeStats(list, NOW).tagsByRange.all
+    expect(all.customRange).toBeUndefined()
+    expect(all.untagged).toBe(1)
+    expect(all.tags).toEqual([
+      { tag: 'z', count: 3 }, { tag: 'a', count: 1 }, { tag: 'b', count: 1 },
+    ])
+  })
+
+  it('旧备份同一条的多个标签各计一次，搜索栏仍按原始出现次数统计', () => {
+    const backup = {
+      version: 1,
+      entries: [
+        entry('a', 2026, 5, 6, ['b', 'a', 'b', 'b']),
+        entry('b', 2026, 5, 5, ['a']),
+      ],
+    }
+    const { entries } = parseBackup(JSON.stringify(backup), NOW)
+    const expected = [{ tag: 'a', count: 2 }, { tag: 'b', count: 1 }]
+    expect(tagStatsForRange(entries, 'thisWeek', NOW).tags).toEqual(expected)
+    expect(tagDistribution(entries)).toEqual(expected)
+    expect(summarize(entries, NOW)).toEqual({
+      total: 2, today: 1, thisWeek: 2, activeDays: 2,
+      tags: [{ tag: 'b', count: 3 }, { tag: 'a', count: 2 }],
+    })
+    expect(entries).toEqual(backup.entries)
+  })
+
+  it.each([
+    ['thisWeek', '2026-05-04', '2026-05-04', '2026-05-10', '2026-05-11'],
+    ['thisWeek', '2026-01-04', '2025-12-29', '2026-01-04', '2026-01-05'],
+    ['thisWeek', '2026-05-01', '2026-04-27', '2026-05-03', '2026-05-04'],
+    ['thisMonth', '2026-05-06', '2026-05-01', '2026-05-31', '2026-06-01'],
+    ['lastMonth', '2026-01-01', '2025-12-01', '2025-12-31', '2026-01-01'],
+    ['thisMonth', '2024-02-29', '2024-02-01', '2024-02-29', '2024-03-01'],
+    ['lastMonth', '2024-03-15', '2024-02-01', '2024-02-29', '2024-03-01'],
+  ] as const)('%s 在 %s 按本地日历取起止日，排除区间外相邻毫秒', (range, today, start, end, next) => {
+    const first = new Date(start + 'T00:00:00').getTime()
+    const after = new Date(next + 'T00:00:00').getTime()
+    const stats = tagStatsForRange([
+      entryAt('before', first - 1, ['before']),
+      entryAt('start', first, ['first']),
+      entryAt('end', after - 1, ['last']),
+      entryAt('after', after, ['after']),
+      entryAt('plain', first),
+      entryAt('outside', after),
+    ], range, new Date(today + 'T12:00:00').getTime())
+    expect(stats).toEqual({
+      customRange: { start, end },
+      tags: [{ tag: 'first', count: 1 }, { tag: 'last', count: 1 }],
+      untagged: 1,
+    })
+  })
+
+  it.each([
+    ['2026-03-02', '2026-03-07', '2026-03-08', '2026-03-09'],
+    ['2026-10-26', '2026-10-31', '2026-11-01', '2026-11-02'],
+  ])('纽约夏令时切换周（%s 起）以本地午夜分日、分周', (start, saturday, sunday, monday) => {
+    const changeDay = new Date(sunday + 'T00:00:00').getTime()
+    const nextWeek = new Date(monday + 'T00:00:00').getTime()
+    const list = [
+      entryAt('sat', changeDay - 1, ['weekend']),
+      entryAt('sun-start', changeDay, ['weekend']),
+      entryAt('sun-end', nextWeek - 1, ['weekend']),
+      entryAt('mon', nextWeek, ['next']),
+    ]
+    expect(dailyCounts(list, nextWeek, 3)).toEqual([
+      { key: saturday, count: 1 }, { key: sunday, count: 2 }, { key: monday, count: 1 },
+    ])
+    const week = tagStatsForRange(list, 'thisWeek', nextWeek - 1)
+    expect(week.customRange).toEqual({ start, end: sunday })
+    expect(week.tags).toEqual([{ tag: 'weekend', count: 3 }])
+    expect(tagStatsForRange(list, 'thisWeek', nextWeek).tags).toEqual([{ tag: 'next', count: 1 }])
+  })
+})
+
 describe('computeStats', () => {
   it('有历史记录时，即使近两个月均无记录，统计面板也有数据', () => {
     const stats = computeStats([entry('old', 2025, 5, 6)], NOW)
@@ -315,7 +400,7 @@ describe('computeStats', () => {
     expect(s.week.thisWeek).toBe(3)
     expect(s.month).toEqual(monthCompare(list, NOW))
     expect(s.days).toHaveLength(30)
-    expect(s.tags[0]).toEqual({ tag: 'api', count: 2 })
+    expect(s.tagsByRange.all.tags[0]).toEqual({ tag: 'api', count: 2 })
   })
 
   it('0 条记录时没有 NaN / Infinity', () => {
@@ -328,7 +413,7 @@ describe('computeStats', () => {
     })
     expect(s.days).toHaveLength(30)
     expect(s.days.every((d) => d.count === 0)).toBe(true)
-    expect(s.tags).toEqual([])
+    expect(s.tagsByRange.all.tags).toEqual([])
     expect(Number.isNaN(s.week.deltaPct)).toBe(false)
     expect(JSON.stringify(s)).not.toContain('null,')
   })

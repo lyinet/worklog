@@ -20,6 +20,15 @@ function renderSheet(...times: number[]) {
 }
 
 describe('StatsSheet', () => {
+  it('标签统计范围有可访问名称，首次打开只有全部选中', () => {
+    const html = renderSheet(today)
+    const group = html.match(/<div role="group" aria-label="标签统计范围"[^>]*>(.*?)<\/div>/)?.[1]
+    const options = Array.from((group ?? '').matchAll(/<button [^>]*aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g))
+    expect(options.map(([, pressed, label]) => [label, pressed])).toEqual([
+      ['全部', 'true'], ['本周', 'false'], ['本月', 'false'], ['上月', 'false'],
+    ])
+  })
+
   it('无记录日期使用原生 disabled，只有有记录的日期和标签可钻取', () => {
     const buttons = renderSheet(today).match(/<button\b[^>]*>/g) ?? []
     const empty = buttons.filter((button) => button.includes('无记录'))
