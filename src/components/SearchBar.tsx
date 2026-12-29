@@ -195,6 +195,12 @@ export function SearchBar({
   const [deletedPreset, setDeletedPreset] = useState<DeletedFilterPreset | null>(null)
   const pendingUndo = useRef<DeletedFilterPreset | null>(null)
   const hasPresetRow = presets.length > 0 || hasActiveFilter
+  const presetChips = presets.map((preset) => ({
+    preset,
+    active: isPresetActive(preset, filters),
+    conditions: describeSearchConditions(preset.filter) ?? '无筛选条件',
+  }))
+  const activeChip = presetChips.find((chip) => chip.active)
   const savingPreset = hasActiveFilter && presetName !== null
   // 清空条件后结束命名，避免撤销或下次输入关键词时重新弹出并抢走焦点。
   if (!hasActiveFilter && presetName !== null) setPresetName(null)
@@ -464,9 +470,7 @@ export function SearchBar({
                 管理
               </button>
             )}
-            {presets.map((preset) => {
-              const active = isPresetActive(preset, filters)
-              const conditions = describeSearchConditions(preset.filter) ?? '无筛选条件'
+            {presetChips.map(({ preset, active, conditions }) => {
               return (
                 <span key={preset.id} className="inline-flex max-w-full shrink-0 items-center gap-0.5">
                   <button
@@ -530,6 +534,11 @@ export function SearchBar({
               </button>
               <button type="button" onClick={cancelSavingPreset} className={chipClass(false)}>取消</button>
             </span>
+          )}
+          {activeChip && (
+            <p className="mt-1 min-w-0 text-[12px] text-[#7a7a80] [overflow-wrap:anywhere]">
+              {`当前常用筛选：${activeChip.preset.name}（${activeChip.conditions}）`}
+            </p>
           )}
         </div>
       )}
