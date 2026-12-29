@@ -30,6 +30,7 @@ interface CaptureBarProps {
 export function useCaptureDraft(
   { rankedTags, onAdd, inputRef }: CaptureBarProps,
   giveFeedback: () => void,
+  preview?: { insertedId: string | null; setInsertedId: (id: string | null) => void },
 ) {
   const suggest = useTagSuggest({
     mode: 'capture', inputRef, rankedTags,
@@ -44,6 +45,7 @@ export function useCaptureDraft(
 
   function handleDraftChange(next: string) {
     textRef.current = next
+    if (next === '') preview?.setInsertedId(null)
     saveCaptureDraft(next)
   }
 
@@ -51,15 +53,32 @@ export function useCaptureDraft(
     suggest.replaceDraft(appendVoiceText(textRef.current ?? '', clampVoiceText(spoken)))
   }
 
+  function insertSnippet(snippet: Snippet) {
+    if (!canInsertSnippet({ composing: suggest.isComposing() })) return
+    const input = inputRef.current
+    const inserted = insertSnippetAtCursor(
+      suggest.text,
+      input?.selectionStart ?? null,
+      input?.selectionEnd ?? null,
+      snippet.body,
+    )
+    suggest.replaceDraft(inserted.text, inserted.caret)
+    // 空白正文不会插入文字，也不替换最近一次成功插入的记录。
+    if (snippet.body.trim()) preview?.setInsertedId(snippet.id)
+  }
+
   async function submit() {
     const text = textRef.current ?? ''
     const value = text.trim()
     if (pending.current || !value) return
     const input = inputRef.current
+    // 提交时暂时清空预览，只有原草稿回填时才恢复这次插入记录。
+    const insertedId = preview?.insertedId ?? null
     pending.current = true
     setBusy(true)
     textRef.current = null
     suggest.clearDraft()
+    preview?.setInsertedId(null)
     giveFeedback()
     let saved = false
     try {
@@ -78,12 +97,13 @@ export function useCaptureDraft(
         textRef.current = ''
       } else if (sameInput) {
         suggest.replaceDraft(text)
+        preview?.setInsertedId(insertedId)
       }
     }
     if (sameInput) input?.focus()
   }
 
-  return { suggest, busy, submit, appendVoice }
+  return { suggest, busy, submit, appendVoice, insertSnippet }
 }
 
 /**
@@ -92,18 +112,15 @@ export function useCaptureDraft(
  */
 export function CaptureBar(props: CaptureBarProps) {
   const { snippets = [], inputRef } = props
-  const { suggest, busy, submit, appendVoice } = useCaptureDraft(props, giveFeedback)
-  const { text, tags, inputProps, listProps, onBlur, isComposing, replaceDraft } = suggest
+  const [insertedSnippetId, setInsertedSnippetId] = useState<string | null>(null)
+  const { suggest, busy, submit, appendVoice, insertSnippet } = useCaptureDraft(props, giveFeedback, {
+    insertedId: insertedSnippetId, setInsertedId: setInsertedSnippetId,
+  })
+  const { text, tags, inputProps, listProps, onBlur, isComposing } = suggest
   const [flash, setFlash] = useState(0)
   const [focusedSnippetId, setFocusedSnippetId] = useState<string | null>(null)
-  const [insertedSnippetId, setInsertedSnippetId] = useState<string | null>(null)
   const inputEmpty = text === ''
   const previewLine = snippetPreviewLine(snippets, focusedSnippetId, insertedSnippetId, inputEmpty)
-
-  // 提交后清空或手动删空时，忘掉最近插入的片段，避免再次输入时重现。
-  useEffect(() => {
-    if (inputEmpty && insertedSnippetId !== null) setInsertedSnippetId(null)
-  }, [inputEmpty, insertedSnippetId])
 
   // 语音：录音态 / 状态文案 / 当前平台是否支持。
   const [voiceState, setVoiceState] = useState<{
@@ -161,19 +178,6 @@ export function CaptureBar(props: CaptureBarProps) {
 
   function dismissVoiceError() {
     setVoiceState({ status: 'idle', message: '' })
-  }
-
-  function insertSnippet(snippet: Snippet) {
-    if (!canInsertSnippet({ composing: isComposing() })) return
-    const input = inputRef.current
-    const inserted = insertSnippetAtCursor(
-      text,
-      input?.selectionStart ?? null,
-      input?.selectionEnd ?? null,
-      snippet.body,
-    )
-    replaceDraft(inserted.text, inserted.caret)
-    setInsertedSnippetId(snippet.id)
   }
 
   /** 一次极轻的反馈：边框闪一下 + 轻微缩放，180ms 内结束，不堆 toast。 */
