@@ -19,6 +19,7 @@ export async function saveNotificationEntry(
   store: EntryStore,
   text: string,
   source: NotificationEntrySource,
+  onInserted?: () => void,
 ): Promise<Entry | null> {
   if (!isPendingCapture({ ...source, text })) throw new Error('通知记录格式错误')
   if (!text.trim()) return null
@@ -26,6 +27,7 @@ export async function saveNotificationEntry(
   if (existing) return existing
   const entry = { ...createEntry({ text, createdAt: source.createdAt }), id: source.id }
   await store.put(entry)
+  onInserted?.()
   return entry
 }
 

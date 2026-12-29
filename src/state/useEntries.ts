@@ -304,6 +304,7 @@ export function useEntries(store: EntryStore): UseEntries {
         publish({ ...current, entries: sortNewestFirst([entry, ...current.entries]) })
         try {
           await store.put(entry)
+          if (mounted.current) setError(null)
           return entry
         } catch (cause) {
           publish(current)
@@ -319,7 +320,9 @@ export function useEntries(store: EntryStore): UseEntries {
       if (source) {
         try {
           return await writer.run(async () => {
-            const entry = await saveNotificationEntry(store, text, source)
+            const entry = await saveNotificationEntry(store, text, source, () => {
+              if (mounted.current) setError(null)
+            })
             if (entry && !state.current.entries.some((current) => current.id === entry.id)
               && entry.deleteAfter === undefined) {
               publish({ ...state.current, entries: sortNewestFirst([entry, ...state.current.entries]) })

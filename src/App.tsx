@@ -346,7 +346,7 @@ export default function App() {
 
   async function handleDuplicate(id: string) {
     const copy = await duplicate(id)
-    if (copy) setDuplicateId(copy.id)
+    setDuplicateId(copy?.id ?? null)
   }
 
   useEffect(() => {
