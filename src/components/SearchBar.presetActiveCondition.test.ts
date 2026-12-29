@@ -182,7 +182,7 @@ describe('当前常用筛选的条件说明', () => {
     expect(groupStart).toBeGreaterThanOrEqual(0)
     // 第一个 div 结束标签关闭横向标签行，第二个关闭常用筛选分组。
     const [, afterChips = ''] = html.slice(groupStart).split('</div>', 2)
-    const input = afterChips.indexOf('aria-label="常用筛选名称"')
+    const input = afterChips.indexOf('aria-label="常用筛选名称（关键词 &quot;花园&quot;）"')
     expect(input).toBeGreaterThanOrEqual(0)
     expect(afterChips.indexOf('当前常用筛选：')).toBeGreaterThan(input)
     expect(afterChips.endsWith('</p>')).toBe(true)

@@ -96,7 +96,7 @@ describe('搜索栏保存和取消命名时的条件提示', () => {
       view => view.change(nameInput, '湖畔'),
       click('保存'),
       view => {
-        expect(view.messages).toContain('名称已存在')
+        expect(view.messages).toEqual(['名称已存在（关键词 "薄雾" · 仅看置顶）'])
         expect(view.value(nameInput)).toBe('湖畔')
         expect(view.names).toEqual(['湖畔'])
         expectChip(view, '湖畔', '关键词 "水面"', false)
@@ -113,7 +113,7 @@ describe('搜索栏保存和取消命名时的条件提示', () => {
       view => view.change(nameInput, '林荫'),
       click('保存'),
       view => {
-        expect(view.messages).toContain('筛选已保存')
+        expect(view.messages).toEqual(['筛选已保存（#松树）'])
         expect(view.value(nameInput)).toBe('林荫')
         expect(view.names).toEqual(['林间'])
         expectChip(view, '林间', '#松树')

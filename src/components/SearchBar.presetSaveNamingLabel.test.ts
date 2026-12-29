@@ -199,7 +199,7 @@ describe('搜索栏保存常用筛选时的按钮名称', () => {
     app.open(
       beginNaming, click('保存'),
       view => {
-        expect(view.messages).toContain('请输入名称')
+        expect(view.messages).toEqual(['请输入名称（关键词 "晨光"）'])
         expectNamingButtons(view, morningConditions)
         view.change('搜索记录或标签', '湖畔')
       },

@@ -7,7 +7,7 @@ import { useFilterPresets, type UseFilterPresets } from '../state/useFilterPrese
 import { FilterPresetManagerSheet } from './FilterPresetManagerSheet'
 import { SearchBar } from './SearchBar'
 
-const actionNames = new Set(['取消', '保存', '更新', '撤销'])
+const actionNames = new Set(['取消', '保存', '更新', '撤销', '保存当前筛选'])
 
 export function addButtonAlias(buttons: Map<string, JSX.Element>, button: JSX.Element) {
   const { children, 'aria-label': label } = button.props
@@ -38,7 +38,12 @@ export function controls(view: JSX.Element, filters: SearchFilters) {
       if (!isValidElement<{ children?: ReactNode; role?: string; 'aria-label'?: string }>(node)) return
       const { children, role, 'aria-label': label } = node.props
       if ((role === 'status' || role === 'alert') && typeof children === 'string') messages.push(children)
-      if (node.type === 'input' && label) inputs.set(label, node)
+      if (node.type === 'input' && label) {
+        inputs.set(label, node)
+        if (label.startsWith('常用筛选名称（') && !inputs.has('常用筛选名称')) {
+          inputs.set('常用筛选名称', node)
+        }
+      }
       if (node.type === 'button') {
         const name = label ?? children
         if (typeof name === 'string') buttons.set(name, node)

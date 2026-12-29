@@ -173,7 +173,7 @@ describe('搜索栏撤销机会的保留与清除', () => {
         view.click('保存')
       },
       view => {
-        expect(view.messages).toEqual(['保存失败', deletedMessage(plan)])
+        expect(view.messages).toEqual(['保存失败（关键词 "总结" · 本周）', deletedMessage(plan)])
         expect(view.value('常用筛选名称')).toBe('每周总结')
         expect(app.data.raw).toBe('[]')
         view.click('保存')
@@ -197,7 +197,7 @@ describe('搜索栏撤销机会的保留与清除', () => {
       click('保存当前筛选'),
       click('保存'),
       view => {
-        expect(view.messages).toEqual(['请输入名称', deletedMessage(plan)])
+        expect(view.messages).toEqual(['请输入名称（关键词 "总结" · 本周）', deletedMessage(plan)])
         view.click('取消')
       },
       view => {
@@ -227,14 +227,14 @@ describe('搜索栏撤销机会的保留与清除', () => {
       view => view.change('常用筛选名称', '复盘'),
       click('保存'),
       view => {
-        expect(view.messages).toEqual(['名称已存在', deletedMessage(plan)])
+        expect(view.messages).toEqual(['名称已存在（关键词 "入库" · 无标签）', deletedMessage(plan)])
         view.click('复盘')
       },
       view => {
         expect(view.filters).toEqual(review.filter)
         expect(view.buttons.has('撤销')).toBe(false)
         expect(view.value('常用筛选名称')).toBe('复盘')
-        expect(view.messages).toEqual(['名称已存在'])
+        expect(view.messages).toEqual(['名称已存在（关键词 "总结" · 本周）'])
         view.click('取消')
       },
       view => expect(view.messages).toEqual([]),

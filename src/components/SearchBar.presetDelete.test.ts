@@ -195,7 +195,7 @@ describe('搜索栏删除常用筛选', () => {
       view => view.change('常用筛选名称', '每周总结'),
       click('保存'),
       view => {
-        expect(view.feedback).toBe('保存失败')
+        expect(view.feedback).toBe('保存失败（关键词 "总结"）')
         expect(view.value('常用筛选名称')).toBe('每周总结')
         expect(app.data.raw).toBe('[]')
         view.click('保存')
@@ -223,7 +223,7 @@ describe('搜索栏删除常用筛选', () => {
         view.click('保存')
       },
       view => {
-        expect(view.feedback).toBe('请输入名称')
+        expect(view.feedback).toBe('请输入名称（关键词 "总结"）')
         view.click('取消')
       },
       view => {
@@ -242,7 +242,7 @@ describe('搜索栏删除常用筛选', () => {
       view => view.change('常用筛选名称', '计划'),
       click('保存'),
       view => {
-        expect(view.feedback).toBe('名称已存在')
+        expect(view.feedback).toBe('名称已存在（关键词 "总结"）')
         remove(view)
       },
       view => {
@@ -266,7 +266,7 @@ describe('搜索栏删除常用筛选', () => {
       click('保存当前筛选'),
       click('保存'),
       view => {
-        expect(view.feedback).toBe('请输入名称')
+        expect(view.feedback).toBe('请输入名称（关键词 "总结"）')
         view.click('清空全部筛选')
       },
       view => {

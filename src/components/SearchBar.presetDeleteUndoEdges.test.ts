@@ -11,6 +11,7 @@ const current = normalizeFilterPreset({
 }).filter
 const name = '常用筛选名称'
 const deleted = '已删除筛选：计划（关键词 "安排"）'
+const currentConditions = '关键词 "整理" · 排除：完成 · 仅看置顶'
 const removePlan = click('删除常用筛选：计划（关键词 "安排"）')
 const removeReview = click('删除常用筛选：复盘（关键词 "总结"）')
 const begin = click('保存当前筛选')
@@ -39,7 +40,7 @@ describe('撤销删除期间编辑常用筛选名称', () => {
       },
       click('保存'),
       view => {
-        expect(view.messages).toEqual(['请输入名称', deleted])
+        expect(view.messages).toEqual([`请输入名称（${currentConditions}）`, deleted])
         const event = view.keyDown(name, 'Escape')
         expect(event.preventDefault).toHaveBeenCalledOnce()
         expect(event.stopPropagation).toHaveBeenCalledOnce()
@@ -76,7 +77,7 @@ describe('撤销删除期间编辑常用筛选名称', () => {
     expect(JSON.parse(app.data.raw)).toEqual([review, long])
     expect(html).toMatch(/aria-label="常用筛选"><div class="[^"]*overflow-x-auto[^"]*"><span[^>]*>常用筛选/)
     expect(html).toMatch(/<button[^>]*\[overflow-wrap:anywhere\][^>]*>W{24}<\/button>/)
-    expect(html).toMatch(/<\/button><\/span><\/div><span class="[^"]*w-full min-w-0[^"]*"><input[^>]*aria-label="常用筛选名称"/)
+    expect(html).toMatch(/<\/button><\/span><\/div><span class="[^"]*w-full min-w-0[^"]*"><input[^>]*aria-label="常用筛选名称（[^\"]+）"/)
   })
 
   it('重名后改名清除校验，写入失败保留草稿和撤销，回车重试成功清除两者', () => {
@@ -86,7 +87,7 @@ describe('撤销删除期间编辑常用筛选名称', () => {
       view => view.change(name, '复盘'),
       click('保存'),
       view => {
-        expect(view.messages).toEqual(['名称已存在', deleted])
+        expect(view.messages).toEqual([`名称已存在（${currentConditions}）`, deleted])
         view.change(name, '待办')
       },
       view => {
@@ -95,7 +96,7 @@ describe('撤销删除期间编辑常用筛选名称', () => {
         view.keyDown(name, 'Enter')
       },
       view => {
-        expect(view.messages).toEqual(['保存失败', deleted])
+        expect(view.messages).toEqual([`保存失败（${currentConditions}）`, deleted])
         expect(view.value(name)).toBe('待办')
         expect(JSON.parse(app.data.raw)).toEqual([review])
         view.keyDown(name, 'Enter')
@@ -117,7 +118,7 @@ describe('撤销删除期间编辑常用筛选名称', () => {
       view => view.change(name, '复盘'),
       click('保存'),
       view => {
-        expect(view.messages).toEqual(['名称已存在', deleted])
+        expect(view.messages).toEqual([`名称已存在（${currentConditions}）`, deleted])
         view.click('清空全部筛选')
       },
       view => {
@@ -179,7 +180,7 @@ describe('删除和恢复反馈与名称校验互不覆盖', () => {
         removeReview(view)
       },
       view => {
-        expect(view.messages).toEqual(['名称已存在', '删除失败：复盘（关键词 "总结"）', deleted])
+        expect(view.messages).toEqual([`名称已存在（${currentConditions}）`, '删除失败：复盘（关键词 "总结"）', deleted])
         expect(view.buttons.has('撤销')).toBe(true)
         expect(JSON.parse(app.data.raw)).toEqual([review])
         removeReview(view)
@@ -202,7 +203,7 @@ describe('删除和恢复反馈与名称校验互不覆盖', () => {
         removeReview(view)
       },
       view => {
-        expect(view.messages).toEqual(['请输入名称', '删除失败：复盘（关键词 "总结"）', deleted])
+        expect(view.messages).toEqual([`请输入名称（${currentConditions}）`, '删除失败：复盘（关键词 "总结"）', deleted])
         view.change(name, '待办')
       },
       view => {
@@ -262,7 +263,7 @@ describe('删除和恢复反馈与名称校验互不覆盖', () => {
         undo(view)
       },
       view => {
-        expect(view.messages).toEqual(['请输入名称', deleted, '恢复失败'])
+        expect(view.messages).toEqual([`请输入名称（${currentConditions}）`, deleted, '恢复失败'])
         expect(view.value(name)).toBe('')
         expect(app.data.raw).toBe('[]')
         view.click('取消')
@@ -288,7 +289,7 @@ describe('删除和恢复反馈与名称校验互不覆盖', () => {
       view => view.change(name, '另一份'),
       click('保存'),
       view => {
-        expect(view.messages).toEqual(['筛选已保存', deleted])
+        expect(view.messages).toEqual(['筛选已保存（关键词 "总结"）', deleted])
         view.change('搜索记录或标签', '周总结')
       },
       view => {
@@ -357,7 +358,7 @@ describe('管理面板与搜索栏各自的撤销', () => {
       view => view.change(name, '复盘'),
       click('保存'),
       view => {
-        expect(view.messages).toEqual(['名称已存在', deleted])
+        expect(view.messages).toEqual([`名称已存在（${currentConditions}）`, deleted])
         manage(view)
       },
       view => {

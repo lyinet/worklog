@@ -502,6 +502,7 @@ export function SearchBar({
                 type="button"
                 disabled={invalidCustomRange}
                 onClick={beginSavingPreset}
+                aria-label={`保存当前筛选（${namingConditions}）`}
                 className={`${chipClass(false)} disabled:opacity-40`}
               >
                 保存当前筛选
@@ -522,7 +523,7 @@ export function SearchBar({
                   handlePresetNameKeyDown(event, cancelSavingPreset)
                   if (event.key === 'Enter') savePreset()
                 }}
-                aria-label="常用筛选名称"
+                aria-label={`常用筛选名称（${namingConditions}）`}
                 placeholder="筛选名称"
                 autoFocus
                 className="min-w-0 flex-1 rounded-lg border border-[#3a3a40] bg-[#131315] px-2 py-1 text-[12px] text-[#ededed] outline-none focus:border-[#7ee2a8]"
@@ -554,7 +555,9 @@ export function SearchBar({
         </div>
       )}
       {!presetManagerOpen && saveMessage && (
-        <p role="status" className="mt-1 text-[12px] text-[#e8b4b4]">{saveMessage}</p>
+        <p role="status" className="mt-1 min-w-0 text-[12px] text-[#e8b4b4] [overflow-wrap:anywhere]">
+          {`${saveMessage}（${namingConditions}）`}
+        </p>
       )}
       {!presetManagerOpen && failedDelete && (
         <p role="status" className="mt-1 min-w-0 text-[12px] text-[#e8b4b4] [overflow-wrap:anywhere]">
