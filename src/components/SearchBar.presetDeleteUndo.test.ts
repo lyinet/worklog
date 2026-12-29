@@ -21,6 +21,8 @@ const added = normalizeFilterPreset({ id: 'd', name: '草稿', filter: { query: 
 const remove = (preset: FilterPreset) =>
   click(`删除常用筛选：${preset.name}（${describeSearchConditions(preset.filter) ?? '无筛选条件'}）`)
 const undo = click('撤销')
+const deletedMessage = (preset: FilterPreset) =>
+  `已删除筛选：${preset.name}（${describeSearchConditions(preset.filter) ?? '无筛选条件'}）`
 
 describe('搜索栏撤销删除常用筛选', () => {
   it('首位、中间和末位都按原位置恢复完整筛选，成功后撤销入口消失', () => {
@@ -30,7 +32,7 @@ describe('搜索栏撤销删除常用筛选', () => {
       app.open(
         remove(preset),
         view => {
-          expect(view.messages).toEqual(['已删除筛选：' + preset.name])
+          expect(view.messages).toEqual([deletedMessage(preset)])
           expect(JSON.parse(app.data.raw)).toEqual(initial.filter(item => item !== preset))
           undo(view)
         },
@@ -57,7 +59,7 @@ describe('搜索栏撤销删除常用筛选', () => {
       },
       view => {
         expect(view.names).toEqual(['归档', '计划'])
-        expect(view.messages).toEqual(['已删除筛选：阶段复盘'])
+        expect(view.messages).toEqual([deletedMessage(latest)])
         app.data.raw = serializeFilterPresets([renamed, added, archive])
         undo(view)
       },
@@ -86,7 +88,7 @@ describe('搜索栏撤销删除常用筛选', () => {
       remove(plan),
       view => {
         expect(view.hasRow).toBe(false)
-        expect(view.messages).toEqual(['已删除筛选：计划'])
+        expect(view.messages).toEqual([deletedMessage(plan)])
         expect(app.data.raw).toBe('[]')
         undo(view)
       },
@@ -103,7 +105,7 @@ describe('搜索栏撤销删除常用筛选', () => {
   it('长名称提示允许任意位置换行，撤销按钮不收缩', () => {
     const long = { ...plan, name: 'W'.repeat(24) }
     const html = session([long]).open(remove(long))
-    expect(html).toContain('已删除筛选：' + long.name)
+    expect(html.replaceAll('&quot;', '"')).toContain(deletedMessage(long))
     expect(html).toMatch(/<p role="status" class="[^"]*min-w-0[^"]*\[overflow-wrap:anywhere\][^"]*">已删除筛选/)
     expect(html).toMatch(/<button[^>]*class="[^"]*shrink-0[^"]*">撤销<\/button>/)
   })
@@ -143,7 +145,7 @@ describe('搜索栏撤销机会的保留与清除', () => {
         firstUndo()
       },
       view => {
-        expect(view.messages).toEqual(['已删除筛选：复盘'])
+        expect(view.messages).toEqual([deletedMessage(review)])
         firstUndo()
         expect(app.onRestore).not.toHaveBeenCalled()
         undo(view)
@@ -171,7 +173,7 @@ describe('搜索栏撤销机会的保留与清除', () => {
         view.click('保存')
       },
       view => {
-        expect(view.messages).toEqual(['保存失败', '已删除筛选：计划'])
+        expect(view.messages).toEqual(['保存失败', deletedMessage(plan)])
         expect(view.value('常用筛选名称')).toBe('每周总结')
         expect(app.data.raw).toBe('[]')
         view.click('保存')
@@ -195,18 +197,18 @@ describe('搜索栏撤销机会的保留与清除', () => {
       click('保存当前筛选'),
       click('保存'),
       view => {
-        expect(view.messages).toEqual(['请输入名称', '已删除筛选：计划'])
+        expect(view.messages).toEqual(['请输入名称', deletedMessage(plan)])
         view.click('取消')
       },
       view => {
-        expect(view.messages).toEqual(['已删除筛选：计划'])
+        expect(view.messages).toEqual([deletedMessage(plan)])
         view.click('保存当前筛选')
       },
       click('保存'),
       click('清空全部筛选'),
       view => {
         expect(view.hasRow).toBe(false)
-        expect(view.messages).toEqual(['已删除筛选：计划'])
+        expect(view.messages).toEqual([deletedMessage(plan)])
         undo(view)
       },
       view => {
@@ -225,7 +227,7 @@ describe('搜索栏撤销机会的保留与清除', () => {
       view => view.change('常用筛选名称', '复盘'),
       click('保存'),
       view => {
-        expect(view.messages).toEqual(['名称已存在', '已删除筛选：计划'])
+        expect(view.messages).toEqual(['名称已存在', deletedMessage(plan)])
         view.click('复盘')
       },
       view => {
@@ -249,7 +251,7 @@ describe('搜索栏撤销机会的保留与清除', () => {
         undo(view)
       },
       view => {
-        expect(view.messages).toEqual(['已删除筛选：计划', '恢复失败'])
+        expect(view.messages).toEqual([deletedMessage(plan), '恢复失败'])
         view.click('复盘')
         undo(view)
       },
@@ -292,7 +294,7 @@ describe('搜索栏撤销失败后重试', () => {
       },
       view => {
         expect(view.names).toEqual([conflict.name, '复盘'])
-        expect(view.messages).toEqual(['已删除筛选：计划', '已有相同筛选，无法恢复'])
+        expect(view.messages).toEqual([deletedMessage(plan), '已有相同筛选，无法恢复'])
         expect(app.data.raw).toBe(latest)
         expect(app.setItem).toHaveBeenCalledOnce()
         app.data.raw = serializeFilterPresets([review])
@@ -322,7 +324,7 @@ describe('搜索栏撤销失败后重试', () => {
       },
       view => {
         expect(view.names).toEqual(full.map(item => item.name))
-        expect(view.messages).toEqual(['已删除筛选：计划', '最多保存 20 个常用筛选，无法恢复'])
+        expect(view.messages).toEqual([deletedMessage(plan), '最多保存 20 个常用筛选，无法恢复'])
         expect(app.data.raw).toBe(latest)
         expect(app.setItem).toHaveBeenCalledOnce()
         app.data.raw = serializeFilterPresets(full.slice(1))
@@ -352,7 +354,7 @@ describe('搜索栏撤销失败后重试', () => {
       },
       view => {
         expect(view.hasRow).toBe(false)
-        expect(view.messages).toEqual(['已删除筛选：计划', '恢复失败'])
+        expect(view.messages).toEqual([deletedMessage(plan), '恢复失败'])
         expect(app.data.raw).toBe(raw)
         expect(app.setItem).toHaveBeenCalledTimes(fault === '写入失败' ? 2 : 1)
         app.data.raw = serializeFilterPresets([added])

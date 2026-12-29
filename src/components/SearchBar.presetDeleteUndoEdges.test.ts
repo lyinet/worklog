@@ -10,7 +10,7 @@ const current = normalizeFilterPreset({
   id: 'd', name: '待办', filter: { query: '整理', tag: null, excludeQuery: '完成', pinnedOnly: true },
 }).filter
 const name = '常用筛选名称'
-const deleted = '已删除筛选：计划'
+const deleted = '已删除筛选：计划（关键词 "安排"）'
 const removePlan = click('删除常用筛选：计划（关键词 "安排"）')
 const removeReview = click('删除常用筛选：复盘（关键词 "总结"）')
 const begin = click('保存当前筛选')
@@ -62,7 +62,7 @@ describe('撤销删除期间编辑常用筛选名称', () => {
       view => view.change(name, '未完成'),
       removeReview,
       view => {
-        expect(view.messages).toEqual(['已删除筛选：复盘'])
+        expect(view.messages).toEqual(['已删除筛选：复盘（关键词 "总结"）'])
         expect(view.value(name)).toBe('未完成')
         undo(view)
       },
@@ -185,7 +185,7 @@ describe('删除和恢复反馈与名称校验互不覆盖', () => {
         removeReview(view)
       },
       view => {
-        expect(view.messages).toEqual(['已删除筛选：复盘'])
+        expect(view.messages).toEqual(['已删除筛选：复盘（关键词 "总结"）'])
         expect(view.value(name)).toBe('复盘')
         expect(view.names).toEqual([])
       },

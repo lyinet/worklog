@@ -553,7 +553,7 @@ export function SearchBar({
       {undoTarget && onRestorePreset && (
         <div className="mt-2 flex min-w-0 items-center gap-2 rounded-xl bg-[#14201a] px-3 text-[#7ee2a8]">
           <p role="status" className="min-w-0 flex-1 py-1 text-[13px] [overflow-wrap:anywhere]">
-            {`已删除筛选：${undoTarget.preset.name}`}
+            {`已删除筛选：${undoTarget.preset.name}（${describeSearchConditions(undoTarget.preset.filter) ?? '无筛选条件'}）`}
           </p>
           <button
             type="button"

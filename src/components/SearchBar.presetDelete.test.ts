@@ -26,7 +26,7 @@ describe('搜索栏删除常用筛选', () => {
       view => {
         expect(view.names).toEqual(['归档', '草稿', '阶段复盘'])
         expect(view.filters).toEqual(EMPTY_FILTERS)
-        expect(view.messages).toEqual(['已删除筛选：计划'])
+        expect(view.messages).toEqual(['已删除筛选：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）'])
         view.click('阶段复盘')
       },
       view => expect(view.filters).toEqual(changed.filter),
@@ -81,7 +81,7 @@ describe('搜索栏删除常用筛选', () => {
       },
       view => {
         expect(view.names).toEqual(['复盘'])
-        expect(view.messages).toEqual(['已删除筛选：计划'])
+        expect(view.messages).toEqual(['已删除筛选：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）'])
       },
     )
     expect(app.data.raw).toBe(serializeFilterPresets([review]))
@@ -96,13 +96,16 @@ describe('搜索栏删除常用筛选', () => {
         removeReview(view)
       },
       view => {
-        expect(view.messages).toEqual(['删除失败：复盘', '已删除筛选：计划'])
+        expect(view.messages).toEqual([
+          '删除失败：复盘',
+          '已删除筛选：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）',
+        ])
         expect(view.buttons.has('撤销')).toBe(true)
         expect(app.data.raw).toBe(serializeFilterPresets([review]))
         removeReview(view)
       },
       view => {
-        expect(view.messages).toEqual(['已删除筛选：复盘'])
+        expect(view.messages).toEqual(['已删除筛选：复盘（关键词 "总结"）'])
         expect(app.data.raw).toBe('[]')
         view.click('撤销')
       },
@@ -123,7 +126,10 @@ describe('搜索栏删除常用筛选', () => {
         removeReview(view)
       },
       view => {
-        expect(view.messages).toEqual(['删除失败：复盘', '已删除筛选：计划'])
+        expect(view.messages).toEqual([
+          '删除失败：复盘',
+          '已删除筛选：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）',
+        ])
         expect(app.setItem).toHaveBeenCalledOnce()
         view.click('撤销')
       },
@@ -147,7 +153,7 @@ describe('搜索栏删除常用筛选', () => {
       },
       view => {
         expect(view.hasRow).toBe(false)
-        expect(view.messages).toEqual(['已删除筛选：计划'])
+        expect(view.messages).toEqual(['已删除筛选：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）'])
         expect(app.setItem).toHaveBeenCalledOnce()
         expect(app.data.raw).toBe('[]')
         view.click('撤销')
@@ -175,7 +181,7 @@ describe('搜索栏删除常用筛选', () => {
         expect(view.value('排除')).toBe('完成')
         expect(view.filters).toEqual(target.filter)
         expect(view.buttons.has('保存当前筛选')).toBe(true)
-        expect(view.messages).toEqual(['已删除筛选：计划'])
+        expect(view.messages).toEqual(['已删除筛选：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）'])
       },
     )
     expect(app.data.raw).toBe('[]')
@@ -240,7 +246,7 @@ describe('搜索栏删除常用筛选', () => {
         remove(view)
       },
       view => {
-        expect(view.messages).toEqual(['已删除筛选：计划'])
+        expect(view.messages).toEqual(['已删除筛选：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）'])
         expect(view.names).toEqual([])
         expect(view.value('常用筛选名称')).toBe('计划')
         expect(view.filters).toEqual(review.filter)
