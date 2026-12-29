@@ -57,6 +57,8 @@ export interface UseEntries {
   dayNotes: readonly DayNote[]
   dayNotesUnsaved: boolean
   saveDayNote: ReturnType<typeof useDayNotes>['actions']['save']
+  clearDayNote: ReturnType<typeof useDayNotes>['actions']['clear']
+  undoClearDayNote: ReturnType<typeof useDayNotes>['actions']['undoClear']
   readDayNoteCopySource: ReturnType<typeof useDayNotes>['actions']['readCopySource']
   copyDayNote: ReturnType<typeof useDayNotes>['actions']['copy']
   status: LoadStatus
@@ -516,6 +518,8 @@ export function useEntries(store: EntryStore): UseEntries {
       dayNotes,
       dayNotesUnsaved,
       saveDayNote: noteActions.save,
+      clearDayNote: noteActions.clear,
+      undoClearDayNote: noteActions.undoClear,
       readDayNoteCopySource: noteActions.readCopySource,
       copyDayNote: noteActions.copy,
       status,

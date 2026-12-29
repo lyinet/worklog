@@ -37,6 +37,8 @@ function sheetProps(dayNotes = notes) {
   return {
     dayNotes, groups, dayNotesUnsaved: false,
     onSaveDayNote: vi.fn<DayNotesListOptions['onSaveDayNote']>(() => null),
+    onClearDayNote: vi.fn<DayNotesListOptions['onClearDayNote']>(() => null),
+    onUndoClearDayNote: vi.fn<DayNotesListOptions['onUndoClearDayNote']>(() => null),
     readDayNoteCopySource: vi.fn<DayNotesListOptions['readDayNoteCopySource']>(),
     onCopyDayNote: vi.fn<DayNotesListOptions['onCopyDayNote']>(() => null),
     onDownload: vi.fn<DayNotesListOptions['onDownload']>(),
@@ -102,6 +104,8 @@ function setupSession(dayNotes = notes) {
     props.dayNotes = session.notes
     props.dayNotesUnsaved = session.unsaved
     props.onSaveDayNote.mockImplementation(session.actions.save)
+    props.onClearDayNote.mockImplementation(session.actions.clear)
+    props.onUndoClearDayNote.mockImplementation(session.actions.undoClear)
     props.readDayNoteCopySource.mockImplementation(session.actions.readCopySource)
     props.onCopyDayNote.mockImplementation(session.actions.copy)
     return props
@@ -2471,7 +2475,7 @@ describe('总览行内编辑', () => {
   it.each(['', ' \n\t　'])('保存空白 %j 删除所选日期，其余行不变', value => {
     const { props, render } = setupSession()
     const html = render(editDay(today), changeDraft(value), save)
-    expect(props.onSaveDayNote).toHaveBeenCalledExactlyOnceWith(today, value)
+    expect(props.onClearDayNote).toHaveBeenCalledExactlyOnceWith(today)
     expect(loadDayNotes().some(note => note.day === today)).toBe(false)
     expect(rowDays(html)).toEqual(newest.slice(1))
     expect(html).not.toContain('<textarea')
@@ -2480,10 +2484,12 @@ describe('总览行内编辑', () => {
   it('只有备注的日期可直接清除，删掉最后一条时即使有查询也显示无备注', () => {
     const { props, render } = setupSession([{ day: noteOnly, text: '计划', updatedAt: now }])
     const html = render(search('计划'), editDay(noteOnly), changeDraft('未保存'), clear)
-    expect(props.onSaveDayNote).toHaveBeenCalledExactlyOnceWith(noteOnly, '')
+    expect(props.onClearDayNote).toHaveBeenCalledExactlyOnceWith(noteOnly)
     expect(loadDayNotes()).toEqual([])
     expect(html).toContain('还没有每日备注')
-    expect(html).not.toMatch(/没有匹配的备注|2026-12-25|<textarea/)
+    expect(html).toContain('已清除 2026-12-25 的备注')
+    expect(rows(html)).toHaveLength(0)
+    expect(html).not.toMatch(/没有匹配的备注|<textarea/)
     expect(props.onJumpToDay).not.toHaveBeenCalled()
   })
 
@@ -2569,5 +2575,313 @@ describe('总览行内编辑', () => {
     expect(panel).toContain('还没有每日备注')
     expect(panel).toContain('每日备注写入失败，改动仅在本次会话有效。')
     expect(panel).not.toContain('计划')
+  })
+})
+
+describe('总览撤销清除每日备注', () => {
+  const source = { day: today, text: '校对\r\n\r\n终稿\n签收', updatedAt: 10 }
+  const other = { day: noteOnly, text: '校对封面', updatedAt: 20 }
+  const undo: Step = list => list.clearNotice!.undo!()
+  const conflict = '这一天已有备注，无法撤销'
+  const warning = '每日备注写入失败，改动仅在本次会话有效。'
+
+  it.each([
+    { label: '点击清除', draft: '没保存的改稿', button: '清除' },
+    { label: '保存空内容', draft: '', button: '保存' },
+    { label: '保存全空白', draft: ' \r\n\t　', button: '保存' },
+  ])('$label 后可撤销最后一条，恢复已存原文、换行和时间', ({ draft, button }) => {
+    const { useSession, props, setItem } = setupSession([source])
+    const html = renderControls(useSession,
+      controls => controls.click('编辑 2026-12-28 的备注'),
+      controls => controls.change('2026-12-28 的备注', draft),
+      controls => controls.click(button),
+      controls => {
+        expect(loadDayNotes()).toEqual([])
+        expect(props.dayNotes).toEqual([])
+        controls.click('撤销')
+      },
+    )
+    expect(props.onUndoClearDayNote).toHaveBeenCalledExactlyOnceWith(source)
+    expect(setItem).toHaveBeenCalledTimes(2)
+    expect(loadDayNotes()).toEqual([source])
+    expect(props.dayNotes).toEqual([source])
+    expect(rowDays(html)).toEqual([today])
+    expect(html).not.toMatch(/已清除|撤销|没保存的改稿|还没有每日备注|<textarea/)
+  })
+
+  it.each(['取消', '保存'])('非空草稿点「%s」不产生清除提示', button => {
+    const { useSession, props } = setupSession([source])
+    const html = renderControls(useSession,
+      controls => controls.click('编辑 2026-12-28 的备注'),
+      controls => controls.change('2026-12-28 的备注', '复核'),
+      controls => controls.click(button),
+    )
+    expect(props.onClearDayNote).not.toHaveBeenCalled()
+    expect(html).not.toMatch(/已清除|撤销|<textarea/)
+    expect(loadDayNotes()[0]?.text).toBe(button === '保存' ? '复核' : source.text)
+  })
+
+  it('清除取另一页最新的来源版本，撤销时也保留另一页刚修改的其他日期', () => {
+    const { render, writeFromAnotherTab } = setupSession([source, other])
+    const latest = { ...source, text: '修订\r\n排版', updatedAt: 11 }
+    const updated = { ...other, text: '校对目录', updatedAt: 21 }
+    const html = render(editDay(today), changeDraft('本页草稿'),
+      () => writeFromAnotherTab([latest, other]), clear, () => {
+        expect(loadDayNotes()).toEqual([other])
+        writeFromAnotherTab([updated])
+      }, undo)
+    expect(loadDayNotes()).toEqual([updated, latest])
+    expect(html).toContain('修订 排版')
+    expect(html).toContain(updated.text)
+    expect(html).not.toContain('本页草稿')
+  })
+
+  it('编辑期间另一页已删除该日，清除只刷新列表，不从旧行生成撤销', () => {
+    const { render, writeFromAnotherTab, setItem } = setupSession([source, other])
+    const html = render(editDay(today), () => writeFromAnotherTab([other]), clear)
+    expect(rowDays(html)).toEqual([other.day])
+    expect(setItem).not.toHaveBeenCalled()
+    expect(html).not.toMatch(/已清除|撤销|<textarea/)
+  })
+
+  it('第二次清除替换第一次，旧按钮和重复点击都不会再写入', () => {
+    const { useSession, props, setItem } = setupSession([source, other])
+    let firstUndo: () => void
+    const html = renderControls(useSession,
+      controls => controls.click('编辑 2026-12-28 的备注'),
+      controls => controls.click('清除'),
+      controls => {
+        firstUndo = () => controls.click('撤销')
+        controls.click('编辑 2026-12-25 的备注')
+      },
+      controls => controls.click('清除'),
+      controls => {
+        firstUndo()
+        expect(loadDayNotes()).toEqual([])
+        controls.click('撤销')
+        controls.click('撤销')
+        firstUndo()
+      },
+    )
+    expect(props.onUndoClearDayNote).toHaveBeenCalledExactlyOnceWith(other)
+    expect(setItem).toHaveBeenCalledTimes(3)
+    expect(loadDayNotes()).toEqual([other])
+    expect(html).not.toMatch(/已清除|撤销/)
+  })
+
+  it('连续清除不创建定时器，空列表隔天仍只显示最后一次的提示', () => {
+    vi.useFakeTimers()
+    try {
+      const { render } = setupSession([source, other])
+      const html = render(editDay(today), clear, list => {
+        expect(list.clearNotice?.message).toBe('已清除 2026-12-28 的备注')
+        expect(vi.getTimerCount()).toBe(0)
+      }, editDay(noteOnly), clear, () => {
+        expect(vi.getTimerCount()).toBe(0)
+        vi.advanceTimersByTime(86_400_000)
+      }, search('校对'))
+      expect(html).toContain('还没有每日备注')
+      expect(html).toMatch(/role="status"[^>]*><span[^>]*>已清除 2026-12-25 的备注<\/span>/)
+      expect(html).not.toContain('已清除 2026-12-28')
+      expect(html.match(/>撤销<\/button>/g)).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['原生取消', '跳到日期'])('%s 关闭总览后，用同一会话重开不再显示撤销', action => {
+    const { render, props } = setupSession([source, other])
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => callback(0))
+    render(editDay(noteOnly), clear, list => {
+      expect(list.clearNotice?.undo).toBeDefined()
+      if (action === '跳到日期') selectDay(today)(list)
+      else list.onCancel({ preventDefault: () => {} } as Parameters<List['onCancel']>[0])
+    })
+    if (action === '跳到日期') {
+      expect(props.onCloseAll).toHaveBeenCalledOnce()
+      expect(props.onJumpToDay).toHaveBeenCalledExactlyOnceWith(today)
+    } else {
+      expect(props.onClose).toHaveBeenCalledOnce()
+    }
+    const reopened = renderToStaticMarkup(createElement(DayNotesSheet, props))
+    expect(rowDays(reopened)).toEqual([today])
+    expect(reopened).not.toMatch(/已清除|撤销/)
+  })
+
+  it('取消编辑、保存其他日期都保留原来的撤销机会', () => {
+    const { render } = setupSession([source, other])
+    const html = render(editDay(today), clear,
+      editDay(noteOnly), changeDraft(''), list => list.editor!.cancel(),
+      editDay(noteOnly), changeDraft('换封面'), save, undo)
+    expect(indexDayNotes(loadDayNotes()).get(today)).toEqual(source)
+    expect(html).toContain('换封面')
+    expect(html).not.toMatch(/已清除|撤销/)
+  })
+
+  it('本页给清除的日期新增了被行数筛选隐藏的备注，撤销不覆盖', () => {
+    const { render, setItem } = setupSession([source])
+    const html = render(chooseLines('multi'), editDay(today), clear,
+      list => list.toggleAdd(), list => list.addForm!.changeDate(today),
+      list => list.addForm!.changeDraft('新的单行备注'), list => list.addForm!.save(),
+      list => {
+        expect(list.rows).toEqual([])
+        expect(list.savedHidden).toBe(true)
+      }, undo)
+    expect(setItem).toHaveBeenCalledTimes(2)
+    expect(loadDayNotes()[0]?.text).toBe('新的单行备注')
+    expect(html).toContain(conflict)
+    expect(html).not.toContain(hiddenAfterSave)
+    expect(html).not.toContain('>撤销</button>')
+    expect(rowDays(html)).toEqual([])
+  })
+
+  it.each([
+    { label: '可见', query: '', days: [today, noteOnly] },
+    { label: '被查找隐藏', query: '校对', days: [noteOnly] },
+  ])('另一页写入同日备注且$label，撤销提示冲突并刷新列表', ({ query, days }) => {
+    const { render, props, setItem, writeFromAnotherTab } = setupSession([source, other])
+    const replacement = { ...source, text: '重新排期', updatedAt: 1 }
+    const changed = { ...other, text: '校对附录', updatedAt: 21 }
+    const html = render(search(query), editDay(today), clear,
+      () => writeFromAnotherTab([replacement, changed]), undo)
+    expect(setItem).toHaveBeenCalledOnce()
+    expect(props.dayNotes).toEqual([replacement, changed])
+    expect(loadDayNotes()).toEqual(props.dayNotes)
+    expect(rowDays(html)).toEqual(days)
+    expect(html).toContain(changed.text)
+    expect(html).toMatch(/role="status"[^>]*><span[^>]*>这一天已有备注，无法撤销<\/span>/)
+    expect(html).not.toMatch(/已清除|>撤销<\/button>|终稿/)
+  })
+
+  it.each([
+    { filter: 'single', text: '校对终稿' },
+    { filter: 'multi', text: '校对\r\n终稿' },
+  ] as const)('清除和撤销都保留关键词、自选日期、$filter 行数筛选和升序', ({ filter, text }) => {
+    const { render } = setupSession([{ ...source, text }, { ...other, text }])
+    const checkFilters: Step = list => {
+      expect(list.query).toBe('校对')
+      expect(list.range.selected).toBe('custom')
+      expect(list.range.applied).toEqual({ start: noteOnly, end: today })
+      expect(list.lineFilter).toBe(filter)
+      expect(list.order).toBe('oldest')
+    }
+    const html = render(search('校对'), ...customDates(noteOnly, today), chooseLines(filter),
+      list => list.setOrder('oldest'), editDay(today), clear, checkFilters,
+      list => expect(list.rows.map(row => row.dayKey)).toEqual([noteOnly]),
+      undo, checkFilters)
+    expect(rowDays(html)).toEqual([noteOnly, today])
+    expect(html).toContain('显示 2 条备注')
+    expect(html).not.toContain(hiddenAfterSave)
+  })
+
+  it.each([
+    { label: '关键词', note: source, steps: [search('目录')] },
+    { label: '自选日期', note: source, steps: customDates(noteOnly, noteOnly) },
+    { label: '单行筛选', note: source, steps: [chooseLines('single')] },
+    { label: '多行筛选', note: other, steps: [chooseLines('multi')] },
+  ])('清除后更改$label，撤销成功但原备注被隐藏时提示', ({ note, steps }) => {
+    const { render } = setupSession([note])
+    const html = render(editDay(note.day), clear, ...steps, undo)
+    expect(loadDayNotes()).toEqual([note])
+    expect(html).toContain('没有匹配的备注')
+    expect(html).toContain(hiddenAfterSave)
+    expect(html).not.toMatch(/已清除|撤销|还没有每日备注/)
+  })
+
+  function failWrite(): never {
+    throw new Error('空间不足')
+  }
+
+  it('清除写入失败，撤销时存储中的原版本不算冲突，成功后清除警告', () => {
+    const { render, props, setItem } = setupSession([source])
+    setItem.mockImplementationOnce(failWrite)
+    const html = render(editDay(today), clear, list => {
+      expect(props.dayNotesUnsaved).toBe(true)
+      expect(list.hasNotes).toBe(false)
+      expect(loadDayNotes()).toEqual([source])
+    }, undo)
+    expect(html).not.toContain(conflict)
+    expect(rowDays(html)).toEqual([today])
+    expect(props.dayNotesUnsaved).toBe(false)
+    expect(props.dayNotes).toEqual([source])
+    expect(setItem).toHaveBeenCalledTimes(2)
+    expect(loadDayNotes()).toEqual([source])
+  })
+
+  it('撤销写入失败，筛选外的原文保留在会话中，只显示写入警告', () => {
+    const { render, props, setItem } = setupSession([source])
+    const html = render(editDay(today), clear, chooseLines('single'),
+      () => setItem.mockImplementationOnce(failWrite), undo)
+    expect(loadDayNotes()).toEqual([])
+    expect(props.dayNotes).toEqual([source])
+    expect(props.dayNotesUnsaved).toBe(true)
+    expect(renderToStaticMarkup(createElement(DayNotesSheet, props))).toContain(warning)
+    expect(html).toContain('没有匹配的备注')
+    expect(html).not.toContain(hiddenAfterSave)
+    expect(html).not.toMatch(/已清除|撤销/)
+  })
+
+  it.each(['撤销失败', '清除和撤销都失败'])('%s 后继续保存，保留会话原文和另一页最新的其他日期', failure => {
+    const third = { day: '2026-12-26', text: '送印', updatedAt: 30 }
+    const latest = { ...third, text: '延期送印', updatedAt: 31 }
+    const { render, props, setItem, writeFromAnotherTab } = setupSession([source, other, third])
+    const clearFailed = failure === '清除和撤销都失败'
+    if (clearFailed) setItem.mockImplementationOnce(failWrite)
+    const html = render(editDay(today), clear, () => setItem.mockImplementationOnce(failWrite), undo, list => {
+      expect(props.dayNotesUnsaved).toBe(true)
+      expect(list.rows.find(row => row.dayKey === today)?.text).toBe(source.text)
+      expect(list.clearNotice).toBeNull()
+      writeFromAnotherTab(clearFailed ? [source, other, latest] : [other, latest])
+    }, editDay(noteOnly), changeDraft('补封面'), save)
+    const saved = indexDayNotes(loadDayNotes())
+    expect(saved.get(today)).toEqual(source)
+    expect(saved.get(third.day)).toEqual(latest)
+    expect(saved.get(noteOnly)?.text).toBe('补封面')
+    expect(html).toContain(latest.text)
+    expect(props.dayNotes).toEqual(loadDayNotes())
+    expect(props.dayNotesUnsaved).toBe(false)
+    expect(renderToStaticMarkup(createElement(DayNotesSheet, props))).not.toContain(warning)
+    expect(setItem).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(['修改', '删除'])('清除失败且撤销冲突后，另一页再次%s同日备注，后续保存不写回旧值', action => {
+    const replacement = { ...source, text: '另一页的初稿', updatedAt: 11 }
+    const latest = { ...replacement, text: '另一页的定稿', updatedAt: 12 }
+    const { render, props, setItem, writeFromAnotherTab } = setupSession([source, other])
+    setItem.mockImplementationOnce(failWrite)
+    const html = render(editDay(today), clear, () => writeFromAnotherTab([replacement, other]), undo, list => {
+      expect(list.clearNotice?.message).toBe(conflict)
+      expect(list.rows[0]?.text).toBe(replacement.text)
+      expect(props.dayNotesUnsaved).toBe(false)
+      expect(setItem).toHaveBeenCalledOnce()
+      writeFromAnotherTab(action === '修改' ? [latest, other] : [other])
+    }, editDay(noteOnly), changeDraft('重印封面'), save)
+    expect(indexDayNotes(loadDayNotes()).get(today)).toEqual(action === '修改' ? latest : undefined)
+    expect(props.dayNotes).toEqual(loadDayNotes())
+    expect(html).not.toContain(replacement.text)
+    expect(html).toContain('重印封面')
+    expect(setItem).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['撤销冲突', '再次写入失败'])('%s 时只放弃被另一页取代的清除，保留其他日期的待写入编辑', action => {
+    const third = { day: '2026-12-26', text: '校样', updatedAt: 30 }
+    const replacement = { ...source, text: '另一页的初稿', updatedAt: 11 }
+    const { render, props, setItem, writeFromAnotherTab } = setupSession([source, other, third])
+    setItem.mockImplementationOnce(failWrite).mockImplementationOnce(failWrite)
+    const editOther = [editDay(noteOnly), changeDraft('会话封面'), save]
+    const clearAndReplace = [editDay(today), clear, () => writeFromAnotherTab([replacement, other, third])]
+    const steps = action === '撤销冲突'
+      ? [...editOther, ...clearAndReplace, undo]
+      : [...clearAndReplace, ...editOther]
+    render(...steps, list => {
+      expect(list.rows[0]?.text).toBe(replacement.text)
+      expect(props.dayNotesUnsaved).toBe(true)
+      writeFromAnotherTab([other, third])
+    }, editDay(third.day), changeDraft('已校样'), save)
+    const saved = indexDayNotes(loadDayNotes())
+    expect(saved.has(today)).toBe(false)
+    expect(saved.get(noteOnly)?.text).toBe('会话封面')
+    expect(saved.get(third.day)?.text).toBe('已校样')
+    expect(props.dayNotesUnsaved).toBe(false)
   })
 })

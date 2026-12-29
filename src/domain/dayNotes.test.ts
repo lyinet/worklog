@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   canExpandDayNote, dayNoteLineCount, dayNotePresetRange, dayNoteRowPlainText, dayNotesMarkdown, dayNotesPlainText,
   filterDayNoteRows, formatNoteParagraph, getDayNoteRows, mergeDayNotes, parseDayNoteCopyInput, parseDayNoteInput, singleLineNote,
-  splitDayNoteHighlight, storedDayNote, updateDayNote,
+  restoreClearedDayNote, splitDayNoteHighlight, storedDayNote, updateDayNote,
 } from './dayNotes'
 import { groupByDay } from './grouping'
 import { applyFilters, matchingDayNotes, type SearchFilters } from './search'
@@ -69,6 +69,40 @@ describe('复制每日备注校验', () => {
     const text = '🚀'.repeat(200)
     expect(parseDayNoteCopyInput(day, target, '\n' + text + ' ')).toEqual({ text })
     expect(parseDayNoteCopyInput(day, target, text + '🚀')).toEqual({ error: '备注最多 200 个字。' })
+  })
+})
+
+describe('撤销清除每日备注', () => {
+  const cleared = Object.freeze({ day, text: '校样\r\n\r\n复核\n签收', updatedAt: 42 })
+  const other = Object.freeze({ day: '2026-12-27', text: '排版', updatedAt: 50 })
+
+  it('补回原日期、换行、内部空行和原更新时间，不改输入或其他日期', () => {
+    const notes = Object.freeze([other])
+    expect(restoreClearedDayNote(notes, cleared)).toEqual({ notes: [other, cleared] })
+    expect(notes).toEqual([other])
+  })
+
+  it.each([
+    { label: '时间更早', current: { ...local, updatedAt: 1 } },
+    { label: '时间更晚', current: { ...local, updatedAt: 99 } },
+    { label: '原文和时间都相同', current: { ...cleared } },
+  ])('同日备注$label 也不能覆盖或重复添加', ({ current }) => {
+    const notes = Object.freeze([other, current])
+    expect(restoreClearedDayNote(notes, cleared)).toEqual({ error: '这一天已有备注，无法撤销' })
+    expect(notes).toEqual([other, current])
+  })
+
+  it('同日只有空白占位时，恢复后只剩一条有效备注', () => {
+    const blank = { ...local, text: ' \t\r\n　' }
+    expect(restoreClearedDayNote([blank, other], cleared)).toEqual({ notes: [other, cleared] })
+  })
+
+  it.each([
+    { label: '无效日期', note: { ...local, day: '2026-02-29' }, error: '日期无效。' },
+    { label: '无效更新时间', note: { ...local, updatedAt: NaN }, error: '更新时间无效。' },
+    { label: '超过字数限制', note: { ...local, text: '稿'.repeat(201) }, error: '备注最多 200 个字。' },
+  ])('恢复时拒绝$label 的快照', ({ note, error }) => {
+    expect(restoreClearedDayNote([other], note)).toEqual({ error })
   })
 })
 

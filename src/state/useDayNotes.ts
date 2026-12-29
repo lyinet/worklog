@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { indexDayNotes, parseDayNoteCopyInput, updateDayNote } from '../domain/dayNotes'
+import { indexDayNotes, parseDayNoteCopyInput, restoreClearedDayNote, updateDayNote } from '../domain/dayNotes'
 import type { DayNote } from '../domain/types'
 import { loadDayNotes, saveDayNotes, tryLoadDayNotes, type DayNoteStorage } from '../storage/dayNotes'
 
@@ -9,18 +9,67 @@ export function useDayNotes() {
   const current = useRef(state)
 
   const actions = useMemo(() => {
+    // 单日写入失败时记住该日第一次改动前的值，区分未落盘的清除和另一页的新备注。
+    const pendingDays = new Map<string, DayNote | undefined>()
+    let mergeOnRetry = false
+
     function publish(notes: DayNote[], unsaved: boolean) {
+      if (!unsaved) {
+        pendingDays.clear()
+        mergeOnRetry = false
+      }
       current.current = { notes, unsaved }
       setState(current.current)
     }
 
-    function read() {
+    function read(mode: 'normal' | 'clear' = 'normal') {
       const { notes, unsaved } = current.current
-      return unsaved ? notes : tryLoadDayNotes() ?? notes
+      if (!unsaved) return tryLoadDayNotes() ?? notes
+      if (!pendingDays.size || (mode === 'normal' && !mergeOnRetry)) return notes
+      const latest = tryLoadDayNotes()
+      if (!latest) return notes
+
+      // 清除、撤销和失败后的重试只沿用改动过的日期，其他日期跟随本机最新值。
+      const merged = indexDayNotes(latest)
+      const session = indexDayNotes(notes)
+      for (const [day, before] of pendingDays) {
+        const note = session.get(day)
+        const saved = merged.get(day)
+        if (note) merged.set(day, note)
+        else if (saved?.text === before?.text && saved?.updatedAt === before?.updatedAt) merged.delete(day)
+      }
+      return [...merged.values()]
     }
 
-    function write(notes: DayNote[]) {
-      publish(notes, !saveDayNotes(notes))
+    // 合并后重新出现的日期来自另一页。采纳它时取消待写入的清除，
+    // 否则下次读取会把这个版本当成本页尚未写入的编辑。
+    function discardSupersededClears(merged: readonly DayNote[]) {
+      const session = indexDayNotes(current.current.notes)
+      for (const { day } of merged) {
+        if (!session.has(day)) pendingDays.delete(day)
+      }
+    }
+
+    function refresh(notes: DayNote[]) {
+      if (!pendingDays.size) return publish(notes, current.current.unsaved)
+      discardSupersededClears(notes)
+      publish(notes, pendingDays.size > 0)
+    }
+
+    function write(notes: DayNote[], change?: { day: string; before: readonly DayNote[]; mergeOnRetry?: boolean }) {
+      const unsaved = !saveDayNotes(notes)
+      if (unsaved && !change) {
+        // 整批写入失败仍以完整会话为准。
+        pendingDays.clear()
+        mergeOnRetry = false
+      } else if (unsaved && change && (!current.current.unsaved || pendingDays.size)) {
+        if (pendingDays.size) discardSupersededClears(change.before)
+        if (!pendingDays.has(change.day)) {
+          pendingDays.set(change.day, change.before.find(note => note.day === change.day))
+        }
+        if (change.mergeOnRetry) mergeOnRetry = true
+      }
+      publish(notes, unsaved)
     }
 
     function save(day: string, text: string, expected: string | null): string | null | { existing: string }
@@ -31,13 +80,35 @@ export function useDayNotes() {
       if (expected !== undefined) {
         const existing = indexDayNotes(notes).get(day)?.text
         if (existing?.trim() && existing !== expected) {
-          publish(notes, current.current.unsaved)
+          refresh(notes)
           return { existing }
         }
       }
       const result = updateDayNote(notes, day, text, Date.now())
       if ('error' in result) return result.error
-      write(result.notes)
+      write(result.notes, { day, before: notes })
+      return null
+    }
+
+    function clear(day: string) {
+      const notes = read('clear')
+      const cleared = notes.find(note => note.day === day)
+      if (!cleared) {
+        refresh(notes)
+        return null
+      }
+      write(notes.filter(note => note.day !== day), { day, before: notes, mergeOnRetry: true })
+      return cleared
+    }
+
+    function undoClear(cleared: DayNote) {
+      const notes = read('clear')
+      const result = restoreClearedDayNote(notes, cleared)
+      if ('error' in result) {
+        refresh(notes)
+        return result.error
+      }
+      write(result.notes, { day: cleared.day, before: notes, mergeOnRetry: true })
       return null
     }
 
@@ -57,7 +128,7 @@ export function useDayNotes() {
       }
       const result = updateDayNote(notes, day, input.text, Date.now())
       if ('error' in result) return result.error
-      write(result.notes)
+      write(result.notes, { day, before: notes })
       return null
     }
 
@@ -66,7 +137,7 @@ export function useDayNotes() {
       const existing = new Set(notes.map(note => note.day))
       const missing = snapshot.filter(note => !existing.has(note.day))
       if (missing.length) write([...notes, ...missing])
-      else publish(notes, current.current.unsaved)
+      else refresh(notes)
     }
 
     // 导入合并和撤回也要看到尚未写入的编辑。仅在实际写回成功后取消会话回退。
@@ -88,7 +159,7 @@ export function useDayNotes() {
       }
     }
 
-    return { read, save, readCopySource, copy, write, restore, backupStorage, syncAfterBackup }
+    return { read, save, clear, undoClear, readCopySource, copy, write, restore, backupStorage, syncAfterBackup }
   }, [])
 
   return { ...state, actions }

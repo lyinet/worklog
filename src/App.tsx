@@ -69,6 +69,8 @@ export default function App() {
     dayNotes,
     dayNotesUnsaved,
     saveDayNote,
+    clearDayNote,
+    undoClearDayNote,
     readDayNoteCopySource,
     copyDayNote,
     status,
@@ -631,6 +633,8 @@ export default function App() {
         dayNotes={dayNotes}
         dayNotesUnsaved={dayNotesUnsaved}
         onSaveDayNote={saveDayNote}
+        onClearDayNote={clearDayNote}
+        onUndoClearDayNote={undoClearDayNote}
         readDayNoteCopySource={readDayNoteCopySource}
         onCopyDayNote={copyDayNote}
         matchedNotes={matchedNotes}

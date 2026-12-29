@@ -54,6 +54,17 @@ export function updateDayNote(
   return { notes: next }
 }
 
+/** 撤销只补回原版本，同日已有备注时不比较更新时间。 */
+export function restoreClearedDayNote(
+  notes: readonly DayNote[],
+  cleared: DayNote,
+): { notes: DayNote[] } | { error: string } {
+  if (notes.some(note => note.day === cleared.day && note.text.trim())) {
+    return { error: '这一天已有备注，无法撤销' }
+  }
+  return updateDayNote(notes, cleared.day, cleared.text, cleared.updatedAt)
+}
+
 const lineBreaks = /[\r\n\u2028\u2029]+/g
 const lineBreak = /\r\n|[\r\n\u2028\u2029]/
 

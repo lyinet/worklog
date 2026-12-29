@@ -38,6 +38,8 @@ export interface DayNotesListOptions {
   dayNotesUnsaved?: boolean
   groups: readonly DayGroup<Entry>[]
   onSaveDayNote: UseEntries['saveDayNote']
+  onClearDayNote: UseEntries['clearDayNote']
+  onUndoClearDayNote: UseEntries['undoClearDayNote']
   readDayNoteCopySource: UseEntries['readDayNoteCopySource']
   onCopyDayNote: UseEntries['copyDayNote']
   onDownload: (content: string, format: DayNotesDownloadFormat) => void
@@ -89,13 +91,16 @@ function useDayNoteRange(onChange: () => void) {
 }
 
 export function useDayNotesList({
-  dayNotes, dayNotesUnsaved, groups, onSaveDayNote, readDayNoteCopySource, onCopyDayNote,
+  dayNotes, dayNotesUnsaved, groups, onSaveDayNote, onClearDayNote, onUndoClearDayNote,
+  readDayNoteCopySource, onCopyDayNote,
   onDownload, onClose, onCloseAll, onJumpToDay,
 }: DayNotesListOptions) {
   const [order, setOrder] = useState<ReviewOrder>('newest')
   const [query, changeQuery] = useState('')
   const [lineFilter, changeLineFilter] = useState<DayNoteLineFilter>('all')
   const [savedNote, setSavedNote] = useState<Pick<DayNote, 'day' | 'text'> | null>(null)
+  const [clearNotice, setClearNotice] = useState<{ message: string; undo?: () => void } | null>(null)
+  const pendingClear = useRef<DayNote | null>(null)
   const range = useDayNoteRange(() => setSavedNote(null))
   const [hintDay, setHintDay] = useState<string | null>(null)
   const [fullTextDay, setFullTextDay] = useState<string | null>(null)
@@ -175,8 +180,28 @@ export function useDayNotesList({
     setActive({ kind: 'inline', dayKey: row.dayKey, draft: row.text, error: null })
   }
 
+  function clear(day: string) {
+    const cleared = onClearDayNote(day)
+    setActive(null)
+    setSavedNote(null)
+    if (!cleared) return
+    pendingClear.current = cleared
+    setClearNotice({
+      message: `已清除 ${cleared.day} 的备注`,
+      undo() {
+        // 先消费当前快照，重复点击和被替换的旧按钮都不能再次恢复。
+        if (pendingClear.current !== cleared) return
+        pendingClear.current = null
+        const error = onUndoClearDayNote(cleared)
+        setClearNotice(error ? { message: error } : null)
+        setSavedNote(error ? null : cleared)
+      },
+    })
+  }
+
   function save(text: string) {
     if (!edit) return
+    if (!text.trim()) return clear(edit.dayKey)
     const error = onSaveDayNote(edit.dayKey, text)
     if (!error && lineFilter !== 'all') setSavedNote({ day: edit.dayKey, text: text.trim() })
     setActive(error ? { ...edit, error } : null)
@@ -309,7 +334,7 @@ export function useDayNotesList({
 
   return {
     order, setOrder, query, setQuery, range, lineFilter, setLineFilter, rows, hasNotes: allRows.length > 0,
-    hintDay, select, fullTextDay, toggleFullText, startEdit, editor, toggleAdd, addForm, copyForm, savedHidden,
+    hintDay, select, fullTextDay, toggleFullText, startEdit, editor, toggleAdd, addForm, copyForm, savedHidden, clearNotice,
     onKeyDown, onCancel, preserveLineBreaks, setPreserveLineBreaks, separateByNote, setSeparateByNote,
     exportActions, copyRow, rowFeedback: copyTarget && rowFeedback,
   }
@@ -318,7 +343,7 @@ export function useDayNotesList({
 export function DayNotesList({
   order, setOrder, query, setQuery, range, lineFilter, setLineFilter, rows, hasNotes,
   hintDay, select, fullTextDay, toggleFullText,
-  startEdit, editor, toggleAdd, addForm, copyForm, savedHidden, preserveLineBreaks, setPreserveLineBreaks,
+  startEdit, editor, toggleAdd, addForm, copyForm, savedHidden, clearNotice, preserveLineBreaks, setPreserveLineBreaks,
   separateByNote, setSeparateByNote, exportActions, copyRow, rowFeedback,
 }: ReturnType<typeof useDayNotesList>) {
   const { custom } = range
@@ -333,10 +358,22 @@ export function DayNotesList({
     fullText.current?.scrollIntoView({ block: 'nearest' })
   }, [fullTextDay])
 
-  if (copyForm) return <AddDayNoteForm {...copyForm} />
+  const clearStatus = clearNotice && (
+    <div role="status" className="mb-2 flex min-w-0 shrink-0 items-center gap-2 px-1 text-[13px]">
+      <span className={`min-w-0 flex-1 break-all ${clearNotice.undo ? 'text-[#7ee2a8]' : 'text-[#e8b4b4]'}`}>
+        {clearNotice.message}
+      </span>
+      {clearNotice.undo && (
+        <button type="button" onClick={clearNotice.undo} className={rowActionClass}>撤销</button>
+      )}
+    </div>
+  )
+
+  if (copyForm) return <>{clearStatus}<AddDayNoteForm {...copyForm} /></>
 
   return (
     <>
+      {clearStatus}
       <div className="mb-2 flex min-w-0 shrink-0 items-center gap-1">
         <input
           ref={input}
