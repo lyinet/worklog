@@ -63,7 +63,7 @@ describe('搜索栏删除和撤销时的条件提示', () => {
       view => view.sync([{ ...lake, name: '林间' }]),
       click('撤销'),
       view => {
-        expect(view.messages).toContain('已有相同筛选，无法恢复')
+        expect(view.messages).toContain('已有相同筛选，无法恢复：林间（#松树）')
         expect(view.names).toEqual(['林间'])
         expectChip(view, '林间', '关键词 "水面"', false)
       },

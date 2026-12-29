@@ -222,7 +222,9 @@ describe('管理面板条件标识边界', () => {
       view => view.sync([conflict]),
       view => view.click('撤销'),
       view => {
-        expect(view.messages).toEqual([deletedMessage(original), '已有相同筛选，无法恢复'])
+        expect(view.messages).toEqual([
+          deletedMessage(original), `已有相同筛选，无法恢复：${presetLabel(original)}`,
+        ])
         expect(view.buttons.has('撤销')).toBe(true)
         view.sync([])
       },

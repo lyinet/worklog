@@ -12,6 +12,7 @@ const current = normalizeFilterPreset({
 const name = '常用筛选名称'
 const deleted = '已删除筛选：计划（关键词 "安排"）'
 const currentConditions = '关键词 "整理" · 排除：完成 · 仅看置顶'
+const restoreError = (message = '恢复失败') => `${message}：计划（关键词 "安排"）`
 const removePlan = click('删除常用筛选：计划（关键词 "安排"）')
 const removeReview = click('删除常用筛选：复盘（关键词 "总结"）')
 const begin = click('保存当前筛选')
@@ -263,13 +264,13 @@ describe('删除和恢复反馈与名称校验互不覆盖', () => {
         undo(view)
       },
       view => {
-        expect(view.messages).toEqual([`请输入名称（${currentConditions}）`, deleted, '恢复失败'])
+        expect(view.messages).toEqual([`请输入名称（${currentConditions}）`, deleted, restoreError()])
         expect(view.value(name)).toBe('')
         expect(app.data.raw).toBe('[]')
         view.click('取消')
       },
       view => {
-        expect(view.messages).toEqual([deleted, '恢复失败'])
+        expect(view.messages).toEqual([deleted, restoreError()])
         undo(view)
       },
       view => {
@@ -417,7 +418,7 @@ describe('管理面板与搜索栏各自的撤销', () => {
         undo(view)
       },
       view => {
-        expect(view.messages).toEqual([deleted, '恢复失败'])
+        expect(view.messages).toEqual([deleted, restoreError()])
         manage(view)
       },
       view => {
@@ -452,15 +453,15 @@ describe('管理面板与搜索栏各自的撤销', () => {
         undo(view)
       },
       view => {
-        expect(view.messages).toEqual([deleted, '已有相同筛选，无法恢复'])
+        expect(view.messages).toEqual([deleted, restoreError('已有相同筛选，无法恢复')])
         view.sync([review, { ...archive, name: plan.name }])
       },
       view => {
-        expect(view.messages).toEqual([deleted, '已有相同筛选，无法恢复'])
+        expect(view.messages).toEqual([deleted, restoreError('已有相同筛选，无法恢复')])
         view.sync([review, { ...archive, filter: plan.filter }])
       },
       view => {
-        expect(view.messages).toEqual([deleted, '已有相同筛选，无法恢复'])
+        expect(view.messages).toEqual([deleted, restoreError('已有相同筛选，无法恢复')])
         expect(app.setItem).toHaveBeenCalledOnce()
         view.sync([review, archive])
       },
@@ -486,7 +487,7 @@ describe('管理面板与搜索栏各自的撤销', () => {
       view => view.manager().click('关闭'),
       undo,
       view => {
-        expect(view.messages).toEqual([deleted, '已有相同筛选，无法恢复'])
+        expect(view.messages).toEqual([deleted, restoreError('已有相同筛选，无法恢复')])
         expect(JSON.parse(app.data.raw)).toEqual([{ ...review, name: '计划' }])
         manage(view)
       },

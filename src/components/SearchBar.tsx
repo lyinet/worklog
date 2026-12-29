@@ -580,8 +580,8 @@ export function SearchBar({
         </div>
       )}
       {undoTarget && onRestorePreset && restoreError && (
-        <p role="status" className="mt-1 text-[12px] text-[#e8b4b4]">
-          {restoreError === 'storage-failed' ? '恢复失败' : presetErrorMessage(restoreError)}
+        <p role="status" className="mt-1 min-w-0 text-[12px] text-[#e8b4b4] [overflow-wrap:anywhere]">
+          {`${restoreError === 'storage-failed' ? '恢复失败' : presetErrorMessage(restoreError)}：${deletedPresetLabel}`}
         </p>
       )}
       {(dayKey !== undefined || tagCounts.size > 0) && (

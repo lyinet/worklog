@@ -161,7 +161,7 @@ describe('搜索栏撤销按钮和提示使用同一次删除的快照', () => {
         view.click(undo)
       },
       view => {
-        expect(view.messages).toEqual(['已删除筛选：' + label, '恢复失败'])
+        expect(view.messages).toEqual(['已删除筛选：' + label, '恢复失败：' + label])
         expectButton(view, '撤销', undo)
         view.click(undo)
       },
@@ -214,19 +214,19 @@ describe('搜索栏撤销按钮和提示使用同一次删除的快照', () => {
       click('删除常用筛选：' + label),
       view => view.sync([{ ...lake, name: pair.name }]), click(undo),
       view => {
-        expect(view.messages).toEqual([message, '已有相同筛选，无法恢复'])
+        expect(view.messages).toEqual([message, '已有相同筛选，无法恢复：' + label])
         expectButton(view, '撤销', undo)
         view.sync([equivalent])
       },
       click(undo),
       view => {
-        expect(view.messages).toEqual([message, '已有相同筛选，无法恢复'])
+        expect(view.messages).toEqual([message, '已有相同筛选，无法恢复：' + label])
         expectButton(view, '撤销', undo)
         view.sync(full)
       },
       click(undo),
       view => {
-        expect(view.messages).toEqual([message, '最多保存 20 个常用筛选，无法恢复'])
+        expect(view.messages).toEqual([message, '最多保存 20 个常用筛选，无法恢复：' + label])
         expectButton(view, '撤销', undo)
         expect(app.setItem).toHaveBeenCalledOnce()
         view.sync([])

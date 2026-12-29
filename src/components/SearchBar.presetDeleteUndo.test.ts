@@ -23,6 +23,8 @@ const remove = (preset: FilterPreset) =>
 const undo = click('撤销')
 const deletedMessage = (preset: FilterPreset) =>
   `已删除筛选：${preset.name}（${describeSearchConditions(preset.filter) ?? '无筛选条件'}）`
+const restoreErrorMessage = (preset: FilterPreset, message = '恢复失败') =>
+  `${message}：${preset.name}（${describeSearchConditions(preset.filter) ?? '无筛选条件'}）`
 
 describe('搜索栏撤销删除常用筛选', () => {
   it('首位、中间和末位都按原位置恢复完整筛选，成功后撤销入口消失', () => {
@@ -251,7 +253,7 @@ describe('搜索栏撤销机会的保留与清除', () => {
         undo(view)
       },
       view => {
-        expect(view.messages).toEqual([deletedMessage(plan), '恢复失败'])
+        expect(view.messages).toEqual([deletedMessage(plan), restoreErrorMessage(plan)])
         view.click('复盘')
         undo(view)
       },
@@ -294,7 +296,7 @@ describe('搜索栏撤销失败后重试', () => {
       },
       view => {
         expect(view.names).toEqual([conflict.name, '复盘'])
-        expect(view.messages).toEqual([deletedMessage(plan), '已有相同筛选，无法恢复'])
+        expect(view.messages).toEqual([deletedMessage(plan), restoreErrorMessage(plan, '已有相同筛选，无法恢复')])
         expect(app.data.raw).toBe(latest)
         expect(app.setItem).toHaveBeenCalledOnce()
         app.data.raw = serializeFilterPresets([review])
@@ -324,7 +326,7 @@ describe('搜索栏撤销失败后重试', () => {
       },
       view => {
         expect(view.names).toEqual(full.map(item => item.name))
-        expect(view.messages).toEqual([deletedMessage(plan), '最多保存 20 个常用筛选，无法恢复'])
+        expect(view.messages).toEqual([deletedMessage(plan), restoreErrorMessage(plan, '最多保存 20 个常用筛选，无法恢复')])
         expect(app.data.raw).toBe(latest)
         expect(app.setItem).toHaveBeenCalledOnce()
         app.data.raw = serializeFilterPresets(full.slice(1))
@@ -354,7 +356,7 @@ describe('搜索栏撤销失败后重试', () => {
       },
       view => {
         expect(view.hasRow).toBe(false)
-        expect(view.messages).toEqual([deletedMessage(plan), '恢复失败'])
+        expect(view.messages).toEqual([deletedMessage(plan), restoreErrorMessage(plan)])
         expect(app.data.raw).toBe(raw)
         expect(app.setItem).toHaveBeenCalledTimes(fault === '写入失败' ? 2 : 1)
         app.data.raw = serializeFilterPresets([added])

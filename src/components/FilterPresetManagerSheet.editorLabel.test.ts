@@ -115,7 +115,7 @@ describe('搜索栏撤销删除和保存名称按钮', () => {
         view.click(undoLabel)
       },
       view => {
-        expect(view.messages).toContain('恢复失败')
+        expect(view.messages).toContain('恢复失败：林间（#松树）')
         expectButton(view, '撤销', undoLabel)
         expect(app.setItem).toHaveBeenCalledTimes(2)
         view.click('撤销')
