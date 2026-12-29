@@ -47,7 +47,10 @@ function controls(dialog: JSX.Element) {
     Children.forEach(nodes, node => {
       if (!isValidElement<{ children?: ReactNode; role?: string; 'aria-label'?: string }>(node)) return
       const { children, role, 'aria-label': label } = node.props
-      if (node.type === 'button') buttons.set(label ?? String(children), node)
+      if (node.type === 'button') {
+        buttons.set(label ?? String(children), node)
+        if (label && children === '撤销' && !buttons.has('撤销')) buttons.set('撤销', node)
+      }
       if (node.type === 'li' && label) rows.push(label)
       if (role === 'alert') alerts.push(String(children))
       if (role === 'status') statuses.push(String(children))

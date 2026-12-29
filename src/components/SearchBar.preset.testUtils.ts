@@ -23,6 +23,7 @@ export function controls(view: JSX.Element, filters: SearchFilters) {
       if (node.type === 'button') {
         const name = label ?? children
         if (typeof name === 'string') buttons.set(name, node)
+        if (label && children === '撤销' && !buttons.has('撤销')) buttons.set('撤销', node)
         if (label?.startsWith('应用常用筛选：') && typeof children === 'string') {
           if (parentIsSpan) chipName = children
           if (!buttons.has(children)) buttons.set(children, node)

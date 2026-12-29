@@ -64,6 +64,14 @@ function undoMessage(action: UndoAction): string {
   }
 }
 
+function undoButtonLabel(action: UndoAction): string {
+  switch (action.kind) {
+    case 'rename': return `撤销重命名：${presetLabel(action.renamed.after)}`
+    case 'update': return `撤销更新：${presetLabel(action.updated.after)}`
+    case 'delete': return `撤销删除：${presetLabel(action.deleted.preset)}`
+  }
+}
+
 export function FilterPresetManagerSheet({
   presets,
   filters,
@@ -346,6 +354,7 @@ export function FilterPresetManagerSheet({
                 </p>
                 <button
                   type="button"
+                  aria-label={undoButtonLabel(undoAction)}
                   disabled={
                     (undoAction.kind === 'rename' && !onUndoRename) ||
                     (undoAction.kind === 'update' && !onUndoUpdate)

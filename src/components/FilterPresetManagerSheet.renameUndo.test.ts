@@ -30,7 +30,10 @@ function controls(dialog: JSX.Element) {
       if (role === 'status') statuses.push(String(children))
       if (role === 'alert') alerts.push(String(children))
       if (node.type === 'li' && label) rows.push(label)
-      if (node.type === 'button') buttons.set(label ?? String(children), node)
+      if (node.type === 'button') {
+        buttons.set(label ?? String(children), node)
+        if (label && children === '撤销' && !buttons.has('撤销')) buttons.set('撤销', node)
+      }
       if (node.type === 'input' && label === '查找筛选') fields.search = node
       if (node.type === 'input' && label?.startsWith('重命名常用筛选：')) fields.name = node
       visit(children)

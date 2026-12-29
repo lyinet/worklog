@@ -177,7 +177,11 @@ describe('管理面板操作后的搜索栏条件提示', () => {
     function panelClick(action: RegExp): Step {
       return view => {
         const panel = view.manager()
-        const labels = [...panel.buttons.keys()].filter(label => action.test(label))
+        const undo = panel.buttons.get('撤销')
+        const hasUndoAlias = [...panel.buttons].some(([name, button]) => name !== '撤销' && button === undo)
+        const labels = [...panel.buttons.keys()].filter(label =>
+          (!hasUndoAlias || label !== '撤销') && action.test(label),
+        )
         const [label] = labels
         if (!label || labels.length !== 1) throw new Error(`无法确定面板按钮 ${action}`)
         panel.click(label)
