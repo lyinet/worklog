@@ -8,6 +8,7 @@ import {
   streakDays,
   summarize,
   tagDistribution,
+  tagStatsForCustomRange,
   tagStatsForRange,
   weekCompare,
 } from './stats'
@@ -376,6 +377,65 @@ describe('按时间查看标签分布', () => {
     expect(week.customRange).toEqual({ start, end: sunday })
     expect(week.tags).toEqual([{ tag: 'weekend', count: 3 }])
     expect(tagStatsForRange(list, 'thisWeek', nextWeek).tags).toEqual([{ tag: 'next', count: 1 }])
+  })
+})
+
+describe('自选日期标签分布', () => {
+  it.each([
+    ['2026-05-06', '2026-05-06', '2026-05-07'],
+    ['2025-12-31', '2026-01-01', '2026-01-02'],
+    ['2024-02-29', '2024-02-29', '2024-03-01'],
+    // 纽约这两个本地日分别只有 23 小时和长达 25 小时。
+    ['2026-03-08', '2026-03-08', '2026-03-09'],
+    ['2026-11-01', '2026-11-01', '2026-11-02'],
+  ])('%s 至 %s 包含首尾毫秒，排除相邻日期', (start, end, next) => {
+    const first = new Date(start + 'T00:00:00').getTime()
+    const after = new Date(next + 'T00:00:00').getTime()
+    const stats = tagStatsForCustomRange([
+      entryAt('before', first - 1, ['before']),
+      entryAt('first', first, ['first']),
+      entryAt('last', after - 1, ['last']),
+      entryAt('after', after, ['after']),
+    ], { start, end })
+    expect(stats).toEqual({
+      customRange: { start, end },
+      tags: [{ tag: 'first', count: 1 }, { tag: 'last', count: 1 }],
+      untagged: 0,
+    })
+  })
+
+  it('同条记录的标签去重，多条记录累加，无标签单独计数', () => {
+    const range = { start: '2026-05-01', end: '2026-05-06' }
+    expect(tagStatsForCustomRange([
+      entry('multi', 2026, 5, 2, ['b', 'a', 'b', 'a']),
+      entry('single', 2026, 5, 4, ['b']),
+      entry('plain', 2026, 5, 6),
+      entry('outside', 2026, 5, 7),
+    ], range)).toEqual({
+      customRange: range,
+      tags: [{ tag: 'b', count: 2 }, { tag: 'a', count: 1 }],
+      untagged: 1,
+    })
+  })
+
+  it.each([
+    ['', '2026-05-06'],
+    ['2026-05-01', ''],
+    ['2026-02-29', '2026-03-01'],
+    ['1900-02-28', '1900-02-29'],
+    ['2026-02-01', '2026-02-30'],
+    ['2026-5-01', '2027-01-01'],
+    ['2026-05-01', '2026/05/06'],
+    ['2026-05-07', '2026-05-06'],
+  ])('拒绝无效区间「%s」至「%s」', (start, end) => {
+    expect(tagStatsForCustomRange([entryAt('a', NOW, ['a'])], { start, end })).toBeNull()
+  })
+
+  it('有效空区间保留原日期且计数为零', () => {
+    const range = { start: '2026-04-01', end: '2026-04-30' }
+    expect(tagStatsForCustomRange([entryAt('a', NOW, ['a'])], range)).toEqual({
+      customRange: range, tags: [], untagged: 0,
+    })
   })
 })
 

@@ -1,6 +1,6 @@
 import type { DayRange, Entry } from './types'
 import { summaryRange } from './summary'
-import { dayKey, isInDayRange, startOfDay, startOfWeek } from './time'
+import { dayKey, isInDayRange, isValidDayRange, startOfDay, startOfMonth, startOfWeek } from './time'
 
 export interface Summary {
   total: number
@@ -58,6 +58,7 @@ export interface Stats {
   month: MonthCompare
   days: DayCount[]
   tagsByRange: Record<TagStatsRange, TagStats>
+  initialCustomRange: DayRange
 }
 
 /** 每本地日的条数。统计一律以 dayKey 分桶，不碰 UTC。 */
@@ -104,13 +105,7 @@ function sortedTagCounts(totals: ReadonlyMap<string, number>): TagCount[] {
 }
 
 /** 每条记录对每个标签只贡献一次。无标签单独计数，不占标签排名。 */
-export function tagStatsForRange(
-  entries: readonly Entry[],
-  range: TagStatsRange,
-  now = Date.now(),
-): TagStats {
-  // 汇总用完整自然周和自然月，钻取时沿用相同起止日，避免搜索预设多算未来记录。
-  const customRange = range === 'all' ? undefined : summaryRange(range, now)
+function countTags(entries: readonly Entry[], customRange?: DayRange): TagStats {
   const totals = new Map<string, number>()
   let untagged = 0
   for (const entry of entries) {
@@ -122,6 +117,20 @@ export function tagStatsForRange(
     for (const tag of new Set(entry.tags)) totals.set(tag, (totals.get(tag) ?? 0) + 1)
   }
   return { customRange, tags: sortedTagCounts(totals), untagged }
+}
+
+export function tagStatsForRange(
+  entries: readonly Entry[],
+  range: TagStatsRange,
+  now = Date.now(),
+): TagStats {
+  // 汇总用完整自然周和自然月，钻取时沿用相同起止日，避免搜索预设多算未来记录。
+  return countTags(entries, range === 'all' ? undefined : summaryRange(range, now))
+}
+
+/** 无效日期返回 null，与有效范围内没有记录区分。 */
+export function tagStatsForCustomRange(entries: readonly Entry[], range: DayRange): TagStats | null {
+  return isValidDayRange(range) ? countTags(entries, range) : null
 }
 
 export function summarize(entries: readonly Entry[], now = Date.now(), weekStartsOn = 1): Summary {
@@ -251,6 +260,7 @@ export function computeStats(
     week: weekCompare(entries, now, weekStartsOn),
     month: monthCompare(entries, now),
     days: dailyCounts(entries, now),
+    initialCustomRange: { start: dayKey(startOfMonth(now)), end: dayKey(now) },
     tagsByRange: {
       all: tagStatsForRange(entries, 'all', now),
       thisWeek: tagStatsForRange(entries, 'thisWeek', now),

@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { DEFAULT_TAG_LIMIT, type DayCount, type Stats, type TagStatsRange } from '../domain/stats'
-import type { DayRange } from '../domain/types'
+import {
+  DEFAULT_TAG_LIMIT, tagStatsForCustomRange, type DayCount, type Stats, type TagStatsRange,
+} from '../domain/stats'
+import type { DayRange, Entry } from '../domain/types'
 
 type TagSearchTarget = ({ tag: string } | { untaggedOnly: true }) & { customRange?: DayRange }
 
 interface StatsSheetProps {
   stats: Stats
+  entries: readonly Entry[]
   onSearch: (target: TagSearchTarget | { dayKey: string }) => void
   onClose: () => void
 }
@@ -93,15 +96,27 @@ const TAG_RANGES = [
   ['thisWeek', '本周'],
   ['thisMonth', '本月'],
   ['lastMonth', '上月'],
+  ['custom', '自选日期'],
 ] as const
 
-function TagBars({ tagsByRange, onSelect }: {
-  tagsByRange: Stats['tagsByRange']
+const CUSTOM_DATE_FIELDS = [
+  ['start', '开始日期'],
+  ['end', '结束日期'],
+] as const
+
+function TagBars({ stats, entries, onSelect }: {
+  stats: Stats
+  entries: readonly Entry[]
   onSelect: (target: TagSearchTarget) => void
 }) {
-  const [range, setRange] = useState<TagStatsRange>('all')
+  const [range, setRange] = useState<TagStatsRange | 'custom'>('all')
+  const [dateDraft, setDateDraft] = useState<DayRange | null>(null)
   const [expanded, setExpanded] = useState(false)
-  const { tags, untagged, customRange } = tagsByRange[range]
+  const dates = dateDraft ?? stats.initialCustomRange
+  const result = range === 'custom' ? tagStatsForCustomRange(entries, dates) : stats.tagsByRange[range]
+  const tags = result?.tags ?? []
+  const untagged = result?.untagged ?? 0
+  const customRange = result?.customRange
   const visible = expanded ? tags : tags.slice(0, DEFAULT_TAG_LIMIT)
   const max = Math.max(tags[0]?.count ?? 0, untagged)
 
@@ -132,7 +147,7 @@ function TagBars({ tagsByRange, onSelect }: {
   return (
     <section>
       <h3 className="text-[13px] font-medium text-[#c9c9ce]">标签分布</h3>
-      <div role="group" aria-label="标签统计范围" className="my-2 grid grid-cols-4 gap-1.5">
+      <div role="group" aria-label="标签统计范围" className="my-2 flex flex-wrap gap-1.5">
         {TAG_RANGES.map(([value, label]) => (
           <button
             key={value}
@@ -143,13 +158,36 @@ function TagBars({ tagsByRange, onSelect }: {
               setRange(value)
               setExpanded(false)
             }}
-            className="min-h-11 rounded-xl border border-[#232326] text-[13px] text-[#a1a1a8] aria-pressed:border-[#2f4a3c] aria-pressed:bg-[#14201a] aria-pressed:text-[#7ee2a8]"
+            className="min-h-11 min-w-11 grow whitespace-nowrap rounded-xl border border-[#232326] px-2 text-[13px] text-[#a1a1a8] aria-pressed:border-[#2f4a3c] aria-pressed:bg-[#14201a] aria-pressed:text-[#7ee2a8]"
           >
             {label}
           </button>
         ))}
       </div>
-      {tags.length === 0 && untagged === 0 && (
+      {range === 'custom' && (
+        <div className="mb-2 grid grid-cols-2 gap-2">
+          {CUSTOM_DATE_FIELDS.map(([field, label]) => (
+            <label key={field} className="min-w-0 text-[13px] text-[#8b8b90]">
+              {label}
+              <input
+                type="date"
+                value={dates[field]}
+                aria-invalid={result === null}
+                onChange={(event) => {
+                  setDateDraft({ ...dates, [field]: event.target.value })
+                  setExpanded(false)
+                }}
+                className="mt-1 block min-h-11 w-full min-w-0 rounded-xl border border-[#232326] bg-[#1b1b1f] px-2 py-2 text-[14px] text-[#e6e6e8] [color-scheme:dark]"
+              />
+            </label>
+          ))}
+        </div>
+      )}
+      {result === null ? (
+        <p role="status" className="py-3 text-[13px] text-[#e8b4b4]">
+          请选择有效日期，结束日期不能早于开始日期。
+        </p>
+      ) : tags.length === 0 && untagged === 0 && (
         <p className="py-3 text-[13px] text-[#8b8b90]">这段时间没有记录</p>
       )}
       {visible.map(({ tag, count }) => renderBar(tag, count))}
@@ -168,7 +206,7 @@ function TagBars({ tagsByRange, onSelect }: {
   )
 }
 
-export function StatsSheet({ stats, onSearch, onClose }: StatsSheetProps) {
+export function StatsSheet({ stats, entries, onSearch, onClose }: StatsSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
   const empty = stats.total === 0
@@ -264,7 +302,7 @@ export function StatsSheet({ stats, onSearch, onClose }: StatsSheetProps) {
                 </dl>
               </section>
               <Heatmap days={stats.days} onSelect={(dayKey) => onSearch({ dayKey })} />
-              <TagBars tagsByRange={stats.tagsByRange} onSelect={onSearch} />
+              <TagBars stats={stats} entries={entries} onSelect={onSearch} />
             </div>
           </>
         )}

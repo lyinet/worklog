@@ -705,6 +705,7 @@ export default function App() {
       {stats && (
         <StatsSheet
           stats={stats}
+          entries={entries}
           onSearch={(target) => {
             setFilters(mergeSearchFilters(EMPTY_FILTERS, target))
             setStatsOpen(false)

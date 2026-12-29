@@ -14,6 +14,7 @@ function renderSheet(...times: number[]) {
   }))
   return renderToStaticMarkup(createElement(StatsSheet, {
     stats: computeStats(entries, today),
+    entries,
     onClose: () => {},
     onSearch: () => {},
   }))
@@ -25,7 +26,7 @@ describe('StatsSheet', () => {
     const group = html.match(/<div role="group" aria-label="标签统计范围"[^>]*>(.*?)<\/div>/)?.[1]
     const options = Array.from((group ?? '').matchAll(/<button [^>]*aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g))
     expect(options.map(([, pressed, label]) => [label, pressed])).toEqual([
-      ['全部', 'true'], ['本周', 'false'], ['本月', 'false'], ['上月', 'false'],
+      ['全部', 'true'], ['本周', 'false'], ['本月', 'false'], ['上月', 'false'], ['自选日期', 'false'],
     ])
   })
 
