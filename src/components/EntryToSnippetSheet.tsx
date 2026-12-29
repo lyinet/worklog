@@ -88,6 +88,7 @@ export function EntryToSnippetSheet({
     submitting.current = false
   }
 
+  const showLabelHint = (draft?.label?.trim().length ?? 0) > MAX_SNIPPET_LABEL_LENGTH
   const length = draft?.body.trim().length ?? 0
   return (
     <dialog
@@ -132,6 +133,7 @@ export function EntryToSnippetSheet({
               <input
                 autoFocus
                 aria-label="片段名称"
+                aria-describedby={showLabelHint ? 'entry-to-snippet-label-hint' : undefined}
                 autoComplete="off"
                 value={draft.label}
                 placeholder="留空使用首行"
@@ -142,8 +144,10 @@ export function EntryToSnippetSheet({
                 className={field}
               />
             </label>
-            {(draft.label?.trim().length ?? 0) > MAX_SNIPPET_LABEL_LENGTH && (
-              <p className="text-[13px] text-[#a1a1a8]">保存时名称会缩短到 {MAX_SNIPPET_LABEL_LENGTH} 字以内</p>
+            {showLabelHint && (
+              <p id="entry-to-snippet-label-hint" className="text-[13px] text-[#a1a1a8]">
+                保存时名称会缩短到 {MAX_SNIPPET_LABEL_LENGTH} 字以内
+              </p>
             )}
             <label className="block text-[13px] text-[#c9c9ce]">
               片段内容
