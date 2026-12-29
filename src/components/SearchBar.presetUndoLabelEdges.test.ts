@@ -315,7 +315,7 @@ describe('管理面板的编辑按钮与撤销条', () => {
         expectButton(view, '取消', '取消重命名：湖畔（#芦苇）')
         expectButton(view, '保存', '保存重命名：湖畔（#芦苇）')
         expect(view.buttons.get('保存')?.props.disabled).toBe(true)
-        expect(view.messages).toEqual(['已删除筛选：山坡（#草地）', '这个筛选已变化，请取消后重新编辑'])
+        expect(view.messages).toEqual(['已删除筛选：山坡（#草地）', '这个筛选已变化，请取消后重新编辑：湖畔（#芦苇）'])
         expectButton(view, '撤销', undo)
       },
     )

@@ -337,7 +337,7 @@ describe('常用筛选管理器撤销删除', () => {
       },
       view => {
         expect(view.rows).toEqual(['常用筛选：清单（关键词 "c"）'])
-        expect(view.alerts).toEqual(['这个筛选已变化，请取消后重新编辑'])
+        expect(view.alerts).toEqual(['这个筛选已变化，请取消后重新编辑：计划（关键词 "a"）'])
         expect(view.hasUndo).toBe(true)
         view.escape()
       },

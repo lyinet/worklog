@@ -56,6 +56,10 @@ function presetLabel(preset: FilterPreset, conditions = presetConditions(preset)
   return `${preset.name}（${conditions}）`
 }
 
+function presetFailureMessage(error: FilterPresetMutationResult['error'], preset: FilterPreset): string {
+  return `${presetErrorMessage(error)}：${presetLabel(preset)}`
+}
+
 const undoVerbs = { rename: '重命名', update: '更新', delete: '删除' }
 
 function undoPreset(action: UndoAction): FilterPreset {
@@ -194,14 +198,14 @@ export function FilterPresetManagerSheet({
   }
 
   function showResult(result: FilterPresetMutationResult, preset: FilterPreset) {
-    setError(result.ok ? null : `${presetErrorMessage(result.error)}：${presetLabel(preset)}`)
+    setError(result.ok ? null : presetFailureMessage(result.error, preset))
   }
 
   function showEditFailure(current: RenameState, result: FilterPresetMutationResult) {
     if (result.error === 'update-conflict' || result.error === 'not-found') {
       edit({ ...current, conflicted: true, preview: result.error === 'not-found' ? undefined : current.preview })
     } else {
-      setError(presetErrorMessage(result.error))
+      showResult(result, current.preview?.original ?? current.original)
     }
   }
 
@@ -251,6 +255,8 @@ export function FilterPresetManagerSheet({
     showResult(onMove(preset.id, direction), preset)
   }
 
+  const conflictMessage = conflicted && renaming &&
+    presetFailureMessage('update-conflict', preview?.original ?? renaming.original)
   const renameLabel = renaming && presetLabel(renaming.original)
   const previewConditions = preview && (describeSearchConditions(preview.filter) ?? '无筛选条件')
   const updateLabel = preview && presetLabel(preview.original, `更新为：${previewConditions}`)
@@ -397,7 +403,7 @@ export function FilterPresetManagerSheet({
                 </button>
               </div>
             )}
-            {conflicted && <p role="alert" className={alertStyle}>{presetErrorMessage('update-conflict')}</p>}
+            {conflictMessage && <p role="alert" className={alertStyle}>{conflictMessage}</p>}
             {error && <p role="alert" className={alertStyle}>{error}</p>}
           </div>
         )}

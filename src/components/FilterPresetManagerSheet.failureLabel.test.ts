@@ -46,7 +46,7 @@ describe('常用筛选管理面板的失败提示', () => {
     )
   })
 
-  it('删除其他行失败后直接保存重命名，保存失败只显示原文', () => {
+  it('删除其他行失败后直接保存重命名，保存失败提示改为指向编辑中的筛选', () => {
     const app = session([lake, garden])
     app.manage(
       click(`重命名常用筛选：${lakeLabel}`),
@@ -62,7 +62,7 @@ describe('常用筛选管理面板的失败提示', () => {
       },
       view => {
         expect(app.setItem).toHaveBeenCalledTimes(2)
-        expect(view.messages).toEqual(['保存失败'])
+        expect(view.messages).toEqual([`保存失败：${lakeLabel}`])
       },
     )
   })

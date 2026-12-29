@@ -15,7 +15,7 @@ const tagged: FilterPreset[] = [
   { id: 'any', name: '任意', filter: { query: '', tag: '绘画', tags: ['绘画', '手工'], tagMatchMode: 'any' } },
   { id: 'all', name: '全部', filter: { query: '', tag: '绘画', tags: ['绘画', '手工'], tagMatchMode: 'all' } },
 ]
-const conflict = '这个筛选已变化，请取消后重新编辑'
+const conflict = (preset: FilterPreset) => `这个筛选已变化，请取消后重新编辑：${presetLabel(preset)}`
 const noMatch = '没有匹配的常用筛选'
 
 function presetLabel(preset: FilterPreset) {
@@ -314,7 +314,7 @@ describe('条件查找与跨页修改', () => {
       view => {
         view.expectMatches(2)
         expect(view.preview).toEqual(['当前条件', '排除：旧稿', '更新为', '关键词 "海边"'])
-        expect(view.text).toContain(conflict)
+        expect(view.text).toContain(conflict(exclude))
         expect(view.buttons.get('更新')?.props.disabled).toBe(true)
         view.otherTab([{ ...changed, name: '选集' }, sketch])
       },
@@ -378,7 +378,8 @@ describe('条件查找与标签同步', () => {
   })
 
   it('合并移除改名目标时，草稿独立保留，既不参与匹配也不创建撤销', () => {
-    const label = rename(tagged[1]!)
+    const target = tagged[1]!
+    const label = rename(target)
     run(tagged,
       search('手工'), click(label),
       view => view.change(label, '手工草稿'),
@@ -386,7 +387,7 @@ describe('条件查找与标签同步', () => {
       view => {
         view.expectMatches(1)
         expect(view.text).toContain(noMatch)
-        expect(view.text).toContain(conflict)
+        expect(view.text).toContain(conflict(target))
         expect(view.value(label)).toBe('手工草稿')
         expect(view.buttons.get('保存')?.props.disabled).toBe(true)
         expect(view.buttons.has('撤销')).toBe(false)
@@ -394,7 +395,7 @@ describe('条件查找与标签同步', () => {
       },
       view => {
         expect(view.value(label)).toBeUndefined()
-        expect(view.text).not.toContain(conflict)
+        expect(view.text).not.toContain(conflict(target))
       },
     )
   })
@@ -415,7 +416,7 @@ describe('条件查找与标签同步', () => {
         expect(view.buttons.has('更新')).toBe(false)
         expect(view.value(rename(all))).toBe('组合草稿')
         expect(view.buttons.get('保存')?.props.disabled).toBe(true)
-        expect(view.text).toContain(conflict)
+        expect(view.text).toContain(conflict(all))
         expect(view.text).toContain('已删除筛选：画册（排除：废稿）')
         view.click('撤销')
       },

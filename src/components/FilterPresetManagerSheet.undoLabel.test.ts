@@ -302,7 +302,7 @@ describe('连续操作与重新打开管理面板', () => {
       },
       click(edit), view => view.change(edit, '山坡'), click('保存'),
       view => {
-        expect(view.messages).toEqual(['已更新筛选：' + updated, '名称已存在'])
+        expect(view.messages).toEqual(['已更新筛选：' + updated, '名称已存在：' + updated])
         expectUndo(view, '撤销更新：' + updated)
       },
     )

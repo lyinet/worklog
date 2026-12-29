@@ -163,14 +163,22 @@ describe('常用筛选管理面板的条件行', () => {
     ['重命名目标不再匹配查找', { edit: 'rename', query: '方案 b' }, '匹配 1 / 2 个常用筛选'],
   ]
 
-  it.each(detachedDraftCases)('%s时，列表外保留草稿且不额外显示条件', (_, options, count) => {
+  it.each(detachedDraftCases)('%s时，列表外保留草稿且草稿区不额外显示条件', (scenario, options, count) => {
     const { html, expectNoCallbacks } = renderManager(editingPresets(), options)
     const beforeList = html.split('<ul')[0]
     expect(html).toContain(count)
     expect(beforeList).toMatch(/<input [^>]*aria-label="重命名常用筛选：方案 a（#绘画）"/)
     expect(beforeList).toContain('value="方案 a"')
     expect(html).not.toContain('aria-label="常用筛选：方案 a')
-    expect(html.replace(/ aria-label="[^"]*"/g, '')).not.toContain('#绘画')
+    const visible = html.replace(/ aria-label="[^"]*"/g, '')
+    const alert = /<p role="alert"[^>]*>([^<]*)<\/p>/
+    if (scenario === '重命名目标被其他页面删除') {
+      expect(visible.match(alert)?.[1]).toBe('这个筛选已变化，请取消后重新编辑：方案 a（#绘画）')
+      expect(visible.replace(alert, '')).not.toContain('#绘画')
+    } else {
+      expect(visible).not.toMatch(alert)
+      expect(visible).not.toContain('#绘画')
+    }
     expect(html).not.toContain('无筛选条件')
     expect(html).toContain('>#手工</p>')
     expectNoCallbacks()

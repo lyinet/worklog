@@ -185,7 +185,7 @@ describe('常用筛选管理面板的编辑和反馈', () => {
       view => view.sync([{ ...lake, id: grove.id }]),
       view => {
         expect(view.value('重命名常用筛选：湖畔（#松树）')).toBe('山林')
-        expect(view.messages).toEqual(['这个筛选已变化，请取消后重新编辑'])
+        expect(view.messages).toEqual([`这个筛选已变化，请取消后重新编辑：${groveLabel}`])
         expect(view.buttons.get('保存')?.props.disabled).toBe(true)
       },
     )
@@ -205,7 +205,7 @@ describe('常用筛选管理面板的编辑和反馈', () => {
       view => view.sync([]),
       view => {
         expect(view.value(renameLabel)).toBe('山林')
-        expect(view.messages).toEqual(['这个筛选已变化，请取消后重新编辑'])
+        expect(view.messages).toEqual([`这个筛选已变化，请取消后重新编辑：${groveLabel}`])
         expect(view.buttons.get('保存')?.props.disabled).toBe(true)
       },
     )

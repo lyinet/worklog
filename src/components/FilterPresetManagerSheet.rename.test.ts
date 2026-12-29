@@ -34,8 +34,8 @@ const renamed = { ...target, name: '总结' }
 const changed = { ...target, filter: { ...target.filter, pinnedOnly: true } }
 const active = { query: '待办', tag: null, untaggedOnly: true }
 const query = ' 复盘  '
-const conflict = '这个筛选已变化，请取消后重新编辑'
 const targetConditions = '关键词 "进展" · #甲 + #乙（满足全部） · 2028-02-29 ~ 2028-03-02'
+const conflict = `这个筛选已变化，请取消后重新编辑：复盘（${targetConditions}）`
 const editLabel = `重命名常用筛选：复盘（${targetConditions}）`
 
 function controls(dialog: JSX.Element) {
@@ -422,14 +422,14 @@ describe('重命名与既有撤销', () => {
     app.open(
       search, edit, preview, click('更新'), editUpdated, type(other.name), save,
       view => {
-        expect(view.alerts).toEqual(['名称已存在'])
+        expect(view.alerts).toEqual(['名称已存在：复盘（关键词 "待办" · 无标签）'])
         expect(view.statuses).toEqual(status)
         expect(view.draft).toBe(other.name)
         view.type('  ')
       },
       save,
       view => {
-        expect(view.alerts).toEqual(['请输入名称'])
+        expect(view.alerts).toEqual(['请输入名称：复盘（关键词 "待办" · 无标签）'])
         expect(view.statuses).toEqual(status)
         cancel(view)
       },
@@ -462,7 +462,7 @@ describe('重命名与既有撤销', () => {
         save(view)
       },
       view => {
-        expect(view.alerts).toEqual(['保存失败'])
+        expect(view.alerts).toEqual([`保存失败：复盘（${targetConditions}）`])
         expect(view.draft).toBe('初稿')
         expect(view.statuses).toEqual(status)
         cancel(view)

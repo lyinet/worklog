@@ -323,14 +323,14 @@ describe('撤销冲突和失败后的操作', () => {
     app.open(
       ...rename, edit(other), type(renamed.name), save,
       view => {
-        expect(view.alerts).toEqual(['名称已存在'])
+        expect(view.alerts).toEqual(['名称已存在：计划（关键词 "安排"）'])
         expect(view.statuses).toEqual([status])
         view.type('初稿')
         app.setItem.mockImplementationOnce(() => { throw new Error('空间不足') })
       },
       save,
       view => {
-        expect(view.alerts).toEqual(['保存失败'])
+        expect(view.alerts).toEqual(['保存失败：计划（关键词 "安排"）'])
         expect(view.draft).toBe('初稿')
         expect(view.statuses).toEqual([status])
         cancel(view)
@@ -349,7 +349,7 @@ describe('撤销冲突和失败后的操作', () => {
       },
       view => {
         expect(view.saveDisabled).toBe(true)
-        expect(view.alerts).toEqual(['这个筛选已变化，请取消后重新编辑'])
+        expect(view.alerts).toEqual(['这个筛选已变化，请取消后重新编辑：计划（关键词 "安排"）'])
         expect(view.statuses).toEqual([status])
         save(oldSave)
         undo(view)
@@ -358,7 +358,7 @@ describe('撤销冲突和失败后的操作', () => {
         expect(view.draft).toBe('定稿')
         expect(view.saveDisabled).toBe(true)
         expect(view.hasUndo).toBe(false)
-        expect(view.alerts).toEqual(['这个筛选已变化，请取消后重新编辑'])
+        expect(view.alerts).toEqual(['这个筛选已变化，请取消后重新编辑：计划（关键词 "安排"）'])
       },
     )
     expect(app.stored()).toStrictEqual([target, changed])

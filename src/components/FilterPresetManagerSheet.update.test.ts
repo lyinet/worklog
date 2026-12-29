@@ -223,7 +223,7 @@ describe('用当前搜索更新常用筛选', () => {
       const app = session(filter)
       app.open(edit, preview, confirm, view => {
         expect(view.conditions[3]).toContain(description)
-        expect(view.alerts).toEqual([message])
+        expect(view.alerts).toEqual([`${message}：${presetLabel(target)}`])
         expect(view.has('撤销')).toBe(false)
         view.click('取消')
       }, view => expect(view.alerts).toEqual([]))
@@ -275,7 +275,7 @@ describe('管理器共用一次撤销', () => {
         confirm(view)
       },
       view => {
-        expect(view.alerts).toEqual(['保存失败'])
+        expect(view.alerts).toEqual([`保存失败：${presetLabel(target)}`])
         expect(view.statuses).toEqual([deleteStatus])
         expect(view.has('更新')).toBe(true)
         view.click('取消')
@@ -325,7 +325,7 @@ describe('管理器共用一次撤销', () => {
       edit, preview, confirm, editSaved, previewSaved, confirm,
       view => {
         expect(app.setItem).toHaveBeenCalledOnce()
-        expect(view.alerts).toEqual(['筛选条件未变化'])
+        expect(view.alerts).toEqual([`筛选条件未变化：${presetLabel(saved)}`])
         expect(view.statuses).toEqual([updateStatus])
         view.click('取消')
       },
@@ -367,7 +367,7 @@ describe('管理器共用一次撤销', () => {
         confirm(view)
       },
       view => {
-        expect(view.alerts).toEqual(['保存失败'])
+        expect(view.alerts).toEqual([`保存失败：${presetLabel(target)}`])
         expect(view.has('撤销')).toBe(false)
         expect(view.conditions).toContain('更新为')
         confirm(view)
@@ -417,7 +417,7 @@ describe('预览期间的列表变化与关闭', () => {
       view => {
         expect(view.rows).toEqual([])
         expect(view.query).toBe(query)
-        expect(view.alerts).toEqual(['这个筛选已变化，请取消后重新编辑'])
+        expect(view.alerts).toEqual([`这个筛选已变化，请取消后重新编辑：${presetLabel(target)}`])
         expect(view.conditions).toContain('更新为')
         view.click('取消')
       },
@@ -442,7 +442,7 @@ describe('预览期间的列表变化与关闭', () => {
         confirm(view)
       },
       view => {
-        expect(view.alerts).toEqual(['这个筛选已变化，请取消后重新编辑'])
+        expect(view.alerts).toEqual([`这个筛选已变化，请取消后重新编辑：${presetLabel(target)}`])
         expect(view.conditions).toEqual([])
         expect(view.value(renameLabel)).toBe('改名草稿')
         expect(view.has('取消')).toBe(true)
