@@ -129,6 +129,21 @@ export function EntryRow({
   }
   const { busy, runAction, save } = useEntryActions(entry, onUpdate, finishEdit)
   const pinned = isEntryPinned(entry)
+  const [pinFailure, setPinFailure] = useState<{ id: string; pinned: boolean } | null>(null)
+  const showPinFailure = pinFailure?.id === entry.id && pinFailure.pinned === pinned
+  // 其他入口改变置顶状态后，即使再切回原状态，也不应恢复旧提示。
+  if (pinFailure && !showPinFailure) setPinFailure(null)
+
+  function handleTogglePin() {
+    void runAction(async (id) => {
+      setPinFailure(null)
+      try {
+        await onTogglePin(id)
+      } catch {
+        setPinFailure({ id, pinned })
+      }
+    })
+  }
 
   useEffect(() => {
     if (!restoredForThisEntry || restoreHandled.current) return
@@ -246,7 +261,7 @@ export function EntryRow({
         <EntryRowActions
           pinned={pinned}
           busy={busy}
-          onTogglePin={() => void runAction(onTogglePin).catch(() => {})}
+          onTogglePin={handleTogglePin}
           onEdit={() => {
             const current = loadEditDraft()
             if (current?.entryId !== entry.id) clearEditDraftForEntry(current?.entryId ?? '')
@@ -268,6 +283,11 @@ export function EntryRow({
             setMode('delete')
           }}
         />
+      )}
+      {showPinFailure && (
+        <p role="alert" className="pb-2 text-[12px] text-[#e8b4b4]">
+          {pinned ? '取消置顶失败，请重试' : '置顶失败，请重试'}
+        </p>
       )}
       {feedback && (
         <p role="status" className={`mb-2 text-[13px] ${feedback.ok ? 'text-[#7ee2a8]' : 'text-[#e8b4b4]'}`}>
