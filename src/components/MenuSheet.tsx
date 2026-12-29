@@ -62,6 +62,7 @@ interface MenuSheetProps extends Pick<FilteredExportOptions, 'matchedNotes'> {
   readSnippetCopyDraft?: SnippetManagerSheetProps['readCopyDraft']
   onAddSnippet: SnippetManagerSheetProps['onAdd']
   onUpdateSnippet: SnippetManagerSheetProps['onUpdate']
+  onUndoSnippetEdit?: SnippetManagerSheetProps['onUndoEdit']
   onDeleteSnippet: SnippetManagerSheetProps['onDelete']
   onRestoreSnippet: SnippetManagerSheetProps['onRestore']
   onMoveSnippet: SnippetManagerSheetProps['onMove']
@@ -237,6 +238,7 @@ export function MenuSheet({
   readSnippetCopyDraft,
   onAddSnippet,
   onUpdateSnippet,
+  onUndoSnippetEdit,
   onDeleteSnippet,
   onRestoreSnippet,
   onMoveSnippet,
@@ -337,6 +339,7 @@ export function MenuSheet({
         readCopyDraft={readSnippetCopyDraft}
         onAdd={onAddSnippet}
         onUpdate={onUpdateSnippet}
+        onUndoEdit={onUndoSnippetEdit}
         onDelete={onDeleteSnippet}
         onRestore={onRestoreSnippet}
         onMove={onMoveSnippet}

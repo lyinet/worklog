@@ -5,8 +5,10 @@ import {
   moveSnippet,
   restoreSnippet,
   snippetCopyDraft,
+  undoSnippetEdit,
   updateSnippet as updateSnippetValue,
   type DeletedSnippet,
+  type EditedSnippet,
   type Snippet,
   type SnippetCopyResult,
   type SnippetDraft,
@@ -22,7 +24,8 @@ export interface UseSnippets {
   reload: () => void
   readCopyDraft: (id: string) => SnippetCopyResult
   add: (draft: SnippetDraft) => SnippetMutationResult
-  update: (id: string, draft: SnippetDraft) => SnippetMutationResult
+  update: (id: string, draft: SnippetDraft, original?: Snippet) => SnippetMutationResult
+  undoEdit: (edited: EditedSnippet) => SnippetMutationResult
   remove: (id: string) => SnippetMutationResult
   restore: (deleted: DeletedSnippet) => SnippetMutationResult
   move: (id: string, direction: SnippetMoveDirection) => SnippetMutationResult
@@ -61,7 +64,7 @@ export function useSnippets(storage?: SnippetStorage): UseSnippets {
     sync(current)
     const result = mutate(current)
     if (!result.ok) return result
-    // 越界移动等操作只刷新列表，不写回。
+    // 未改动的编辑和越界移动只刷新列表，不写回。
     const next = result.snippets
     if (next.length === current.length && next.every((item, i) => item === current[i])) return result
     if (!saveSnippets(next, storageRef.current)) {
@@ -76,7 +79,12 @@ export function useSnippets(storage?: SnippetStorage): UseSnippets {
     [mutateLatest],
   )
   const update = useCallback(
-    (id: string, draft: SnippetDraft) => mutateLatest((current) => updateSnippetValue(current, id, draft)),
+    (id: string, draft: SnippetDraft, original?: Snippet) =>
+      mutateLatest((current) => updateSnippetValue(current, id, draft, { original })),
+    [mutateLatest],
+  )
+  const undoEdit = useCallback(
+    (edited: EditedSnippet) => mutateLatest((current) => undoSnippetEdit(current, edited)),
     [mutateLatest],
   )
   const remove = useCallback(
@@ -94,5 +102,5 @@ export function useSnippets(storage?: SnippetStorage): UseSnippets {
     [mutateLatest],
   )
 
-  return { snippets, reload, readCopyDraft, add, update, remove, restore, move }
+  return { snippets, reload, readCopyDraft, add, update, undoEdit, remove, restore, move }
 }

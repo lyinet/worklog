@@ -20,6 +20,11 @@ export interface DeletedSnippet {
   index: number
 }
 
+export interface EditedSnippet {
+  before: Snippet
+  after: Snippet
+}
+
 export type SnippetMoveDirection = 'up' | 'down'
 
 export type SnippetError =
@@ -28,6 +33,8 @@ export type SnippetError =
   | 'invalid-input'
   | 'limit-reached'
   | 'duplicate-body'
+  | 'edit-conflict'
+  | 'undo-edit-conflict'
   | 'restore-limit-reached'
   | 'restore-duplicate'
   | 'not-found'
@@ -39,6 +46,7 @@ export interface SnippetMutationResult {
   snippets: Snippet[]
   snippet?: Snippet
   deleted?: DeletedSnippet
+  edited?: EditedSnippet
   error?: SnippetError
 }
 
@@ -165,25 +173,66 @@ export function addSnippet(
   return { ok: true, snippets: [...snippets, snippet], snippet }
 }
 
+function sameSnippet(current: Snippet, snapshot: Snippet): boolean {
+  return current.id === snapshot.id && current.label === snapshot.label &&
+    current.body === snapshot.body && current.createdAt === snapshot.createdAt &&
+    current.updatedAt === snapshot.updatedAt
+}
+
+// 撤销和后续编辑都必须比上一版新，避免时钟回拨后合并旧备份又引入已撤销的内容。
+function nextUpdatedAt(current: Snippet, now = Date.now()): number {
+  return Math.max(now, current.updatedAt + 1)
+}
+
 export function updateSnippet(
   snippets: readonly Snippet[],
   id: string,
   draft: SnippetDraft,
-  options: SnippetMutationOptions = {},
+  options: SnippetMutationOptions & { original?: Snippet } = {},
 ): SnippetMutationResult {
   const index = snippets.findIndex((snippet) => snippet.id === id)
-  if (index < 0) return failure(snippets, 'not-found')
+  const current = snippets[index]
+  if (options.original && (!current || !sameSnippet(current, options.original))) {
+    return failure(snippets, 'edit-conflict')
+  }
+  if (!current) return failure(snippets, 'not-found')
+
   const normalized = normalizeDraft(draft)
   if (typeof normalized === 'string') return failure(snippets, normalized)
+  if (normalized.label === current.label && normalized.body === current.body) {
+    return { ok: true, snippets: [...snippets], snippet: current }
+  }
   if (hasDuplicateBody(snippets, normalized.body, id)) return failure(snippets, 'duplicate-body')
 
-  const current = snippets[index]
-  if (!current) return failure(snippets, 'not-found')
   const snippet: Snippet = {
     ...current,
     label: normalized.label,
     body: normalized.body,
-    updatedAt: options.now ?? Date.now(),
+    updatedAt: nextUpdatedAt(current, options.now),
+  }
+  const edited = { before: snippetFields(current), after: snippetFields(snippet) }
+  const next = [...snippets]
+  next[index] = snippet
+  return { ok: true, snippets: next, snippet, edited }
+}
+
+export function undoSnippetEdit(
+  snippets: readonly Snippet[],
+  { before, after }: EditedSnippet,
+  options: SnippetMutationOptions = {},
+): SnippetMutationResult {
+  const index = snippets.findIndex((snippet) => snippet.id === after.id)
+  const current = snippets[index]
+  if (!current || before.id !== after.id || !sameSnippet(current, after)) {
+    return failure(snippets, 'undo-edit-conflict')
+  }
+  if (hasDuplicateBody(snippets, before.body, current.id)) return failure(snippets, 'restore-duplicate')
+
+  const snippet: Snippet = {
+    ...current,
+    label: before.label,
+    body: before.body,
+    updatedAt: nextUpdatedAt(current, options.now),
   }
   const next = [...snippets]
   next[index] = snippet

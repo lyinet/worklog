@@ -39,7 +39,7 @@ function controls(dialog: JSX.Element) {
         visit(children, actions)
         return
       }
-      if (role === 'alert' || role === 'status') notices.push(Children.toArray(children).join(''))
+      if ((role === 'alert' || role === 'status') && children != null) notices.push(Children.toArray(children).join(''))
       if (node.type === 'button') {
         const text = Children.toArray(children).join('')
         buttons.set(label ?? text, node)
@@ -280,7 +280,7 @@ describe('替换已有新增草稿', () => {
     expect(app.setItem).not.toHaveBeenCalled()
   })
 
-  it('确认时重新读取，保留可继续保存的来源编辑，替换本身不提交', () => {
+  it('确认时重新读取，保存冲突时保留来源编辑和副本，不覆盖另一页的修改', () => {
     const app = session()
     app.open(
       change('片段内容', '之前的草稿'), edit, change(editBody, '待保存'), copy,
@@ -300,11 +300,13 @@ describe('替换已有新增草稿', () => {
       },
       view => {
         expect(view.draft.body).toBe(latest.body)
-        expect(view.notices).toContain('已保存片段')
+        expect(view.notices).toContain('这个片段已变化，请取消后重新编辑')
+        expect(view.field(editBody).value).toBe('待保存')
       },
     )
     expect(app.onAdd).not.toHaveBeenCalled()
-    expect(app.saved()).toEqual([other, expect.objectContaining({ id: source.id, body: '待保存' })])
+    expect(app.setItem).not.toHaveBeenCalled()
+    expect(app.saved()).toEqual([other, latest])
   })
 
   it.each([
