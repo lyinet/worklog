@@ -8,6 +8,7 @@ import { normalizeFilterPreset, serializeFilterPresets, type FilterPreset } from
 import { useFilterPresets, type UseFilterPresets } from '../state/useFilterPresets'
 import { FILTER_PRESETS_STORAGE_KEY } from '../storage/filterPresets'
 import { FilterPresetManagerSheet } from './FilterPresetManagerSheet'
+import { addButtonAlias } from './SearchBar.preset.testUtils'
 
 // 服务端渲染不执行 effect，下面单独挂载存储监听，按依赖变化执行管理器的布局回调。
 vi.mock('react', async (importOriginal) => {
@@ -49,7 +50,7 @@ function controls(dialog: JSX.Element) {
       const { children, role, 'aria-label': label } = node.props
       if (node.type === 'button') {
         buttons.set(label ?? String(children), node)
-        if (label && children === '撤销' && !buttons.has('撤销')) buttons.set('撤销', node)
+        addButtonAlias(buttons, node)
       }
       if (node.type === 'li' && label) rows.push(label)
       if (role === 'alert') alerts.push(String(children))

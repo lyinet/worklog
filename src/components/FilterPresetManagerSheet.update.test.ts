@@ -6,6 +6,7 @@ import type { SearchFilters } from '../domain/search'
 import { describeSearchConditions } from '../domain/summary'
 import { useFilterPresets, type UseFilterPresets } from '../state/useFilterPresets'
 import { FilterPresetManagerSheet } from './FilterPresetManagerSheet'
+import { addButtonAlias } from './SearchBar.preset.testUtils'
 
 const target = normalizeFilterPreset({
   id: 'review', name: '复盘',
@@ -43,7 +44,7 @@ function controls(dialog: JSX.Element) {
       if (node.type === 'button') {
         const name = label ?? children
         if (typeof name === 'string') buttons.set(name, node)
-        if (label && children === '撤销' && !buttons.has('撤销')) buttons.set('撤销', node)
+        addButtonAlias(buttons, node)
       }
       visit(children)
     })

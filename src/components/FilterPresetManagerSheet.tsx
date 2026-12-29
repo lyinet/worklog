@@ -249,6 +249,9 @@ export function FilterPresetManagerSheet({
     showResult(onMove(id, direction))
   }
 
+  const renameLabel = renaming && presetLabel(renaming.original)
+  const previewConditions = preview && (describeSearchConditions(preview.filter) ?? '无筛选条件')
+  const updateLabel = preview && presetLabel(preview.original, `更新为：${previewConditions}`)
   const editor = renaming && (preview && editingPreset ? (
     <div ref={editPanel} className="min-w-0 text-[15px] [overflow-wrap:anywhere]">
       <p className="text-[#7ee2a8]">{preview.original.name}</p>
@@ -260,11 +263,27 @@ export function FilterPresetManagerSheet({
         <dt className="text-[13px] text-[#a1a1a8]">当前条件</dt>
         <dd className="mt-1 whitespace-pre-wrap">{describeSearchConditions(editingPreset.filter) ?? '无筛选条件'}</dd>
         <dt className="mt-3 text-[13px] text-[#7ee2a8]">更新为</dt>
-        <dd className="mt-1 whitespace-pre-wrap">{describeSearchConditions(preview.filter) ?? '无筛选条件'}</dd>
+        <dd className="mt-1 whitespace-pre-wrap">{previewConditions}</dd>
       </dl>
       <div className="mt-2 grid grid-cols-2 gap-2">
-        <button type="button" autoFocus onClick={cancelPreview} className={`${secondary} border border-[#52525b]`}>取消</button>
-        <button type="button" disabled={conflicted} onClick={saveUpdate} className={primary}>更新</button>
+        <button
+          type="button"
+          aria-label={`取消更新：${updateLabel}`}
+          autoFocus
+          onClick={cancelPreview}
+          className={`${secondary} border border-[#52525b]`}
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          aria-label={`更新常用筛选：${updateLabel}`}
+          disabled={conflicted}
+          onClick={saveUpdate}
+          className={primary}
+        >
+          更新
+        </button>
       </div>
     </div>
   ) : (
@@ -289,12 +308,22 @@ export function FilterPresetManagerSheet({
         className="w-full min-w-0 rounded-xl border border-[#2f2f34] bg-[#1b1b1f] px-3 py-2.5 text-[15px] text-[#f2f2f4] outline-none focus:border-[#7ee2a8]"
       />
       <div className="mt-2 grid grid-cols-2 gap-2">
-        <button type="button" onClick={cancelRename} className={secondary}>取消</button>
-        <button type="button" disabled={conflicted} onClick={saveRename} className={primary}>保存</button>
+        <button type="button" aria-label={`取消重命名：${renameLabel}`} onClick={cancelRename} className={secondary}>
+          取消
+        </button>
+        <button
+          type="button"
+          aria-label={`保存重命名：${renameLabel}`}
+          disabled={conflicted}
+          onClick={saveRename}
+          className={primary}
+        >
+          保存
+        </button>
         {filters && onUpdate && !conflicted && (
           <button
             type="button"
-            aria-label={`用当前搜索更新：${presetLabel(renaming.original)}`}
+            aria-label={`用当前搜索更新：${renameLabel}`}
             onClick={previewUpdate}
             className={`col-span-2 ${secondary}`}
           >

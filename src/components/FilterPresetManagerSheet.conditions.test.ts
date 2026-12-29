@@ -153,7 +153,7 @@ describe('常用筛选管理面板的条件行', () => {
     expect(html).toContain('>#绘画</dd>')
     expect(html).toContain('>关键词 &quot;新条件&quot;</dd>')
     expect(html.replace(/ aria-label="[^"]*"/g, '').match(/#绘画/g)).toHaveLength(1)
-    expect(html.match(/关键词 &quot;新条件&quot;/g)).toHaveLength(1)
+    expect(html.replace(/ aria-label="[^"]*"/g, '').match(/关键词 &quot;新条件&quot;/g)).toHaveLength(1)
     expect(html).toContain('>#手工</p>')
     expectNoCallbacks()
   })

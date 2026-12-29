@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { syncFilterPresetsOnTagRename, type FilterPreset } from '../domain/filterPresets'
 import { searchFiltersAfterRename } from '../domain/search'
 import type { TagRenamePreview } from '../domain/tagManage'
-import { click, session, type controls } from './SearchBar.preset.testUtils'
+import { buttonLabels, click, session, type controls } from './SearchBar.preset.testUtils'
 
 const grove: FilterPreset = {
   id: 'grove', name: '林间', filter: { query: '', tag: '松树' },
@@ -177,11 +177,7 @@ describe('管理面板操作后的搜索栏条件提示', () => {
     function panelClick(action: RegExp): Step {
       return view => {
         const panel = view.manager()
-        const undo = panel.buttons.get('撤销')
-        const hasUndoAlias = [...panel.buttons].some(([name, button]) => name !== '撤销' && button === undo)
-        const labels = [...panel.buttons.keys()].filter(label =>
-          (!hasUndoAlias || label !== '撤销') && action.test(label),
-        )
+        const labels = buttonLabels(panel.buttons).filter(label => action.test(label))
         const [label] = labels
         if (!label || labels.length !== 1) throw new Error(`无法确定面板按钮 ${action}`)
         panel.click(label)

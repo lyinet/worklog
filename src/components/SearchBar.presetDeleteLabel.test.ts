@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { EMPTY_FILTERS, type SearchFilters } from '../domain/search'
 import { SearchBar } from './SearchBar'
-import { click, controls, session } from './SearchBar.preset.testUtils'
+import { buttonLabels, click, controls, session } from './SearchBar.preset.testUtils'
 
 function renderChip(filter: Partial<SearchFilters>) {
   const onAction = vi.fn(() => ({ ok: true, presets: [] }))
@@ -26,7 +26,7 @@ function renderChip(filter: Partial<SearchFilters>) {
 }
 
 function deleteLabels(view: ReturnType<typeof controls>) {
-  return [...view.buttons.keys()].filter(label => label.startsWith('删除常用筛选：'))
+  return buttonLabels(view.buttons).filter(label => label.startsWith('删除常用筛选：'))
 }
 
 const cases: { name: string; filter: Partial<SearchFilters>; conditions: string }[] = [

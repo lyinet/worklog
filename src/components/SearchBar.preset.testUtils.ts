@@ -7,6 +7,25 @@ import { useFilterPresets, type UseFilterPresets } from '../state/useFilterPrese
 import { FilterPresetManagerSheet } from './FilterPresetManagerSheet'
 import { SearchBar } from './SearchBar'
 
+const actionNames = new Set(['取消', '保存', '更新', '撤销'])
+
+export function addButtonAlias(buttons: Map<string, JSX.Element>, button: JSX.Element) {
+  const { children, 'aria-label': label } = button.props
+  if (label && typeof children === 'string' && actionNames.has(children) && !buttons.has(children)) {
+    buttons.set(children, button)
+  }
+}
+
+export function buttonLabels(buttons: Map<string, JSX.Element>): string[] {
+  const labels: string[] = []
+  for (const [key, button] of buttons) {
+    const label = button.props['aria-label']
+    if (label && key !== label && buttons.get(label) === button) continue
+    labels.push(key)
+  }
+  return labels
+}
+
 export function controls(view: JSX.Element, filters: SearchFilters) {
   const inputs = new Map<string, JSX.Element>()
   const buttons = new Map<string, JSX.Element>()
@@ -23,7 +42,7 @@ export function controls(view: JSX.Element, filters: SearchFilters) {
       if (node.type === 'button') {
         const name = label ?? children
         if (typeof name === 'string') buttons.set(name, node)
-        if (label && children === '撤销' && !buttons.has('撤销')) buttons.set('撤销', node)
+        addButtonAlias(buttons, node)
         if (label?.startsWith('应用常用筛选：') && typeof children === 'string') {
           if (parentIsSpan) chipName = children
           if (!buttons.has(children)) buttons.set(children, node)

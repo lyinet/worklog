@@ -5,6 +5,7 @@ import { normalizeFilterPreset, serializeFilterPresets, type FilterPreset } from
 import { describeSearchConditions } from '../domain/summary'
 import { useFilterPresets, type UseFilterPresets } from '../state/useFilterPresets'
 import { FilterPresetManagerSheet } from './FilterPresetManagerSheet'
+import { addButtonAlias } from './SearchBar.preset.testUtils'
 
 const target = normalizeFilterPreset({
   id: 'review', name: '复盘', filter: { query: '进度', tag: '甲', tags: ['甲', '乙'] },
@@ -32,7 +33,7 @@ function controls(dialog: JSX.Element) {
       if (node.type === 'li' && label) rows.push(label)
       if (node.type === 'button') {
         buttons.set(label ?? String(children), node)
-        if (label && children === '撤销' && !buttons.has('撤销')) buttons.set('撤销', node)
+        addButtonAlias(buttons, node)
       }
       if (node.type === 'input' && label === '查找筛选') fields.search = node
       if (node.type === 'input' && label?.startsWith('重命名常用筛选：')) fields.name = node

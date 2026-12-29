@@ -5,6 +5,7 @@ import { serializeFilterPresets, type FilterPreset } from '../domain/filterPrese
 import { describeSearchConditions } from '../domain/summary'
 import { useFilterPresets, type UseFilterPresets } from '../state/useFilterPresets'
 import { FilterPresetManagerSheet } from './FilterPresetManagerSheet'
+import { addButtonAlias } from './SearchBar.preset.testUtils'
 
 const sketch: FilterPreset = { id: 'sketch', name: '速写本', filter: { query: '草图', tag: null } }
 const exclude: FilterPreset = { id: 'exclude', name: '画册', filter: { query: '', tag: null, excludeQuery: '废稿' } }
@@ -38,7 +39,7 @@ function controls(dialog: JSX.Element, presets: readonly FilterPreset[]) {
       if (node.type === 'button') {
         const name = label ?? children
         if (typeof name === 'string') buttons.set(name, node)
-        if (label && children === '撤销' && !buttons.has('撤销')) buttons.set('撤销', node)
+        addButtonAlias(buttons, node)
       }
       visit(children)
     })

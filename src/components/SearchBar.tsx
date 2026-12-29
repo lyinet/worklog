@@ -217,6 +217,8 @@ export function SearchBar({
   )
   if (alreadyRestored) setDeletedPreset(null)
   const undoTarget = presetManagerOpen || alreadyRestored ? null : deletedPreset
+  const deletedPresetLabel = undoTarget &&
+    `${undoTarget.preset.name}（${describeSearchConditions(undoTarget.preset.filter) ?? '无筛选条件'}）`
   const failedDelete = presetFeedback?.action === 'delete' && matchesFilterPresetSnapshot(
     presets.find(item => item.id === presetFeedback.preset.id), presetFeedback.preset,
   ) ? presetFeedback.preset : null
@@ -553,10 +555,11 @@ export function SearchBar({
       {undoTarget && onRestorePreset && (
         <div className="mt-2 flex min-w-0 items-center gap-2 rounded-xl bg-[#14201a] px-3 text-[#7ee2a8]">
           <p role="status" className="min-w-0 flex-1 py-1 text-[13px] [overflow-wrap:anywhere]">
-            {`已删除筛选：${undoTarget.preset.name}（${describeSearchConditions(undoTarget.preset.filter) ?? '无筛选条件'}）`}
+            {`已删除筛选：${deletedPresetLabel}`}
           </p>
           <button
             type="button"
+            aria-label={`撤销删除常用筛选：${deletedPresetLabel}`}
             onClick={undoDeletePreset}
             className="min-h-11 shrink-0 rounded-lg px-3 text-[15px] font-medium active:bg-[#213b2c]"
           >
