@@ -176,7 +176,7 @@ describe('常用片段管理器失败提示', () => {
     )
   })
 
-  it('编辑保存失败仍显示原文', () => {
+  it('编辑保存失败显示打开编辑时的片段预览', () => {
     const app = session([second])
     app.open(
       edit,
@@ -185,14 +185,14 @@ describe('常用片段管理器失败提示', () => {
         app.failOnce('写入')
         view.click('保存')
       },
-      view => expect(view.alerts).toEqual(['保存失败，请检查设备存储']),
+      view => expect(view.alerts).toEqual(['保存失败，请检查设备存储：' + target]),
     )
   })
 
-  it('删除另一行失败后保存遇到冲突，删除重试成功后仍显示冲突原文', () => {
+  it('删除另一行失败后保存遇到冲突，删除重试成功后仍显示冲突片段的原预览', () => {
     const app = session([first, second])
     const removeFirst = click('删除片段：花园（整理花盆）')
-    const conflict = '这个片段已变化，请取消后重新编辑'
+    const conflict = '这个片段已变化，请取消后重新编辑：' + target
     app.open(
       edit,
       view => view.change('编辑片段内容：' + target, '修剪枝叶'),
@@ -217,7 +217,7 @@ describe('常用片段管理器失败提示', () => {
     )
   })
 
-  it('上移失败后新增纯空白正文，只显示新增校验原文且不保存空片段', () => {
+  it('上移失败后提交空白草稿，提示指向新增片段且不保存空片段', () => {
     const app = session([first, second])
     app.failOnce('写入')
     app.open(
@@ -227,7 +227,7 @@ describe('常用片段管理器失败提示', () => {
         view.change('片段内容', '  \n  ')
       },
       view => view.submit(),
-      view => expect(view.alerts).toEqual(['片段内容不能为空']),
+      view => expect(view.alerts).toEqual(['片段内容不能为空：新增片段']),
     )
     expect(app.saved()).toEqual([first, second])
   })

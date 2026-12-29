@@ -237,6 +237,7 @@ describe('列表变化后的片段标识', () => {
 describe('冲突时的片段标识', () => {
   it('保存时目标已删除，独立草稿保留原标签，剩余同名片段的操作仍指向自身', () => {
     const app = session([first, second])
+    const originalTarget = labelField.slice('编辑片段名称：'.length)
     app.open(
       editBrush,
       view => view.change(labelField, '笔筒'),
@@ -246,7 +247,7 @@ describe('冲突时的片段标识', () => {
         view.click('保存')
       },
       view => {
-        expect(view.alerts).toEqual(['这个片段已变化，请取消后重新编辑'])
+        expect(view.alerts).toEqual(['这个片段已变化，请取消后重新编辑：' + originalTarget])
         expect(view.statuses).toEqual([])
         expectList(view, easel)
         expect(view.value(labelField)).toBe('笔筒')

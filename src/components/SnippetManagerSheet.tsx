@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
-  filterSnippets, normalizeSnippetQuery, snippetBodyPreview, snippetFields, snippetPreviewText,
+  filterSnippets, normalizeSnippetQuery, snippetBodyPreview, snippetFields, snippetLabel, snippetPreviewText,
 } from '../domain/snippets'
 import type {
   DeletedSnippet, EditedSnippet, Snippet, SnippetCopyResult, SnippetDraft, SnippetMoveDirection, SnippetMutationResult,
@@ -39,6 +39,10 @@ function draftOf(snippet: Snippet): SnippetDraft {
   return { label: snippet.label, body: snippet.body }
 }
 
+function failureText(reason: string, target?: string) {
+  return target === undefined ? reason : `${reason}：${target}`
+}
+
 export function SnippetManagerSheet({
   snippets,
   onClose,
@@ -65,7 +69,8 @@ export function SnippetManagerSheet({
   const [busy, setBusy] = useState(false)
   const visibleSnippets = filterSnippets(snippets, query)
   const hasQuery = snippets.length > 0 && normalizeSnippetQuery(query) !== ''
-  const alert = error ?? (editing?.conflicted ? snippetErrorMessage('edit-conflict') : null)
+  const editTarget = editing ? snippetTarget(editing.original) : undefined
+  const alert = error ?? (editing?.conflicted ? failureText(snippetErrorMessage('edit-conflict'), editTarget) : null)
 
   useEffect(() => {
     const panel = dialog.current
@@ -122,7 +127,6 @@ export function SnippetManagerSheet({
 
   function copyToNewDraft() {
     if (!editing || !readCopyDraft || busy) return
-    setMessage(null)
     // 确认期间只记住来源，点击「替换」时再读取一次最新保存的版本。
     let result: SnippetCopyResult
     try {
@@ -132,10 +136,11 @@ export function SnippetManagerSheet({
     }
     if (!result.ok) {
       cancelReplace()
-      setError(snippetErrorMessage(result.error))
+      showFailure(snippetErrorMessage(result.error), editTarget)
       return
     }
     setError(null)
+    setMessage(null)
     if (!editing.confirmingReplace && (newDraft.label || newDraft.body)) {
       setEditing({ ...editing, confirmingReplace: true })
       return
@@ -149,7 +154,7 @@ export function SnippetManagerSheet({
   }
 
   function showFailure(reason: string, target?: string) {
-    setError(target === undefined ? reason : `${reason}：${target}`)
+    setError(failureText(reason, target))
     setMessage(null)
   }
 
@@ -167,14 +172,15 @@ export function SnippetManagerSheet({
     event.preventDefault()
     if (busy) return
     cancelReplace()
+    const { label, body } = newDraft
+    const target = snippetTarget({ label: snippetLabel(body, label), body }) || '新增片段'
     setBusy(true)
     try {
-      if (showResult(onAdd(newDraft), '已添加片段')) {
+      if (showResult(onAdd(newDraft), '已添加片段', target)) {
         setNewDraft({ label: '', body: '' })
       }
     } catch {
-      setError('保存失败，请重试')
-      setMessage(null)
+      showFailure('保存失败，请重试', target)
     } finally {
       setBusy(false)
     }
@@ -185,15 +191,14 @@ export function SnippetManagerSheet({
     setBusy(true)
     try {
       const result = onUpdate(editing.original.id, editing.draft, editing.original)
-      if (!showResult(result, null)) {
+      if (!showResult(result, null, editTarget)) {
         if (result.error === 'edit-conflict') setEditing({ ...editing, conflicted: true })
         return
       }
       if (result.edited) rememberUndo({ kind: 'edit', edited: result.edited })
       setEditing(null)
     } catch {
-      setError('保存失败，请重试')
-      setMessage(null)
+      showFailure('保存失败，请重试', editTarget)
     } finally {
       setBusy(false)
     }
@@ -261,7 +266,6 @@ export function SnippetManagerSheet({
     }
   }
 
-  const editTarget = editing && snippetTarget(editing.original)
   const editForm = editing && (
     <div ref={editPanel}>
       <input

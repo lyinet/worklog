@@ -9,7 +9,7 @@ const body = '编辑片段内容：计划（列步骤 确认）'
 const updatedLabelField = '编辑片段名称：计划（第一步 第二步）'
 const updatedBodyField = '编辑片段内容：计划（第一步 第二步）'
 const query = ' 计划 '
-const conflict = '这个片段已变化，请取消后重新编辑'
+const conflict = '这个片段已变化，请取消后重新编辑：计划（列步骤 确认）'
 const changedBody = '第一步\n\n  第二步'
 const change = (field: string, value: string): Step => view => view.change(field, value)
 const search = change('查找片段', query)
@@ -232,7 +232,7 @@ describe('只撤销最近一次成功的修改或删除', () => {
       },
       change(updatedBodyField, b.body), save,
       view => {
-        expect(view.alerts).toEqual(['已有相同内容的片段'])
+        expect(view.alerts).toEqual(['已有相同内容的片段：计划（第一步 第二步）'])
         expect(view.value(updatedBodyField)).toBe(b.body)
         expect(view.statuses).toEqual(['已修改片段：计划（第一步 第二步）'])
         cancel(view)
@@ -332,7 +332,7 @@ describe.each(['保存', '撤销'])('管理器%s失败和重试', action => {
       },
       view => {
         expect(view.query).toBe(query)
-        expect(view.alerts).toEqual([saving ? error : error + '：计划（第一步 第二步）'])
+        expect(view.alerts).toEqual([error + '：计划（第一步 第二步）'])
         expect(view.statuses).toEqual(['已修改片段：计划（第一步 第二步）'])
         expect(app.setItem).toHaveBeenCalledTimes(reason === '写入' ? 2 : 1)
         if (saving) {

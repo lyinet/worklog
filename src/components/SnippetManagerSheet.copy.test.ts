@@ -192,7 +192,7 @@ describe('复制已保存的片段', () => {
     app.open(
       edit, copy, view => view.submit(),
       view => {
-        expect(view.notices).toContain('已有相同内容的片段')
+        expect(view.notices).toContain('已有相同内容的片段：清单（副本）（检查 材料 整理）')
         expect(view.draft).toEqual({ label: '清单（副本）', body: source.body })
         expect(app.setItem).not.toHaveBeenCalled()
         change('片段内容', '改过的正文')(view)
@@ -223,7 +223,7 @@ describe('复制已保存的片段', () => {
       },
       view => view.submit(),
       view => {
-        expect(view.notices).toContain('最多保存 30 个片段')
+        expect(view.notices).toContain('最多保存 30 个片段：清单（副本）（新的内容）')
         expect(view.field(editLabel).value).toBe('尚未保存')
         expect(view.draft).toEqual({ label: '清单（副本）', body: '新的内容' })
         app.expectFocus(source.body)
@@ -243,7 +243,7 @@ describe('替换已有新增草稿', () => {
         copy(view)
       },
       view => {
-        expect(view.notices).toEqual(['片段已不存在'])
+        expect(view.notices).toEqual(['片段已不存在：清单（检查 材料 整理）'])
         expect(view.buttons.has('替换')).toBe(false)
         expect(view.draft.body).toBe('新增草稿')
         expect(view.field(editLabel).value).toBe('未保存名称')
@@ -300,7 +300,7 @@ describe('替换已有新增草稿', () => {
       },
       view => {
         expect(view.draft.body).toBe(latest.body)
-        expect(view.notices).toContain('这个片段已变化，请取消后重新编辑')
+        expect(view.notices).toContain('这个片段已变化，请取消后重新编辑：清单（检查 材料 整理）')
         expect(view.field(editBody).value).toBe('待保存')
       },
     )
@@ -324,7 +324,7 @@ describe('替换已有新增草稿', () => {
         view.click('替换')
       },
       view => {
-        expect(view.notices).toEqual([error])
+        expect(view.notices).toEqual([error + '：清单（检查 材料 整理）'])
         expect(view.draft).toEqual({ label: '已有名称', body: '已有内容' })
         expect(view.field(editBody).value).toBe('本地编辑')
         expect(view.buttons.has('替换')).toBe(false)

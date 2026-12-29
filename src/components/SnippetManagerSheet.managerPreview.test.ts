@@ -170,6 +170,7 @@ describe('管理器用正文预览区分同名片段', () => {
 
   it('冲突草稿保留打开时的标签，清除查找后行分组显示另一页保存的版本', () => {
     const app = session([first, second])
+    const originalTarget = labelField.slice('编辑片段名称：'.length)
     const latest = { ...second, label: '画具', body: '折叠画布\n摆好画架', updatedAt: 3 }
     app.open(
       view => view.change('查找片段', '画纸'),
@@ -181,7 +182,7 @@ describe('管理器用正文预览区分同名片段', () => {
         view.click('保存')
       },
       view => {
-        expect(view.alerts).toEqual(['这个片段已变化，请取消后重新编辑'])
+        expect(view.alerts).toEqual(['这个片段已变化，请取消后重新编辑：' + originalTarget])
         expect(view.query).toBe('画纸')
         expect(view.rows).toEqual([])
         expect(view.value(labelField)).toBe('纸张')
