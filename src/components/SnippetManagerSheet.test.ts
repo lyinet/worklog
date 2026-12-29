@@ -177,7 +177,9 @@ describe('CaptureBar 常用片段', () => {
       ...common, snippets: [review, snippet, plan],
     }))
     expect(html.match(/aria-label="插入片段：[^"]+"/g)).toEqual([
-      'aria-label="插入片段：复盘"', 'aria-label="插入片段：站会"', 'aria-label="插入片段：计划"',
+      'aria-label="插入片段：复盘（遇到哪些问题？）"',
+      'aria-label="插入片段：站会（今天完成了什么？）"',
+      'aria-label="插入片段：计划（明天做什么？）"',
     ])
   })
 
@@ -187,7 +189,7 @@ describe('CaptureBar 常用片段', () => {
       snippets: [snippet],
     }))
     expect(html).toContain('data-testid="snippet-chips"')
-    expect(html).toContain('aria-label="插入片段：站会"')
+    expect(html).toContain('aria-label="插入片段：站会（今天完成了什么？）"')
     expect(html).toContain('>站会<')
     expect(html).toContain('overflow-x-auto')
     expect(html).toContain('whitespace-nowrap')

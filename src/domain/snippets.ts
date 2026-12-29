@@ -110,20 +110,32 @@ function fallbackLabelPrefix(text: string, limit: number): string {
 }
 
 // 长度按 UTF-16 计数，保留完整后缀，截断点取第一个放不下的字素的起点。
-function labelWithSuffix(label: string, suffix: string): string {
-  const limit = MAX_SNIPPET_LABEL_LENGTH - suffix.length
-  if (label.length <= limit) return label + suffix
+function textWithSuffix(text: string, suffix: string, maxLength: number): string {
+  const limit = maxLength - suffix.length
+  if (text.length <= limit) return text + suffix
   if (typeof Intl === 'undefined' || typeof Intl.Segmenter !== 'function') {
-    return fallbackLabelPrefix(label, limit) + suffix
+    return fallbackLabelPrefix(text, limit) + suffix
   }
-  const segments = new Intl.Segmenter().segment(label)
-  return label.slice(0, segments.containing(limit)?.index ?? 0) + suffix
+  const segments = new Intl.Segmenter().segment(text)
+  return text.slice(0, segments.containing(limit)?.index ?? 0) + suffix
+}
+
+function labelWithSuffix(label: string, suffix: string): string {
+  return textWithSuffix(label, suffix, MAX_SNIPPET_LABEL_LENGTH)
 }
 
 export function snippetLabel(body: string, label?: string): string {
   const candidate = label?.trim() || body.trimStart().split(/[\r\n]/, 1)[0]?.trimEnd() || ''
   if (candidate.length <= MAX_SNIPPET_LABEL_LENGTH) return candidate
   return labelWithSuffix(candidate, '…')
+}
+
+const MAX_SNIPPET_PREVIEW_LENGTH = 40
+
+export function snippetBodyPreview(body: string): string {
+  const normalized = body.replace(/\s+/gu, ' ').trim()
+  if (!normalized || normalized.length <= MAX_SNIPPET_PREVIEW_LENGTH) return normalized
+  return textWithSuffix(normalized, '…', MAX_SNIPPET_PREVIEW_LENGTH).replace(/ +…$/u, '…')
 }
 
 export function snippetCopyDraft({ label, body }: Pick<Snippet, 'label' | 'body'>): Required<SnippetDraft> {

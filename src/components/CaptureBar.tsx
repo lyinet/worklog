@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { canInsertSnippet, insertSnippetAtCursor, type Snippet } from '../domain/snippets'
+import { canInsertSnippet, insertSnippetAtCursor, snippetBodyPreview, type Snippet } from '../domain/snippets'
 import type { TagSuggestion } from '../domain/tagSuggest'
 import { appendVoiceText, clampVoiceText } from '../domain/voiceText'
 import { voiceMessage } from '../domain/voiceErrors'
@@ -190,20 +190,26 @@ export function CaptureBar(props: CaptureBarProps) {
           <div data-testid="snippet-chips" className="mb-2 flex min-w-0 max-w-full items-center gap-2 pl-1">
             <span aria-hidden="true" className="shrink-0 text-[12px] text-[#929299]">片段</span>
             <div role="group" aria-label="常用片段" className="no-scrollbar flex min-w-0 gap-1.5 overflow-x-auto whitespace-nowrap">
-              {snippets.map((snippet) => (
-                <button
-                  key={snippet.id}
-                  type="button"
-                  aria-label={`插入片段：${snippet.label}`}
-                  title={snippet.label}
-                  onPointerDown={(event) => event.preventDefault()}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => insertSnippet(snippet)}
-                  className="flex h-8 max-w-[10rem] shrink-0 items-center rounded-full border border-[#2a2a2e] bg-[#131315] px-2.5 text-[13px] text-[#c9c9ce] transition-colors hover:bg-[#1b1b1f] active:bg-[#232326] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8]"
-                >
-                  <span className="truncate">{snippet.label}</span>
-                </button>
-              ))}
+              {snippets.map((snippet) => {
+                const preview = snippetBodyPreview(snippet.body)
+                const accessibleLabel = preview
+                  ? `插入片段：${snippet.label}（${preview}）`
+                  : `插入片段：${snippet.label}`
+                return (
+                  <button
+                    key={snippet.id}
+                    type="button"
+                    aria-label={accessibleLabel}
+                    title={preview || snippet.label}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => insertSnippet(snippet)}
+                    className="flex h-8 max-w-[10rem] shrink-0 items-center rounded-full border border-[#2a2a2e] bg-[#131315] px-2.5 text-[13px] text-[#c9c9ce] transition-colors hover:bg-[#1b1b1f] active:bg-[#232326] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#7ee2a8]"
+                  >
+                    <span className="truncate">{snippet.label}</span>
+                  </button>
+                )
+              })}
             </div>
           </div>
         )}
