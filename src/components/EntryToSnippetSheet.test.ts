@@ -263,7 +263,8 @@ describe('保存失败和重试', () => {
     const sheet = await openSheet(entry, items)
     sheet.change('临时名称', body)
     sheet.submit()
-    expect(sheet.html()).toMatch(new RegExp('<p role="alert"[^>]*>' + message + '</p>'))
+    const target = body.trim() ? `临时名称（${body.trim()}）` : '临时名称'
+    expect(sheet.html()).toMatch(new RegExp('<p role="alert"[^>]*>' + message + '：' + target + '</p>'))
     expect(sheet.draft()).toEqual({ label: '临时名称', body })
     expect(sheet.props.onSaved).not.toHaveBeenCalled()
     expect(sheet.props.onClose).not.toHaveBeenCalled()

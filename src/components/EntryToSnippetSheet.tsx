@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  MAX_SNIPPET_BODY_LENGTH, MAX_SNIPPET_LABEL_LENGTH, snippetLabel, type SnippetDraft,
+  MAX_SNIPPET_BODY_LENGTH, MAX_SNIPPET_LABEL_LENGTH,
+  snippetBodyPreview, snippetLabel, snippetPreviewText, type SnippetDraft,
 } from '../domain/snippets'
 import type { UseEntries } from '../state/useEntries'
 import type { UseSnippets } from '../state/useSnippets'
@@ -71,6 +72,8 @@ export function EntryToSnippetSheet({
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!draft || isComposing() || submitting.current) return
+    const { label, body } = draft
+    const target = snippetPreviewText(snippetLabel(body, label), snippetBodyPreview(body)) || '新增片段'
     submitting.current = true
     try {
       const result = onAdd(draft)
@@ -78,9 +81,9 @@ export function EntryToSnippetSheet({
         onSaved()
         return
       }
-      setError(snippetErrorMessage(result.error))
+      setError(`${snippetErrorMessage(result.error)}：${target}`)
     } catch {
-      setError(snippetErrorMessage('storage-failed'))
+      setError(`${snippetErrorMessage('storage-failed')}：${target}`)
     }
     submitting.current = false
   }
@@ -161,7 +164,7 @@ export function EntryToSnippetSheet({
             </p>
           </>
         ) : !error && <p role="status" className="text-[13px] text-[#a1a1a8]">正在读取记录…</p>}
-        {error && <p role="alert" className="rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">{error}</p>}
+        {error && <p role="alert" className="min-w-0 rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4] [overflow-wrap:anywhere]">{error}</p>}
         <div className="grid grid-cols-2 gap-2 text-[15px]">
           <button type="button" onClick={onClose} className="rounded-xl bg-[#1b1b1f] py-3 text-[#c9c9ce]">
             取消
