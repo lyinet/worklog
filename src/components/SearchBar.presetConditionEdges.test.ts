@@ -34,7 +34,7 @@ function expectLine(html: string, name: string, conditions: string) {
 describe('搜索栏删除和撤销时的条件提示', () => {
   it('删除匹配项后移除按钮和说明，撤销后在原位恢复两处提示', () => {
     const presets = [grove, lake]
-    const remove = click('删除常用筛选 林间')
+    const remove = click('删除常用筛选：林间（#松树）')
     const deleted = session(presets, grove.filter).open(remove, view => {
       expect(view.names).toEqual(['湖畔'])
       expect(view.buttons.has('应用常用筛选：林间（#松树）')).toBe(false)
@@ -49,7 +49,7 @@ describe('搜索栏删除和撤销时的条件提示', () => {
   })
 
   it('删除其他筛选保留匹配项的提示', () => {
-    const html = session([lake, grove], grove.filter).open(click('删除常用筛选 湖畔'), view => {
+    const html = session([lake, grove], grove.filter).open(click('删除常用筛选：湖畔（关键词 "水面"）'), view => {
       expect(view.names).toEqual(['林间'])
       expectChip(view, '林间', '#松树')
     })
@@ -59,7 +59,7 @@ describe('搜索栏删除和撤销时的条件提示', () => {
   it('撤销时名称被其他条件占用，保留新按钮且不恢复旧说明', () => {
     const app = session([grove], grove.filter)
     const html = app.open(
-      click('删除常用筛选 林间'),
+      click('删除常用筛选：林间（#松树）'),
       view => view.sync([{ ...lake, name: '林间' }]),
       click('撤销'),
       view => {

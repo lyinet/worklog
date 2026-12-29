@@ -88,13 +88,13 @@ describe('搜索栏常用筛选的应用按钮', () => {
     expect(html).toContain(`title="${escaped}"`)
   })
 
-  it('仅当当前条件匹配时按下，删除按钮保留原名称和叉号', () => {
+  it('仅当当前条件匹配时按下，删除按钮的无障碍名称包含条件且仍显示叉号', () => {
     const filter = { ...EMPTY_FILTERS, query: '草稿' }
     const { buttons } = renderChips(filter)
     expect(buttons.get('计划')?.props['aria-pressed']).toBe(false)
     expect(renderChips(filter, filter).buttons.get('计划')?.props['aria-pressed']).toBe(true)
-    const remove = buttons.get('删除常用筛选 计划')
-    expect(remove?.props['aria-label']).toBe('删除常用筛选 计划')
+    const remove = buttons.get('删除常用筛选：计划（关键词 "草稿"）')
+    expect(remove?.props['aria-label']).toBe('删除常用筛选：计划（关键词 "草稿"）')
     expect(remove?.props.title).toBeUndefined()
     expect(remove?.props.children.props.children).toBe('×')
   })
@@ -187,7 +187,7 @@ describe('常用筛选变化后搜索栏的应用按钮', () => {
 
   it('撤销删除后在原位置恢复按钮的无障碍名称和提示', () => {
     session([plan, draft, pinned]).open(
-      click('删除常用筛选 计划一'),
+      click('删除常用筛选：计划一（关键词 "草稿"）'),
       view => {
         expect(view.names).toEqual(['计划', '计划二'])
         expect(view.buttons.has('应用常用筛选：计划一（关键词 "草稿"）')).toBe(false)

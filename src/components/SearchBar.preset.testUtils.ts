@@ -12,7 +12,9 @@ export function controls(view: JSX.Element, filters: SearchFilters) {
   const buttons = new Map<string, JSX.Element>()
   const messages: string[] = []
   const names: string[] = []
-  function visit(nodes: ReactNode) {
+  function visit(nodes: ReactNode, parentIsSpan = false) {
+    // 只配对同一 span 下的应用和删除按钮，名称和条件都可能含括号。
+    let chipName: string | undefined
     Children.forEach(nodes, node => {
       if (!isValidElement<{ children?: ReactNode; role?: string; 'aria-label'?: string }>(node)) return
       const { children, role, 'aria-label': label } = node.props
@@ -21,12 +23,15 @@ export function controls(view: JSX.Element, filters: SearchFilters) {
       if (node.type === 'button') {
         const name = label ?? children
         if (typeof name === 'string') buttons.set(name, node)
-        if (label?.startsWith('应用常用筛选：') && typeof children === 'string' && !buttons.has(children)) {
-          buttons.set(children, node)
+        if (label?.startsWith('应用常用筛选：') && typeof children === 'string') {
+          if (parentIsSpan) chipName = children
+          if (!buttons.has(children)) buttons.set(children, node)
         }
-        if (label?.startsWith('删除常用筛选 ')) names.push(label.slice('删除常用筛选 '.length))
+        if (chipName !== undefined && label?.startsWith('删除常用筛选：')) {
+          names.push(chipName)
+        }
       }
-      visit(children)
+      visit(children, node.type === 'span')
     })
   }
   visit(view)

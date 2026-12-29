@@ -11,7 +11,8 @@ const current = normalizeFilterPreset({
 }).filter
 const name = '常用筛选名称'
 const deleted = '已删除筛选：计划'
-const removePlan = click('删除常用筛选 计划')
+const removePlan = click('删除常用筛选：计划（关键词 "安排"）')
+const removeReview = click('删除常用筛选：复盘（关键词 "总结"）')
 const begin = click('保存当前筛选')
 const undo = click('撤销')
 const manage = click('管理常用筛选')
@@ -59,7 +60,7 @@ describe('撤销删除期间编辑常用筛选名称', () => {
     const html = app.open(
       removePlan, begin,
       view => view.change(name, '未完成'),
-      click('删除常用筛选 复盘'),
+      removeReview,
       view => {
         expect(view.messages).toEqual(['已删除筛选：复盘'])
         expect(view.value(name)).toBe('未完成')
@@ -175,13 +176,13 @@ describe('删除和恢复反馈与名称校验互不覆盖', () => {
       click('保存'),
       view => {
         app.setItem.mockImplementationOnce(() => { throw new Error('写入失败') })
-        view.click('删除常用筛选 复盘')
+        removeReview(view)
       },
       view => {
         expect(view.messages).toEqual(['名称已存在', '删除失败：复盘', deleted])
         expect(view.buttons.has('撤销')).toBe(true)
         expect(JSON.parse(app.data.raw)).toEqual([review])
-        view.click('删除常用筛选 复盘')
+        removeReview(view)
       },
       view => {
         expect(view.messages).toEqual(['已删除筛选：复盘'])
@@ -198,7 +199,7 @@ describe('删除和恢复反馈与名称校验互不覆盖', () => {
       removePlan, begin, click('保存'),
       view => {
         app.getItem.mockImplementationOnce(() => { throw new Error('读取失败') })
-        view.click('删除常用筛选 复盘')
+        removeReview(view)
       },
       view => {
         expect(view.messages).toEqual(['请输入名称', '删除失败：复盘', deleted])
@@ -223,7 +224,7 @@ describe('删除和恢复反馈与名称校验互不覆盖', () => {
       removePlan,
       view => {
         app.setItem.mockImplementationOnce(() => { throw new Error('写入失败') })
-        view.click('删除常用筛选 复盘')
+        removeReview(view)
       },
       view => view.sync([archive, review]),
       view => {
@@ -238,7 +239,7 @@ describe('删除和恢复反馈与名称校验互不覆盖', () => {
       view => {
         expect(view.messages).toEqual([deleted])
         app.getItem.mockImplementationOnce(() => { throw new Error('读取失败') })
-        view.click('删除常用筛选 复盘')
+        removeReview(view)
       },
       view => {
         expect(view.messages).toEqual(['删除失败：复盘', deleted])

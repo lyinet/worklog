@@ -110,14 +110,14 @@ describe('当前常用筛选的条件说明', () => {
   })
 
   it('删除匹配的筛选后隐藏说明，保留删除反馈', () => {
-    const html = session([keyword], keyword.filter).open(click('删除常用筛选 春日'))
+    const html = session([keyword], keyword.filter).open(click('删除常用筛选：春日（关键词 "花园"）'))
     expect(html).toContain('已删除筛选：春日')
     expect(html).not.toContain('当前常用筛选：')
   })
 
   it('撤销删除后恢复匹配筛选的说明和原顺序', () => {
     const html = session([keyword, tree], keyword.filter).open(
-      click('删除常用筛选 春日'),
+      click('删除常用筛选：春日（关键词 "花园"）'),
       view => {
         expect(view.names).toEqual(['林间'])
         view.click('撤销')

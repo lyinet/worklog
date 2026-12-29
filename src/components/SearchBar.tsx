@@ -485,7 +485,7 @@ export function SearchBar({
                   </button>
                   <button
                     type="button"
-                    aria-label={`删除常用筛选 ${preset.name}`}
+                    aria-label={`删除常用筛选：${preset.name}（${conditions}）`}
                     onClick={() => deletePreset(preset.id)}
                     className="shrink-0 px-1.5 py-1 text-[13px] text-[#7a7a80]"
                   >

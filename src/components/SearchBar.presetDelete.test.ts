@@ -9,7 +9,8 @@ const target = normalizeFilterPreset({
 })
 const review = normalizeFilterPreset({ id: 'b', name: '复盘', filter: { query: '总结', tag: null } })
 const added = normalizeFilterPreset({ id: 'c', name: '草稿', filter: { query: '待写', tag: null } })
-const remove = click('删除常用筛选 计划')
+const remove = click('删除常用筛选：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）')
+const removeReview = click('删除常用筛选：复盘（关键词 "总结"）')
 
 describe('搜索栏删除常用筛选', () => {
   it('点击旧标签的删除按钮后按最新顺序显示其他页面新增和修改的筛选', () => {
@@ -92,13 +93,13 @@ describe('搜索栏删除常用筛选', () => {
       remove,
       view => {
         app.setItem.mockImplementationOnce(() => { throw new Error('写入失败') })
-        view.click('删除常用筛选 复盘')
+        removeReview(view)
       },
       view => {
         expect(view.messages).toEqual(['删除失败：复盘', '已删除筛选：计划'])
         expect(view.buttons.has('撤销')).toBe(true)
         expect(app.data.raw).toBe(serializeFilterPresets([review]))
-        view.click('删除常用筛选 复盘')
+        removeReview(view)
       },
       view => {
         expect(view.messages).toEqual(['已删除筛选：复盘'])
@@ -119,7 +120,7 @@ describe('搜索栏删除常用筛选', () => {
       remove,
       view => {
         app.getItem.mockImplementationOnce(() => { throw new Error('读取失败') })
-        view.click('删除常用筛选 复盘')
+        removeReview(view)
       },
       view => {
         expect(view.messages).toEqual(['删除失败：复盘', '已删除筛选：计划'])
@@ -142,7 +143,7 @@ describe('搜索栏删除常用筛选', () => {
       remove,
       view => {
         app.data.raw = '[]'
-        view.click('删除常用筛选 复盘')
+        removeReview(view)
       },
       view => {
         expect(view.hasRow).toBe(false)

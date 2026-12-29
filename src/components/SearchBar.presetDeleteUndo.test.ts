@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeFilterPreset, serializeFilterPresets, type FilterPreset } from '../domain/filterPresets'
 import { EMPTY_FILTERS } from '../domain/search'
+import { describeSearchConditions } from '../domain/summary'
 import { click, session } from './SearchBar.preset.testUtils'
 
 const plan = normalizeFilterPreset({
@@ -17,7 +18,8 @@ const archive = normalizeFilterPreset({
   id: 'c', name: '归档', filter: { query: '入库', tag: null, untaggedOnly: true },
 })
 const added = normalizeFilterPreset({ id: 'd', name: '草稿', filter: { query: '待写', tag: null } })
-const remove = (preset: FilterPreset) => click('删除常用筛选 ' + preset.name)
+const remove = (preset: FilterPreset) =>
+  click(`删除常用筛选：${preset.name}（${describeSearchConditions(preset.filter) ?? '无筛选条件'}）`)
 const undo = click('撤销')
 
 describe('搜索栏撤销删除常用筛选', () => {

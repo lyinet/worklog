@@ -378,7 +378,7 @@ describe('SearchBar', () => {
     const html = renderSearchBar({ query: '联调', tag: null }, undefined, [saved])
     expect(html).toContain('aria-label="常用筛选"')
     expect(html).toMatch(/<button\b[^>]*aria-pressed="true"[^>]*>联调<\/button>/)
-    expect(html).toContain('aria-label="删除常用筛选 联调"')
+    expect(html).toContain('aria-label="删除常用筛选：联调（关键词 &quot;联调&quot;）"')
   })
 
   it('有预设但当前筛选不匹配时 chip 未命中', () => {
