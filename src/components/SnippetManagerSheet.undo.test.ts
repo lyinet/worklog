@@ -92,7 +92,7 @@ describe('常用片段管理器撤销删除', () => {
       click('保存'),
       view => {
         expect(view.hasUndo).toBe(false)
-        expect(view.statuses).toEqual(['已修改片段：计划'])
+        expect(view.statuses).toEqual(['已修改片段：计划（调整步骤）'])
         view.click('上移片段：总结（记录结果）')
       },
       view => view.change('片段内容', '新增内容'),

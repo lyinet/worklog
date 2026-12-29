@@ -234,7 +234,7 @@ export function SnippetManagerSheet({
     try {
       const result = undoAction.kind === 'edit' ? onUndoEdit?.(undoAction.edited) : onRestore(undoAction.deleted)
       const successMessage = undoAction.kind === 'edit'
-        ? '已撤销修改'
+        ? `已撤销修改：${snippetTarget(undoAction.edited.before)}`
         : `已恢复片段：${snippetTarget(undoAction.deleted.snippet)}`
       if (result && showResult(result, successMessage)) {
         rememberUndo(null)
@@ -340,7 +340,7 @@ export function SnippetManagerSheet({
               <div className="flex items-center gap-2 rounded-xl bg-[#14201a] px-3 py-1 text-[#7ee2a8]">
                 <p role="status" className="min-w-0 flex-1 py-1 text-[13px] [overflow-wrap:anywhere]">
                   {undoAction.kind === 'edit'
-                    ? `已修改片段：${undoAction.edited.after.label}`
+                    ? `已修改片段：${snippetTarget(undoAction.edited.after)}`
                     : `已删除片段：${snippetTarget(undoAction.deleted.snippet)}`}
                 </p>
                 <button

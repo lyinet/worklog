@@ -30,19 +30,19 @@ describe('管理器保存和撤销修改', () => {
         expect(view.query).toBe(query)
         expect(view.rows).toEqual([])
         expect(view.text).toContain('没有匹配的片段')
-        expect(view.statuses).toEqual(['已修改片段：复查'])
+        expect(view.statuses).toEqual(['已修改片段：复查（第一步 第二步）'])
         expect(app.saved()).toEqual([{ ...a, label: '复查', body: changedBody, updatedAt: expect.any(Number) }, b])
         undo(view)
       },
       view => {
         expect(view.query).toBe(query)
         expect(view.rows).toEqual(['片段：计划（列步骤 确认）'])
-        expect(view.statuses).toEqual(['已撤销修改'])
+        expect(view.statuses).toEqual(['已撤销修改：计划（列步骤 确认）'])
         expect(view.hasEditUndo).toBe(false)
         expect(view.hasUndo).toBe(false)
       },
     )
-    expect(html).toMatch(/<p role="status"[^>]*>已撤销修改<\/p>/)
+    expect(html).toMatch(/<p role="status"[^>]*>已撤销修改：计划（列步骤 确认）<\/p>/)
     expect(app.saved()).toEqual([{ ...a, updatedAt: expect.any(Number) }, b])
   })
 
@@ -55,7 +55,7 @@ describe('管理器保存和撤销修改', () => {
       ...modify, editChanged, change(updatedLabelField, ' 计划 '), change(updatedBodyField, content), click(action),
       view => {
         expect(view.value(updatedBodyField)).toBeUndefined()
-        expect(view.statuses).toEqual(['已修改片段：计划'])
+        expect(view.statuses).toEqual(['已修改片段：计划（第一步 第二步）'])
         expect(app.setItem).toHaveBeenCalledOnce()
         undo(view)
       },
@@ -69,7 +69,7 @@ describe('管理器保存和撤销修改', () => {
     app.open(
       ...modify, editChanged, change(updatedBodyField, '未保存的改动'), click('复制为新片段'),
       view => {
-        expect(view.statuses).toEqual(['已修改片段：计划'])
+        expect(view.statuses).toEqual(['已修改片段：计划（第一步 第二步）'])
         expect(view.value(updatedBodyField)).toBe('未保存的改动')
         expect(view.value('片段内容')).toBe(changedBody)
         expect(app.setItem).toHaveBeenCalledOnce()
@@ -150,7 +150,7 @@ describe('保存冲突', () => {
       save,
       view => {
         expect(view.query).toBe(query)
-        expect(view.statuses).toEqual(['已修改片段：再改计划'])
+        expect(view.statuses).toEqual(['已修改片段：再改计划（另一页已改）'])
         undo(view)
       },
     )
@@ -170,14 +170,14 @@ describe('只撤销最近一次成功的修改或删除', () => {
       },
       change(updatedLabelField, '新计划'), save,
       view => {
-        expect(view.statuses).toEqual(['已修改片段：新计划'])
+        expect(view.statuses).toEqual(['已修改片段：新计划（第一步 第二步）'])
         oldUndo()
         expect(app.onUndoEdit).not.toHaveBeenCalled()
         undo(view)
         undo(view)
       },
       view => {
-        expect(view.statuses).toEqual(['已撤销修改'])
+        expect(view.statuses).toEqual(['已撤销修改：计划（第一步 第二步）'])
         expect(view.hasEditUndo).toBe(false)
       },
     )
@@ -210,7 +210,7 @@ describe('只撤销最近一次成功的修改或删除', () => {
       },
       view => {
         expect(view.hasUndo).toBe(false)
-        expect(view.statuses).toEqual(['已修改片段：计划'])
+        expect(view.statuses).toEqual(['已修改片段：计划（下一次修改）'])
         undo(view)
       },
     )
@@ -227,14 +227,14 @@ describe('只撤销最近一次成功的修改或删除', () => {
       },
       view => {
         expect(view.alerts).toEqual(['保存失败，请检查设备存储'])
-        expect(view.statuses).toEqual(['已修改片段：计划'])
+        expect(view.statuses).toEqual(['已修改片段：计划（第一步 第二步）'])
         editChanged(view)
       },
       change(updatedBodyField, b.body), save,
       view => {
         expect(view.alerts).toEqual(['已有相同内容的片段'])
         expect(view.value(updatedBodyField)).toBe(b.body)
-        expect(view.statuses).toEqual(['已修改片段：计划'])
+        expect(view.statuses).toEqual(['已修改片段：计划（第一步 第二步）'])
         cancel(view)
       },
       undo,
@@ -275,7 +275,7 @@ describe('撤销冲突', () => {
         expect(view.alerts).toEqual(['这个片段已变化，无法撤销'])
         expect(view.query).toBe(query)
         expect(view.rows).toEqual([])
-        expect(view.statuses).toEqual(['已修改片段：计划'])
+        expect(view.statuses).toEqual(['已修改片段：计划（第一步 第二步）'])
       },
     )
     expect(app.setItem).toHaveBeenCalledOnce()
@@ -292,14 +292,14 @@ describe('撤销冲突', () => {
       },
       view => {
         expect(view.alerts).toEqual(['已有相同片段，无法恢复'])
-        expect(view.statuses).toEqual(['已修改片段：计划'])
+        expect(view.statuses).toEqual(['已修改片段：计划（第一步 第二步）'])
         expect(app.setItem).toHaveBeenCalledOnce()
         app.otherTab([b, app.saved()[1]!])
         undo(view)
       },
       view => {
         expect(view.alerts).toEqual([])
-        expect(view.statuses).toEqual(['已撤销修改'])
+        expect(view.statuses).toEqual(['已撤销修改：计划（列步骤 确认）'])
       },
     )
     expect(app.saved()).toEqual([b, { ...a, updatedAt: expect.any(Number) }])
@@ -333,7 +333,7 @@ describe.each(['保存', '撤销'])('管理器%s失败和重试', action => {
       view => {
         expect(view.query).toBe(query)
         expect(view.alerts).toEqual([error])
-        expect(view.statuses).toEqual(['已修改片段：计划'])
+        expect(view.statuses).toEqual(['已修改片段：计划（第一步 第二步）'])
         expect(app.setItem).toHaveBeenCalledTimes(reason === '写入' ? 2 : 1)
         if (saving) {
           expect(view.value(updatedLabelField)).toBe('新的计划')
@@ -345,7 +345,7 @@ describe.each(['保存', '撤销'])('管理器%s失败和重试', action => {
       view => {
         expect(view.alerts).toEqual([])
         expect(view.query).toBe(query)
-        expect(view.statuses).toEqual([saving ? '已修改片段：新的计划' : '已撤销修改'])
+        expect(view.statuses).toEqual([saving ? '已修改片段：新的计划（第一步 第二步）' : '已撤销修改：计划（列步骤 确认）'])
         expect(view.hasEditUndo).toBe(saving)
         expect(view.value(updatedLabelField)).toBeUndefined()
       },
@@ -366,7 +366,7 @@ describe('管理器顶部提示', () => {
       if (mode === '保存冲突') app.otherTab([...others, { ...a, updatedAt: 20 }])
       save(view)
     })
-    expect(html).toContain(mode === '保存冲突' ? conflict : '已修改片段：' + long)
+    expect(html).toContain(mode === '保存冲突' ? conflict : '已修改片段：' + long + '（列步骤 确认）')
     const panel = html.match(/class="([^"]*\boverflow-y-auto\b[^"]*)"/)?.[1]?.split(' ')
     expect(panel).toEqual(expect.arrayContaining(['px-4', 'pb-4', 'min-w-0']))
     expect(panel?.some(token => /^(p|py|pt)-/.test(token))).toBe(false)

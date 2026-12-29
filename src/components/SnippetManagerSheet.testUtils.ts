@@ -33,6 +33,7 @@ export function controls(dialog: JSX.Element) {
   visit(dialog)
   return {
     statuses, alerts, rows, text,
+    buttonLabels: [...buttons.keys()],
     query: fields.get('查找片段')?.props.value,
     hasUndo: buttons.has('撤销'),
     hasEditUndo: buttons.has('撤销修改'),
@@ -68,10 +69,12 @@ export function session(initial: Snippet[]) {
   const onClose = vi.fn()
   const onRestore = vi.fn<UseSnippets['restore']>()
   const onUndoEdit = vi.fn<UseSnippets['undoEdit']>()
+  const reload = vi.fn<UseSnippets['reload']>()
   function open(...steps: Step[]) {
     function Probe() {
       const [index, setIndex] = useState(0)
       const api = useSnippets(storage)
+      reload.mockImplementation(api.reload)
       const dialog = SnippetManagerSheet({
         snippets: api.snippets, onAdd: api.add, onUpdate: api.update, onMove: api.move,
         readCopyDraft: api.readCopyDraft, onUndoEdit: onUndoEdit.mockImplementation(api.undoEdit),
@@ -87,7 +90,7 @@ export function session(initial: Snippet[]) {
     return renderToStaticMarkup(createElement(Probe))
   }
   return {
-    open, onClose, onRestore, onUndoEdit, setItem,
+    open, reload, onClose, onRestore, onUndoEdit, setItem,
     get raw() { return raw },
     set raw(value: string) { raw = value },
     saved: () => JSON.parse(raw) as Snippet[],

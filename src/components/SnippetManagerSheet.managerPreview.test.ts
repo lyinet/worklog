@@ -151,7 +151,7 @@ describe('管理器用正文预览区分同名片段', () => {
       click('保存'),
       click('编辑片段：清单（铺平画纸 摆好画架）'),
       view => {
-        expect(view.statuses).toEqual(['已修改片段：清单'])
+        expect(view.statuses).toEqual(['已修改片段：清单（铺平画纸 摆好画架）'])
         expect(view.value('编辑片段名称：清单（铺平画纸 摆好画架）')).toBe(second.label)
         expect(view.value('编辑片段内容：清单（铺平画纸 摆好画架）')).toBe(body)
         view.click('取消')
@@ -159,7 +159,7 @@ describe('管理器用正文预览区分同名片段', () => {
       click('撤销修改'),
       editSecond,
       view => {
-        expect(view.statuses).toEqual(['已撤销修改'])
+        expect(view.statuses).toEqual(['已撤销修改：清单（收好画纸）'])
         expect(view.rows).toEqual(rows)
         expect(view.value(labelField)).toBe(second.label)
         expect(view.value(bodyField)).toBe(second.body)
@@ -293,12 +293,12 @@ describe('删除和撤销时的正文预览', () => {
       view => view.change(bodyField, '裁剪画纸'),
       click('保存'),
       view => {
-        expect(view.statuses).toEqual(['已修改片段：清单'])
+        expect(view.statuses).toEqual(['已修改片段：清单（裁剪画纸）'])
         expect(view.hasUndo).toBe(false)
         view.click('撤销修改')
       },
       view => {
-        expect(view.statuses).toEqual(['已撤销修改'])
+        expect(view.statuses).toEqual(['已撤销修改：清单（收好画纸）'])
         expect(view.rows).toEqual(['片段：清单（收好画纸）'])
         expect(view.hasUndo).toBe(false)
       },
