@@ -131,13 +131,17 @@ describe('搜索栏撤销删除和保存名称按钮', () => {
     expect(app.setItem).toHaveBeenCalledTimes(3)
   })
 
-  it('保存当前筛选时按可见文字找到保存和取消，两个按钮均无额外名称', () => {
+  it('保存当前筛选时可按可见文字找到保存和取消，两个按钮都读出当前条件', () => {
     const app = session([grove], current)
     app.open(click('保存当前筛选'), view => {
-      for (const text of ['保存', '取消']) {
+      const labels = {
+        保存: '保存常用筛选（关键词 "水面" · 仅看置顶）',
+        取消: '取消保存常用筛选（关键词 "水面" · 仅看置顶）',
+      }
+      for (const [text, label] of Object.entries(labels)) {
         const button = view.buttons.get(text)
         expect(button?.props.children).toBe(text)
-        expect(button?.props['aria-label']).toBeUndefined()
+        expect(button?.props['aria-label']).toBe(label)
       }
       view.click('取消')
     })

@@ -202,6 +202,7 @@ export function SearchBar({
   }))
   const activeChip = presetChips.find((chip) => chip.active)
   const savingPreset = hasActiveFilter && presetName !== null
+  const namingConditions = describeSearchConditions(filters) ?? '无筛选条件'
   // 清空条件后结束命名，避免撤销或下次输入关键词时重新弹出并抢走焦点。
   if (!hasActiveFilter && presetName !== null) setPresetName(null)
 
@@ -528,13 +529,21 @@ export function SearchBar({
               />
               <button
                 type="button"
+                aria-label={`保存常用筛选（${namingConditions}）`}
                 disabled={invalidCustomRange}
                 onClick={savePreset}
                 className={`${chipClass(true)} disabled:opacity-40`}
               >
                 保存
               </button>
-              <button type="button" onClick={cancelSavingPreset} className={chipClass(false)}>取消</button>
+              <button
+                type="button"
+                aria-label={`取消保存常用筛选（${namingConditions}）`}
+                onClick={cancelSavingPreset}
+                className={chipClass(false)}
+              >
+                取消
+              </button>
             </span>
           )}
           {activeChip && (
