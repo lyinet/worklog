@@ -7,7 +7,7 @@ import { useFilterPresets, type UseFilterPresets } from '../state/useFilterPrese
 import { FilterPresetManagerSheet } from './FilterPresetManagerSheet'
 import { SearchBar } from './SearchBar'
 
-function controls(view: JSX.Element, filters: SearchFilters) {
+export function controls(view: JSX.Element, filters: SearchFilters) {
   const inputs = new Map<string, JSX.Element>()
   const buttons = new Map<string, JSX.Element>()
   const messages: string[] = []
@@ -21,6 +21,9 @@ function controls(view: JSX.Element, filters: SearchFilters) {
       if (node.type === 'button') {
         const name = label ?? children
         if (typeof name === 'string') buttons.set(name, node)
+        if (label?.startsWith('应用常用筛选：') && typeof children === 'string' && !buttons.has(children)) {
+          buttons.set(children, node)
+        }
         if (label?.startsWith('删除常用筛选 ')) names.push(label.slice('删除常用筛选 '.length))
       }
       visit(children)

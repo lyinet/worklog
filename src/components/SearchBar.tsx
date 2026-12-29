@@ -11,7 +11,7 @@ import {
   type FilterPresetMutationResult,
 } from '../domain/filterPresets'
 import { selectedSearchTags, toggleSearchTag, type SearchDateRange, type SearchFilters } from '../domain/search'
-import { formatSearchResultsMarkdown, formatSearchResultsPlainText } from '../domain/summary'
+import { describeSearchConditions, formatSearchResultsMarkdown, formatSearchResultsPlainText } from '../domain/summary'
 import { isValidDayRange } from '../domain/time'
 import type { DayNote, Entry, ReviewOrder } from '../domain/types'
 import { useCopyFeedback, type CopyFeedback } from './clipboard'
@@ -466,10 +466,13 @@ export function SearchBar({
             )}
             {presets.map((preset) => {
               const active = isPresetActive(preset, filters)
+              const conditions = describeSearchConditions(preset.filter) ?? '无筛选条件'
               return (
                 <span key={preset.id} className="inline-flex max-w-full shrink-0 items-center gap-0.5">
                   <button
                     type="button"
+                    aria-label={`应用常用筛选：${preset.name}（${conditions}）`}
+                    title={conditions}
                     aria-pressed={active}
                     onClick={() => applyPreset(preset)}
                     className={chipClass(active, true)}
