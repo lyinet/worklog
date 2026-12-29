@@ -548,8 +548,8 @@ export function SearchBar({
         <p role="status" className="mt-1 text-[12px] text-[#e8b4b4]">{saveMessage}</p>
       )}
       {!presetManagerOpen && failedDelete && (
-        <p role="status" className="mt-1 text-[12px] text-[#e8b4b4] [overflow-wrap:anywhere]">
-          {`删除失败：${failedDelete.name}`}
+        <p role="status" className="mt-1 min-w-0 text-[12px] text-[#e8b4b4] [overflow-wrap:anywhere]">
+          {`删除失败：${failedDelete.name}（${describeSearchConditions(failedDelete.filter) ?? '无筛选条件'}）`}
         </p>
       )}
       {undoTarget && onRestorePreset && (

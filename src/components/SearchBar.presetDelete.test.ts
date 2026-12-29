@@ -44,7 +44,7 @@ describe('搜索栏删除常用筛选', () => {
         remove(view)
       },
       view => {
-        expect(view.feedback).toBe('删除失败：计划')
+        expect(view.feedback).toBe('删除失败：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）')
         app.data.raw = latest
         remove(view)
       },
@@ -71,8 +71,8 @@ describe('搜索栏删除常用筛选', () => {
       },
       view => {
         expect(view.names).toEqual(['计划', '复盘'])
-        expect(view.feedback).toBe('删除失败：计划')
-        expect(view.messages).toEqual(['删除失败：计划'])
+        expect(view.feedback).toBe('删除失败：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）')
+        expect(view.messages).toEqual(['删除失败：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）'])
         expect(view.buttons.has('撤销')).toBe(false)
         expect(app.data.raw).toBe(raw)
         expect(app.setItem).toHaveBeenCalledTimes(fault === '写入失败' ? 1 : 0)
@@ -97,7 +97,7 @@ describe('搜索栏删除常用筛选', () => {
       },
       view => {
         expect(view.messages).toEqual([
-          '删除失败：复盘',
+          '删除失败：复盘（关键词 "总结"）',
           '已删除筛选：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）',
         ])
         expect(view.buttons.has('撤销')).toBe(true)
@@ -127,7 +127,7 @@ describe('搜索栏删除常用筛选', () => {
       },
       view => {
         expect(view.messages).toEqual([
-          '删除失败：复盘',
+          '删除失败：复盘（关键词 "总结"）',
           '已删除筛选：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）',
         ])
         expect(app.setItem).toHaveBeenCalledOnce()
@@ -215,7 +215,7 @@ describe('搜索栏删除常用筛选', () => {
     app.open(
       remove,
       view => {
-        expect(view.feedback).toBe('删除失败：计划')
+        expect(view.feedback).toBe('删除失败：计划（关键词 "整理" · 排除：完成 · #清单 · 本周 · 仅看置顶）')
         view.click('保存当前筛选')
       },
       view => {

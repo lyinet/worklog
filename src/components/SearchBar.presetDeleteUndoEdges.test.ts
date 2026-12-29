@@ -179,7 +179,7 @@ describe('删除和恢复反馈与名称校验互不覆盖', () => {
         removeReview(view)
       },
       view => {
-        expect(view.messages).toEqual(['名称已存在', '删除失败：复盘', deleted])
+        expect(view.messages).toEqual(['名称已存在', '删除失败：复盘（关键词 "总结"）', deleted])
         expect(view.buttons.has('撤销')).toBe(true)
         expect(JSON.parse(app.data.raw)).toEqual([review])
         removeReview(view)
@@ -202,11 +202,11 @@ describe('删除和恢复反馈与名称校验互不覆盖', () => {
         removeReview(view)
       },
       view => {
-        expect(view.messages).toEqual(['请输入名称', '删除失败：复盘', deleted])
+        expect(view.messages).toEqual(['请输入名称', '删除失败：复盘（关键词 "总结"）', deleted])
         view.change(name, '待办')
       },
       view => {
-        expect(view.messages).toEqual(['删除失败：复盘', deleted])
+        expect(view.messages).toEqual(['删除失败：复盘（关键词 "总结"）', deleted])
         view.click('保存')
       },
       view => {
@@ -228,7 +228,7 @@ describe('删除和恢复反馈与名称校验互不覆盖', () => {
       },
       view => view.sync([archive, review]),
       view => {
-        expect(view.messages).toEqual(['删除失败：复盘', deleted])
+        expect(view.messages).toEqual(['删除失败：复盘（关键词 "总结"）', deleted])
         view.sync([archive, { ...review, name: '周末复盘' }])
       },
       view => {
@@ -242,7 +242,7 @@ describe('删除和恢复反馈与名称校验互不覆盖', () => {
         removeReview(view)
       },
       view => {
-        expect(view.messages).toEqual(['删除失败：复盘', deleted])
+        expect(view.messages).toEqual(['删除失败：复盘（关键词 "总结"）', deleted])
         view.sync([archive])
       },
       view => {
