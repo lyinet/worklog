@@ -240,8 +240,9 @@ export function FilterPresetManagerSheet({
         <p className="text-[13px] text-[#a1a1a8]">现名：{editingPreset.name}</p>
       )}
       <dl className="mt-2 rounded-xl bg-[#1b1b1f] p-3">
+        {/* 跨页或标签同步后，当前条件与查找都用最新数据，提交仍校验原快照。 */}
         <dt className="text-[13px] text-[#a1a1a8]">当前条件</dt>
-        <dd className="mt-1 whitespace-pre-wrap">{describeSearchConditions(preview.original.filter) ?? '无筛选条件'}</dd>
+        <dd className="mt-1 whitespace-pre-wrap">{describeSearchConditions(editingPreset.filter) ?? '无筛选条件'}</dd>
         <dt className="mt-3 text-[13px] text-[#7ee2a8]">更新为</dt>
         <dd className="mt-1 whitespace-pre-wrap">{describeSearchConditions(preview.filter) ?? '无筛选条件'}</dd>
       </dl>
