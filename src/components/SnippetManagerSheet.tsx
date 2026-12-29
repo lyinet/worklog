@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { filterSnippets, normalizeSnippetQuery, snippetFields } from '../domain/snippets'
+import {
+  filterSnippets, normalizeSnippetQuery, snippetBodyPreview, snippetFields, snippetPreviewText,
+} from '../domain/snippets'
 import type {
   DeletedSnippet, EditedSnippet, Snippet, SnippetCopyResult, SnippetDraft, SnippetMoveDirection, SnippetMutationResult,
 } from '../domain/snippets'
@@ -430,6 +432,8 @@ export function SnippetManagerSheet({
           <ul className="mt-3 divide-y divide-[#232326] rounded-xl border border-[#232326]">
             {visibleSnippets.map((snippet, index) => {
               const isEditing = editing?.original.id === snippet.id
+              const preview = snippetBodyPreview(snippet.body)
+              const actionTarget = snippetPreviewText(snippet.label, preview)
               return (
                 <li key={snippet.id} role="group" aria-label={`片段：${snippet.label}`} className="p-3">
                   {isEditing ? editForm : (
@@ -440,7 +444,7 @@ export function SnippetManagerSheet({
                         <button
                           type="button"
                           disabled={busy || hasQuery || index === 0}
-                          aria-label={`上移片段：${snippet.label}`}
+                          aria-label={`上移片段：${actionTarget}`}
                           onClick={() => move(snippet.id, 'up')}
                           className={rowAction}
                         >
@@ -449,7 +453,7 @@ export function SnippetManagerSheet({
                         <button
                           type="button"
                           disabled={busy || hasQuery || index === snippets.length - 1}
-                          aria-label={`下移片段：${snippet.label}`}
+                          aria-label={`下移片段：${actionTarget}`}
                           onClick={() => move(snippet.id, 'down')}
                           className={rowAction}
                         >
@@ -458,7 +462,7 @@ export function SnippetManagerSheet({
                         <button
                           type="button"
                           disabled={busy || editing?.conflicted}
-                          aria-label={`编辑片段：${snippet.label}`}
+                          aria-label={`编辑片段：${actionTarget}`}
                           onClick={() => {
                             setError(null)
                             setEditing({ original: snippetFields(snippet), draft: draftOf(snippet) })
@@ -470,7 +474,7 @@ export function SnippetManagerSheet({
                         <button
                           type="button"
                           disabled={busy}
-                          aria-label={`删除片段：${snippet.label}`}
+                          aria-label={`删除片段：${actionTarget}`}
                           onClick={() => remove(snippet.id)}
                           className={`${rowAction} text-[#c98b8b]`}
                         >

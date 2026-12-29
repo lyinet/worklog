@@ -63,25 +63,25 @@ describe('SnippetManagerSheet', () => {
     expect(html).toContain('>今天完成了什么？<')
     expect(html).toContain('role="group" aria-label="片段：站会"')
     expect(html).toContain('aria-labelledby="snippet-manager-title"')
-    expect(html).toContain('aria-label="编辑片段：站会"')
-    expect(html).toContain('aria-label="删除片段：站会"')
+    expect(html).toContain('aria-label="编辑片段：站会（今天完成了什么？）"')
+    expect(html).toContain('aria-label="删除片段：站会（今天完成了什么？）"')
   })
 
   it('单项的上移和下移都禁用', () => {
     expect(moveButtons(renderManager([snippet]))).toEqual([
-      { label: '上移片段：站会', disabled: true },
-      { label: '下移片段：站会', disabled: true },
+      { label: '上移片段：站会（今天完成了什么？）', disabled: true },
+      { label: '下移片段：站会（今天完成了什么？）', disabled: true },
     ])
   })
 
   it('按手动顺序展示每项的移动按钮，只禁用首项上移和末项下移', () => {
     expect(moveButtons(renderManager([review, snippet, plan]))).toEqual([
-      { label: '上移片段：复盘', disabled: true },
-      { label: '下移片段：复盘', disabled: false },
-      { label: '上移片段：站会', disabled: false },
-      { label: '下移片段：站会', disabled: false },
-      { label: '上移片段：计划', disabled: false },
-      { label: '下移片段：计划', disabled: true },
+      { label: '上移片段：复盘（遇到哪些问题？）', disabled: true },
+      { label: '下移片段：复盘（遇到哪些问题？）', disabled: false },
+      { label: '上移片段：站会（今天完成了什么？）', disabled: false },
+      { label: '下移片段：站会（今天完成了什么？）', disabled: false },
+      { label: '上移片段：计划（明天做什么？）', disabled: false },
+      { label: '下移片段：计划（明天做什么？）', disabled: true },
     ])
   })
 
@@ -99,10 +99,10 @@ describe('SnippetManagerSheet', () => {
     expect(html).toContain('查找时不能调整顺序')
     expect(html).not.toContain('片段：复盘')
     expect(moveButtons(html)).toEqual([
-      { label: '上移片段：站会', disabled: true },
-      { label: '下移片段：站会', disabled: true },
-      { label: '上移片段：计划', disabled: true },
-      { label: '下移片段：计划', disabled: true },
+      { label: '上移片段：站会（今天完成了什么？）', disabled: true },
+      { label: '下移片段：站会（今天完成了什么？）', disabled: true },
+      { label: '上移片段：计划（明天做什么？）', disabled: true },
+      { label: '下移片段：计划（明天做什么？）', disabled: true },
     ])
   })
 

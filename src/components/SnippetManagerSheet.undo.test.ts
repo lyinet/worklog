@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import type { Snippet } from '../domain/snippets'
+import { snippetBodyPreview, snippetPreviewText, type Snippet } from '../domain/snippets'
 import { click, session } from './SnippetManagerSheet.testUtils'
 
 const a = { id: 'a', label: '计划', body: '列出步骤', createdAt: 1, updatedAt: 2 }
 const b = { id: 'b', label: '检查', body: '校对\n复查', createdAt: 3, updatedAt: 4 }
 const c = { id: 'c', label: '总结', body: '记录结果', createdAt: 5, updatedAt: 6 }
 
-const remove = (snippet: Snippet) => click('删除片段：' + snippet.label)
+const remove = (snippet: Snippet) => click(
+  `删除片段：${snippetPreviewText(snippet.label, snippetBodyPreview(snippet.body))}`,
+)
 const undo = click('撤销')
 
 describe('常用片段管理器撤销删除', () => {
@@ -85,13 +87,13 @@ describe('常用片段管理器撤销删除', () => {
     const app = session([a, b, c])
     app.open(
       remove(b),
-      click('编辑片段：计划'),
+      click('编辑片段：计划（列出步骤）'),
       view => view.change('编辑片段内容：计划', '调整步骤'),
       click('保存'),
       view => {
         expect(view.hasUndo).toBe(false)
         expect(view.statuses).toEqual(['已修改片段：计划'])
-        view.click('上移片段：总结')
+        view.click('上移片段：总结（记录结果）')
       },
       view => view.change('片段内容', '新增内容'),
       view => view.submit(),

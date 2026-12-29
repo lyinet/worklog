@@ -121,7 +121,7 @@ function session(initial: Snippet[] = [source, other]) {
 
 const click = (name: string): Step => view => view.click(name)
 const change = (name: string, value: string): Step => view => view.field(name).onChange({ target: { value } })
-const edit = click('编辑片段：清单')
+const edit = click('编辑片段：清单（检查 材料 整理）')
 const copy = click('复制为新片段')
 
 describe('复制已保存的片段', () => {
@@ -140,7 +140,7 @@ describe('复制已保存的片段', () => {
       view => {
         expect(view.draft).toEqual({ label: '清单（副本）', body: source.body })
         expect(view.fields.has(editBody)).toBe(false)
-        expect(view.buttons.has('编辑片段：清单')).toBe(true)
+        expect(view.buttons.has('编辑片段：清单（检查 材料 整理）')).toBe(true)
         app.expectFocus(source.body)
       },
     )
@@ -175,11 +175,11 @@ describe('复制已保存的片段', () => {
       edit, change(editBody, '暂改'), change(editBody, source.body),
       view => {
         app.otherTab([latest, other])
-        view.click('删除片段：计划')
+        view.click('删除片段：计划（列出步骤）')
       },
       copy,
       view => {
-        expect(view.buttons.has('编辑片段：新清单')).toBe(true)
+        expect(view.buttons.has('编辑片段：新清单（新增项目 重新排序 🌱）')).toBe(true)
         expect(view.buttons.has('保存')).toBe(false)
         expect(view.draft.body).toBe(latest.body)
         app.expectFocus(latest.body)
@@ -373,7 +373,7 @@ describe('替换已有新增草稿', () => {
 it('复制后保留查找和待撤销的删除，撤销时副本也不丢失', () => {
   const app = session()
   app.open(
-    click('删除片段：计划'), change('查找片段', ' 清单 '), edit, copy,
+    click('删除片段：计划（列出步骤）'), change('查找片段', ' 清单 '), edit, copy,
     view => {
       expect(view.field('查找片段').value).toBe(' 清单 ')
       expect(view.notices).toContain('已删除片段：计划')

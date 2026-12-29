@@ -10,7 +10,8 @@ const conflict = '这个片段已变化，请取消后重新编辑'
 const changedBody = '第一步\n\n  第二步'
 const change = (field: string, value: string): Step => view => view.change(field, value)
 const search = change('查找片段', query)
-const edit = click('编辑片段：计划')
+const edit = click('编辑片段：计划（列步骤 确认）')
+const editChanged = click('编辑片段：计划（第一步 第二步）')
 const save = click('保存')
 const cancel = click('取消')
 const undo = click('撤销修改')
@@ -48,7 +49,7 @@ describe('管理器保存和撤销修改', () => {
   ])('已有修改撤销时，$action 后不写入、不替换撤销', ({ action, content }) => {
     const app = session([a])
     app.open(
-      ...modify, edit, change(label, ' 计划 '), change(body, content), click(action),
+      ...modify, editChanged, change(label, ' 计划 '), change(body, content), click(action),
       view => {
         expect(view.value(body)).toBeUndefined()
         expect(view.statuses).toEqual(['已修改片段：计划'])
@@ -63,7 +64,7 @@ describe('管理器保存和撤销修改', () => {
   it('复制保存版本为新片段时保留未保存编辑和修改撤销，撤销后两份草稿仍在', () => {
     const app = session([a, b])
     app.open(
-      ...modify, edit, change(body, '未保存的改动'), click('复制为新片段'),
+      ...modify, editChanged, change(body, '未保存的改动'), click('复制为新片段'),
       view => {
         expect(view.statuses).toEqual(['已修改片段：计划'])
         expect(view.value(body)).toBe('未保存的改动')
@@ -122,7 +123,7 @@ describe('保存冲突', () => {
     const app = session([a, b])
     const latest = { ...a, label: '新计划', body: '另一页已改', updatedAt: 12 }
     app.open(
-      click('删除片段：清单'), search, edit,
+      click('删除片段：清单（检查材料）'), search, edit,
       view => {
         app.otherTab([latest])
         save(view)
@@ -134,7 +135,7 @@ describe('保存冲突', () => {
         expect(app.setItem).toHaveBeenCalledOnce()
         cancel(view)
       },
-      click('编辑片段：新计划'),
+      click('编辑片段：新计划（另一页已改）'),
       view => {
         expect(view.value('编辑片段内容：新计划')).toBe(latest.body)
         view.change('编辑片段名称：新计划', '再改计划')
@@ -158,7 +159,7 @@ describe('只撤销最近一次成功的修改或删除', () => {
       ...modify,
       view => {
         oldUndo = () => undo(view)
-        edit(view)
+        editChanged(view)
       },
       change(label, '新计划'), save,
       view => {
@@ -184,7 +185,7 @@ describe('只撤销最近一次成功的修改或删除', () => {
     app.open(
       ...modify,
       view => {
-        view.click('删除片段：清单')
+        view.click('删除片段：清单（检查材料）')
         undo(view)
         expect(app.onUndoEdit).not.toHaveBeenCalled()
       },
@@ -192,7 +193,7 @@ describe('只撤销最近一次成功的修改或删除', () => {
         expect(view.statuses).toEqual(['已删除片段：清单'])
         expect(view.hasEditUndo).toBe(false)
         restore = () => view.click('撤销')
-        edit(view)
+        editChanged(view)
       },
       change(body, '下一次修改'),
       view => {
@@ -215,12 +216,12 @@ describe('只撤销最近一次成功的修改或删除', () => {
       ...modify,
       view => {
         app.failOnce('写入')
-        view.click('删除片段：清单')
+        view.click('删除片段：清单（检查材料）')
       },
       view => {
         expect(view.alerts).toEqual(['保存失败，请检查设备存储'])
         expect(view.statuses).toEqual(['已修改片段：计划'])
-        edit(view)
+        editChanged(view)
       },
       change(body, b.body), save,
       view => {
@@ -309,7 +310,7 @@ describe.each(['保存', '撤销'])('管理器%s失败和重试', action => {
   ])('$reason 失败后保留原撤销和草稿，修复后可以重试', ({ reason, error }) => {
     const app = session([a, b])
     const submit = saving ? save : undo
-    const prepare = saving ? [edit, change(label, '新的计划')] : []
+    const prepare = saving ? [editChanged, change(label, '新的计划')] : []
     let valid!: string
     app.open(
       search, ...modify, ...prepare,
