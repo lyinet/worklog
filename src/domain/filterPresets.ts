@@ -6,6 +6,7 @@ import {
   type SearchFilters,
 } from './search'
 import { sameStoredValue } from './storedValue'
+import { describeSearchConditions } from './summary'
 import type { TagRenamePreview } from './tagManage'
 import { isValidDayRange } from './time'
 
@@ -66,7 +67,10 @@ export function normalizeFilterPresetQuery(query: string): string {
 export function filterFilterPresets(presets: readonly FilterPreset[], query: string): FilterPreset[] {
   const normalizedQuery = normalizeFilterPresetQuery(query)
   if (!normalizedQuery) return [...presets]
-  return presets.filter(({ name }) => name.toLowerCase().includes(normalizedQuery))
+  return presets.filter(({ name, filter }) =>
+    name.toLowerCase().includes(normalizedQuery) ||
+    (describeSearchConditions(filter) ?? '无筛选条件').toLowerCase().includes(normalizedQuery),
+  )
 }
 
 const DATE_RANGES = new Set<SearchFilters['dateRange']>([

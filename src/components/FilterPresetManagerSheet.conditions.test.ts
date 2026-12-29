@@ -182,16 +182,18 @@ describe('常用筛选管理面板的条件行', () => {
     expectNoCallbacks()
   })
 
-  it('查找只按名称过滤，显示命中行的条件且不调用任何回调', () => {
+  it('按条件和名称命中的两行各自显示原条件，且不调用任何回调', () => {
     const { html, expectNoCallbacks } = renderManager([
       preset({ query: '方案 b' }),
       preset({ tags: ['手工'] }, 'b'),
     ], { query: '方案 b' })
-    expect(html).toContain('匹配 1 / 2 个常用筛选')
-    expect(html).not.toContain('aria-label="常用筛选：方案 a"')
-    expect(html).not.toContain('关键词 &quot;方案 b&quot;')
-    expect(html).toContain('aria-label="常用筛选：方案 b"')
-    expect(html).toContain('>#手工</p>')
+    expect(html).toContain('匹配 2 / 2 个常用筛选')
+    const rows = html.match(/<li [^>]*>[\s\S]*?<\/li>/g) ?? []
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toContain('aria-label="常用筛选：方案 a"')
+    expect(rows[0]).toContain('>关键词 &quot;方案 b&quot;</p>')
+    expect(rows[1]).toContain('aria-label="常用筛选：方案 b"')
+    expect(rows[1]).toContain('>#手工</p>')
     expectNoCallbacks()
   })
 })

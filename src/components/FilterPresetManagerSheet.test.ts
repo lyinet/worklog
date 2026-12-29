@@ -79,8 +79,15 @@ describe('FilterPresetManagerSheet', () => {
     expect(html.indexOf('>WEEKLY REVIEW<')).toBeLessThan(html.indexOf('>weekly plan<'))
   })
 
-  it('查找只匹配名称，零匹配时显示独立空状态和清除查找按钮', () => {
+  it('名称未命中时可按关键词查找到预设', () => {
     const html = renderManager([preset('release', '站会')], undefined, 'release')
+    expect(html).toContain('匹配 1 / 1 个常用筛选')
+    expect(rowLabels(html)).toEqual(['站会'])
+    expect(html).toContain('>关键词 &quot;release&quot;</p>')
+  })
+
+  it('名称和条件都未命中时显示独立空状态和清除查找按钮', () => {
+    const html = renderManager([preset('release', '站会')], undefined, '归档')
     expect(html).toContain('匹配 0 / 1 个常用筛选')
     expect(html).toContain('没有匹配的常用筛选')
     expect(html).toContain('>清除查找</button>')

@@ -33,7 +33,7 @@ function preset(id: string, changes: Partial<SearchFilters> = {}, name = id): Fi
 }
 
 describe('filter presets', () => {
-  it('按名称大小写不敏感地匹配预设，并去掉查询首尾空白', () => {
+  it('按名称或关键词匹配预设，忽略大小写和查询首尾空白', () => {
     const values = [
       preset('release', { query: '发布' }, 'WEEKLY REVIEW'),
       preset('review', { query: '复盘' }, 'weekly plan'),
@@ -48,8 +48,35 @@ describe('filter presets', () => {
     expect(weeklyMatches[1]).toBe(values[1])
     expect(filterFilterPresets(values, 'WEEKLY').map(({ id }) => id)).toEqual(['release', 'review'])
     expect(filterFilterPresets(values, 'lease').map(({ id }) => id)).toEqual(['plan'])
-    expect(filterFilterPresets(values, ' 发布 ')).toEqual([])
+    expect(filterFilterPresets(values, ' 发布 ')).toEqual([values[0]])
+    expect(filterFilterPresets(values, '归档')).toEqual([])
     expect(values).toEqual(before)
+  })
+
+  it('按面板显示的标签、排除文字、日期和空条件文案查找', () => {
+    const tagged = preset('tagged', { tags: ['Blue'] })
+    const excluded = preset('excluded', { excludeQuery: '草稿' })
+    const weekly = preset('weekly', { dateRange: 'thisWeek' })
+    const day = preset('day', { dayKey: '2026-05-12' })
+    const empty = { id: 'empty', name: '全部', filter: filter({}) }
+    const values = [tagged, excluded, weekly, day, empty]
+
+    expect(filterFilterPresets(values, '  #bLuE  ')).toEqual([tagged])
+    expect(filterFilterPresets(values, '排除：草稿')).toEqual([excluded])
+    expect(filterFilterPresets(values, '本周')).toEqual([weekly])
+    expect(filterFilterPresets(values, '2026-05-12')).toEqual([day])
+    expect(filterFilterPresets(values, '无筛选条件')).toEqual([empty])
+  })
+
+  it('名称和条件混合命中时保留原顺序，每个预设只出现一次', () => {
+    const byCondition = preset('first', { query: 'Blue sky' }, '绘画')
+    const other = preset('second', { query: '手工' }, '折纸')
+    const byName = preset('third', { query: '音乐' }, 'Blue notes')
+    const both = preset('fourth', { tags: ['blue'] }, 'BLUE')
+    const values = [byCondition, other, byName, both]
+
+    expect(filterFilterPresets(values, '  bLUe ')).toEqual([byCondition, byName, both])
+    expect(values).toEqual([byCondition, other, byName, both])
   })
 
   it('空查询返回保持顺序的浅拷贝，且不修改输入', () => {
