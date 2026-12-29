@@ -66,7 +66,7 @@ function session(initial: FilterPreset[]) {
       const [index, setIndex] = useState(0)
       const api = useFilterPresets(storage)
       const dialog = FilterPresetManagerSheet({
-        presets: api.presets, onClose, onRename: api.rename, onMove: api.move,
+        presets: api.presets, onClose, onRename: api.rename, onUndoRename: api.undoRename, onMove: api.move,
         onDelete: api.removeWithUndo, onRestore: onRestore.mockImplementation(api.restore),
       })
       const step = steps[index]
@@ -190,13 +190,13 @@ describe('常用筛选管理器撤销删除', () => {
     }
   })
 
-  it('重命名和移动其他筛选保留撤销，恢复后仍可操作恢复的筛选', () => {
+  it('删除替换重命名提示，移动其他筛选保留删除撤销，恢复后仍可操作', () => {
     const app = session([a, b, c])
     app.open(
-      remove(b),
       click('重命名常用筛选：计划'),
       view => view.change('重命名常用筛选：计划', '新计划'),
       click('保存'),
+      remove(b),
       view => {
         expect(view.statuses).toEqual(['已删除筛选：复盘'])
         view.click('上移常用筛选：清单')
@@ -209,7 +209,10 @@ describe('常用筛选管理器撤销删除', () => {
       click('重命名常用筛选：复盘'),
       view => view.change('重命名常用筛选：复盘', '新复盘'),
       click('保存'),
-      view => expect(view.hasUndo).toBe(false),
+      view => {
+        expect(view.hasUndo).toBe(true)
+        expect(view.statuses).toEqual(['已重命名筛选：新复盘'])
+      },
     )
     expect(app.saved()).toEqual([c, { ...a, name: '新计划' }, { ...b, name: '新复盘' }])
   })

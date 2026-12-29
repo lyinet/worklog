@@ -2,6 +2,7 @@ import type { FilterPreset } from './filterPresets'
 import { latestEntriesById } from './import'
 import type { Snippet } from './snippets'
 import { pendingIdSet, type PendingIds } from './removal'
+import { sameStoredValue } from './storedValue'
 import type { DayNote, Entry } from './types'
 
 export interface ImportUndoSnapshot {
@@ -73,20 +74,6 @@ export function planImportUndo(
     for (const entry of writes) kept.delete(entry.id)
   }
   return { deletes, writes, skippedModified: kept.size, keptEntryIds: [...kept] }
-}
-
-/** 按快照逐层核对原始 JSON，数组顺序和额外字段都算变动。 */
-function sameStoredValue(current: unknown, saved: unknown): boolean {
-  if (current === saved) return true
-  if (!current || typeof current !== 'object' || !saved || typeof saved !== 'object') return false
-  if (Array.isArray(saved)) {
-    return Array.isArray(current) && current.length === saved.length &&
-      saved.every((item, i) => sameStoredValue(current[i], item))
-  }
-  const fields = Object.entries(saved)
-  return !Array.isArray(current) && Object.keys(current).length === fields.length &&
-    fields.every(([key, value]) => Object.hasOwn(current, key) &&
-      sameStoredValue((current as Record<string, unknown>)[key], value))
 }
 
 export function sameSnippets(current: readonly unknown[], after: readonly Snippet[]): boolean {

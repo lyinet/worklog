@@ -724,6 +724,7 @@ export default function App() {
           filters={filters}
           onClose={() => setFilterPresetManagerOpen(false)}
           onRename={filterPresets.rename}
+          onUndoRename={filterPresets.undoRename}
           onUpdate={filterPresets.update}
           onUndoUpdate={filterPresets.undoUpdate}
           onDelete={filterPresets.removeWithUndo}

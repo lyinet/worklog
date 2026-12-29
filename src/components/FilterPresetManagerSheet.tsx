@@ -18,6 +18,7 @@ export interface FilterPresetManagerSheetProps {
   filters?: SearchFilters
   onClose: () => void
   onRename: (id: string, name: string, original: FilterPreset) => FilterPresetMutationResult
+  onUndoRename?: (renamed: UpdatedFilterPreset) => FilterPresetMutationResult
   onUpdate?: (original: FilterPreset, filter: SearchFilters) => FilterPresetMutationResult
   onUndoUpdate?: (updated: UpdatedFilterPreset) => FilterPresetMutationResult
   onDelete: (id: string) => FilterPresetMutationResult
@@ -35,6 +36,7 @@ type RenameState = {
 
 type UndoAction =
   | { kind: 'delete'; deleted: DeletedFilterPreset }
+  | { kind: 'rename'; renamed: UpdatedFilterPreset }
   | { kind: 'update'; updated: UpdatedFilterPreset }
 
 const primary = 'min-h-11 rounded-xl bg-[#7ee2a8] py-3 text-[15px] font-medium text-[#0b0b0c] disabled:opacity-40'
@@ -46,11 +48,20 @@ function renameDraft(preset: FilterPreset): RenameState {
   return { original: snapshotFilterPreset(preset), name: preset.name }
 }
 
+function undoMessage(action: UndoAction): string {
+  switch (action.kind) {
+    case 'rename': return `已重命名筛选：${action.renamed.after.name}`
+    case 'update': return `已更新筛选：${action.updated.after.name}`
+    case 'delete': return `已删除筛选：${action.deleted.preset.name}`
+  }
+}
+
 export function FilterPresetManagerSheet({
   presets,
   filters,
   onClose,
   onRename,
+  onUndoRename,
   onUpdate,
   onUndoUpdate,
   onDelete,
@@ -180,8 +191,12 @@ export function FilterPresetManagerSheet({
     const current = currentDraft()
     if (!current || current.conflicted || conflicted) return
     const result = onRename(current.original.id, current.name, current.original)
-    if (result.ok) cancelRename()
-    else showEditFailure(current, result)
+    if (!result.ok) {
+      showEditFailure(current, result)
+      return
+    }
+    if (result.renamed) rememberUndo({ kind: 'rename', renamed: result.renamed })
+    cancelRename()
   }
 
   function saveUpdate() {
@@ -204,7 +219,10 @@ export function FilterPresetManagerSheet({
 
   function undo() {
     if (!undoAction || pendingUndo.current !== undoAction) return
-    const result = undoAction.kind === 'update' ? onUndoUpdate?.(undoAction.updated) : onRestore(undoAction.deleted)
+    let result: FilterPresetMutationResult | undefined
+    if (undoAction.kind === 'rename') result = onUndoRename?.(undoAction.renamed)
+    else if (undoAction.kind === 'update') result = onUndoUpdate?.(undoAction.updated)
+    else result = onRestore(undoAction.deleted)
     if (!result) return
     showResult(result)
     if (result.ok) rememberUndo(null)
@@ -310,13 +328,14 @@ export function FilterPresetManagerSheet({
             {undoAction && (
               <div className="flex items-center gap-2 rounded-xl bg-[#14201a] px-3 py-1 text-[#7ee2a8]">
                 <p role="status" className="min-w-0 flex-1 py-1 text-[13px] [overflow-wrap:anywhere]">
-                  {undoAction.kind === 'update'
-                    ? `已更新筛选：${undoAction.updated.after.name}`
-                    : `已删除筛选：${undoAction.deleted.preset.name}`}
+                  {undoMessage(undoAction)}
                 </p>
                 <button
                   type="button"
-                  disabled={undoAction.kind === 'update' && !onUndoUpdate}
+                  disabled={
+                    (undoAction.kind === 'rename' && !onUndoRename) ||
+                    (undoAction.kind === 'update' && !onUndoUpdate)
+                  }
                   onClick={undo}
                   className="min-h-11 shrink-0 rounded-lg px-3 text-[15px] font-medium active:bg-[#213b2c]"
                 >

@@ -118,7 +118,7 @@ function session(initialRenamingId?: string) {
       }
       const dialog = FilterPresetManagerSheet({
         presets: api.presets, initialRenamingId, filters, onClose,
-        onRename: rename.mockImplementation(api.rename), onMove: api.move,
+        onRename: rename.mockImplementation(api.rename), onUndoRename: api.undoRename, onMove: api.move,
         onDelete: api.removeWithUndo, onRestore: api.restore,
         onUpdate: api.update, onUndoUpdate: api.undoUpdate,
       })
@@ -260,7 +260,7 @@ describe('保存重命名时核对编辑快照', () => {
     expect(app.stored()).toEqual([])
   })
 
-  it('仅换序时在最新位置保存，查找期间仍禁止移动，重命名不产生撤销', () => {
+  it('仅换序时在最新位置保存并提示可撤销，查找期间仍禁止移动', () => {
     const app = session()
     app.open(
       edit, type('阶段复盘'),
@@ -277,7 +277,8 @@ describe('保存重命名时核对编辑快照', () => {
       view => {
         expect(view.draft).toBeUndefined()
         expect(view.query).toBe(' 盘 ')
-        expect(view.statuses).toEqual([])
+        expect(view.statuses).toEqual(['已重命名筛选：阶段复盘'])
+        expect(view.button('撤销').disabled).toBe(false)
         expect(view.rows).toEqual(['常用筛选：阶段复盘'])
         expect(view.button('上移常用筛选：阶段复盘').disabled).toBe(true)
         expect(view.button('下移常用筛选：阶段复盘').disabled).toBe(true)

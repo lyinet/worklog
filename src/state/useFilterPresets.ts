@@ -6,6 +6,7 @@ import {
   renameFilterPreset,
   restoreFilterPreset,
   syncFilterPresetsOnTagRename,
+  undoFilterPresetRename,
   undoFilterPresetUpdate,
   updateFilterPreset,
   type DeletedFilterPreset,
@@ -31,6 +32,7 @@ export interface UseFilterPresets {
   create: (name: string, filter: SearchFilters) => FilterPresetMutationResult
   save: (name: string, filter: SearchFilters) => FilterPresetMutationResult
   rename: (id: string, name: string, original?: FilterPreset) => FilterPresetMutationResult
+  undoRename: (renamed: UpdatedFilterPreset) => FilterPresetMutationResult
   update: (original: FilterPreset, filter: SearchFilters) => FilterPresetMutationResult
   undoUpdate: (updated: UpdatedFilterPreset) => FilterPresetMutationResult
   remove: (id: string) => FilterPresetMutationResult
@@ -113,6 +115,10 @@ export function useFilterPresets(storage?: FilterPresetStorage): UseFilterPreset
       mutateLatest((current) => renameFilterPreset(current, id, name, original)),
     [mutateLatest],
   )
+  const undoRename = useCallback(
+    (renamed: UpdatedFilterPreset) => mutateLatest((current) => undoFilterPresetRename(current, renamed)),
+    [mutateLatest],
+  )
   const update = useCallback(
     (original: FilterPreset, filter: SearchFilters) =>
       mutateLatest((current) => updateFilterPreset(current, original, filter)),
@@ -149,7 +155,7 @@ export function useFilterPresets(storage?: FilterPresetStorage): UseFilterPreset
   }, [publish])
 
   return {
-    presets, reload, create, save: create, rename, update, undoUpdate,
+    presets, reload, create, save: create, rename, undoRename, update, undoUpdate,
     remove, removeWithUndo, restore, move, syncOnTagRename,
   }
 }

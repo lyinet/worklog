@@ -5,6 +5,7 @@ import {
   selectedSearchTags,
   type SearchFilters,
 } from './search'
+import { sameStoredValue } from './storedValue'
 import type { TagRenamePreview } from './tagManage'
 import { isValidDayRange } from './time'
 
@@ -46,6 +47,7 @@ export interface FilterPresetMutationResult {
   presets: FilterPreset[]
   preset?: FilterPreset
   deleted?: DeletedFilterPreset
+  renamed?: UpdatedFilterPreset
   updated?: UpdatedFilterPreset
   error?: FilterPresetError
 }
@@ -82,6 +84,14 @@ function failure(presets: readonly FilterPreset[], error: FilterPresetError): Fi
 function truncateName(name: string): string {
   if (name.length <= MAX_FILTER_PRESET_NAME_LENGTH) return name
   return `${name.slice(0, MAX_FILTER_PRESET_NAME_LENGTH - 1)}…`
+}
+
+function normalizePresetName(name: string): string {
+  return typeof name === 'string' ? truncateName(name.trim()) : ''
+}
+
+function hasPresetName(presets: readonly FilterPreset[], normalizedName: string, exceptIndex?: number): boolean {
+  return presets.some((preset, index) => index !== exceptIndex && normalizePresetName(preset.name) === normalizedName)
 }
 
 function normalizedTags(filter: Partial<SearchFilters>): string[] {
@@ -130,7 +140,7 @@ export function normalizeSearchFilter(filter: Partial<SearchFilters> | undefined
 export function normalizeFilterPreset(preset: FilterPreset): FilterPreset {
   return {
     id: preset.id,
-    name: truncateName(preset.name.trim()),
+    name: normalizePresetName(preset.name),
     filter: normalizeSearchFilter(preset.filter),
   }
 }
@@ -196,14 +206,12 @@ export function createFilterPreset(
   filter: SearchFilters,
   options: FilterPresetMutationOptions = {},
 ): FilterPresetMutationResult {
-  const normalizedName = typeof name === 'string' ? truncateName(name.trim()) : ''
+  const normalizedName = normalizePresetName(name)
   if (!normalizedName) return failure(presets, 'empty-name')
   const normalizedFilter = filterForSave(filter)
   if (typeof normalizedFilter === 'string') return failure(presets, normalizedFilter)
   if (presets.length >= MAX_FILTER_PRESETS) return failure(presets, 'limit-reached')
-  if (presets.some((preset) => truncateName(preset.name.trim()) === normalizedName)) {
-    return failure(presets, 'duplicate-name')
-  }
+  if (hasPresetName(presets, normalizedName)) return failure(presets, 'duplicate-name')
   if (hasSamePreset(presets, normalizedFilter)) return failure(presets, 'duplicate-filter')
 
   const preset: FilterPreset = {
@@ -268,13 +276,32 @@ export function renameFilterPreset(
   const current = presets[index]
   if (original && !matchesFilterPresetSnapshot(current, original)) return failure(presets, 'update-conflict')
   if (!current) return failure(presets, 'not-found')
-  const normalizedName = typeof name === 'string' ? truncateName(name.trim()) : ''
+  const normalizedName = normalizePresetName(name)
   if (!normalizedName) return failure(presets, 'empty-name')
-  if (presets.some((preset, i) => i !== index && truncateName(preset.name.trim()) === normalizedName)) {
-    return failure(presets, 'duplicate-name')
-  }
+  if (hasPresetName(presets, normalizedName, index)) return failure(presets, 'duplicate-name')
   if (current.name === normalizedName) return { ok: true, presets: [...presets], preset: current }
   const preset = { ...current, name: normalizedName }
+  const next = [...presets]
+  next[index] = preset
+  const renamed = { before: snapshotFilterPreset(current), after: snapshotFilterPreset(preset) }
+  return { ok: true, presets: next, preset, renamed }
+}
+
+export function undoFilterPresetRename(
+  presets: readonly FilterPreset[],
+  { before, after }: UpdatedFilterPreset,
+): FilterPresetMutationResult {
+  const name = normalizePresetName(before.name)
+  const index = presets.findIndex((item) => item.id === after.id)
+  const current = presets[index]
+  // 改名不改变条件。直接核对原始字段，避免规范化补齐或丢弃字段后误判为相同。
+  if (!current || !name || name === normalizePresetName(after.name) ||
+    !sameStoredValue(before, { ...after, name: before.name }) || !sameStoredValue(current, after)) {
+    return failure(presets, 'undo-update-conflict')
+  }
+  if (hasPresetName(presets, name, index)) return failure(presets, 'restore-duplicate')
+
+  const preset = { ...current, name }
   const next = [...presets]
   next[index] = preset
   return { ok: true, presets: next, preset }

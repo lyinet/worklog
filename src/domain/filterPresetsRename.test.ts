@@ -48,7 +48,9 @@ describe('按编辑开始时的快照重命名常用筛选', () => {
     const before = structuredClone(latest)
     const renamed = { ...current, name: '周复盘' }
     const result = renameFilterPreset(latest, original.id, ' 周复盘 ', original)
-    expect(result).toStrictEqual({ ok: true, presets: [added, updated, renamed], preset: renamed })
+    expect(result).toStrictEqual({
+      ok: true, presets: [added, updated, renamed], preset: renamed, renamed: { before: current, after: renamed },
+    })
     expect(result.presets[0]).toBe(added)
     expect(result.presets[1]).toBe(updated)
     expect(latest).toStrictEqual(before)
