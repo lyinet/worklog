@@ -721,8 +721,11 @@ export default function App() {
       {filterPresetManagerOpen && (
         <FilterPresetManagerSheet
           presets={filterPresets.presets}
+          filters={filters}
           onClose={() => setFilterPresetManagerOpen(false)}
           onRename={filterPresets.rename}
+          onUpdate={filterPresets.update}
+          onUndoUpdate={filterPresets.undoUpdate}
           onDelete={filterPresets.removeWithUndo}
           onRestore={filterPresets.restore}
           onMove={filterPresets.move}

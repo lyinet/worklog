@@ -252,7 +252,7 @@ const RANGE_LABELS: Record<Exclude<SearchDateRange, 'all'>, string> = {
   lastYear: '去年',
 }
 
-export function describeSearchFilters(filters: SearchFilters, count: number): string | null {
+export function describeSearchConditions(filters: SearchFilters): string | null {
   const { query, dateRange = 'all', dayKey: exactDay, customRange, pinnedOnly, untaggedOnly } = filters
   const excludeQuery = filters.excludeQuery?.trim()
   const tags = selectedSearchTags(filters).map((tag) => '#' + tag)
@@ -276,7 +276,12 @@ export function describeSearchFilters(filters: SearchFilters, count: number): st
   }
   if (pinnedOnly) conditions.push('仅看置顶')
   if (untaggedOnly) conditions.push('无标签')
-  return conditions.length ? `筛选：${conditions.join(' · ')} · 共 ${count} 条` : null
+  return conditions.length ? conditions.join(' · ') : null
+}
+
+export function describeSearchFilters(filters: SearchFilters, count: number): string | null {
+  const conditions = describeSearchConditions(filters)
+  return conditions === null ? null : `筛选：${conditions} · 共 ${count} 条`
 }
 
 type SearchResultsFormat = 'markdown' | 'plain'

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   createFilterPreset,
   deleteFilterPreset,
@@ -6,14 +6,18 @@ import {
   renameFilterPreset,
   restoreFilterPreset,
   syncFilterPresetsOnTagRename,
+  undoFilterPresetUpdate,
+  updateFilterPreset,
   type DeletedFilterPreset,
   type FilterPreset,
   type FilterPresetError,
   type FilterPresetMutationResult,
   type FilterPresetMoveDirection,
+  type UpdatedFilterPreset,
 } from '../domain/filterPresets'
 import type { SearchFilters } from '../domain/search'
 import {
+  FILTER_PRESETS_STORAGE_KEY,
   loadFilterPresets,
   saveFilterPresets,
   tryLoadFilterPresets,
@@ -27,6 +31,8 @@ export interface UseFilterPresets {
   create: (name: string, filter: SearchFilters) => FilterPresetMutationResult
   save: (name: string, filter: SearchFilters) => FilterPresetMutationResult
   rename: (id: string, name: string) => FilterPresetMutationResult
+  update: (original: FilterPreset, filter: SearchFilters) => FilterPresetMutationResult
+  undoUpdate: (updated: UpdatedFilterPreset) => FilterPresetMutationResult
   remove: (id: string) => FilterPresetMutationResult
   removeWithUndo: (id: string) => FilterPresetMutationResult
   restore: (deleted: DeletedFilterPreset) => FilterPresetMutationResult
@@ -50,6 +56,24 @@ export function useFilterPresets(storage?: FilterPresetStorage): UseFilterPreset
   const reload = useCallback(() => {
     const current = tryLoadFilterPresets(storageRef.current)
     if (current) sync(current)
+  }, [sync])
+
+  // 及时移除其他页面已删除的编辑目标。事件可能延迟，写入前仍需重读。
+  useEffect(() => {
+    if (storageRef.current || typeof window === 'undefined') return
+    function onStorage(event: StorageEvent) {
+      if (event.key !== null && event.key !== FILTER_PRESETS_STORAGE_KEY) return
+      // 同源内嵌页面的 sessionStorage 也会触发 storage，包括 key 为 null 的清空事件。
+      try {
+        if (event.storageArea && event.storageArea !== localStorage) return
+      } catch {
+        return
+      }
+      const current = tryLoadFilterPresetsForUpdate()
+      if (current) sync(current)
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
   }, [sync])
 
   const publish = useCallback((result: FilterPresetMutationResult): FilterPresetMutationResult => {
@@ -88,6 +112,15 @@ export function useFilterPresets(storage?: FilterPresetStorage): UseFilterPreset
     (id: string, name: string) => mutateLatest((current) => renameFilterPreset(current, id, name)),
     [mutateLatest],
   )
+  const update = useCallback(
+    (original: FilterPreset, filter: SearchFilters) =>
+      mutateLatest((current) => updateFilterPreset(current, original, filter)),
+    [mutateLatest],
+  )
+  const undoUpdate = useCallback(
+    (updated: UpdatedFilterPreset) => mutateLatest((current) => undoFilterPresetUpdate(current, updated)),
+    [mutateLatest],
+  )
   const remove = useCallback(
     (id: string) => publish(deleteFilterPreset(state.current, id)),
     [publish],
@@ -114,7 +147,10 @@ export function useFilterPresets(storage?: FilterPresetStorage): UseFilterPreset
     return publish({ ok: true, presets: next })
   }, [publish])
 
-  return { presets, reload, create, save: create, rename, remove, removeWithUndo, restore, move, syncOnTagRename }
+  return {
+    presets, reload, create, save: create, rename, update, undoUpdate,
+    remove, removeWithUndo, restore, move, syncOnTagRename,
+  }
 }
 
 export type { FilterPresetError }

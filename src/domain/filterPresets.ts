@@ -19,6 +19,11 @@ export interface DeletedFilterPreset {
   index: number
 }
 
+export interface UpdatedFilterPreset {
+  before: FilterPreset
+  after: FilterPreset
+}
+
 export type FilterPresetMoveDirection = 'up' | 'down'
 
 export type FilterPresetError =
@@ -28,6 +33,9 @@ export type FilterPresetError =
   | 'limit-reached'
   | 'duplicate-name'
   | 'duplicate-filter'
+  | 'unchanged-filter'
+  | 'update-conflict'
+  | 'undo-update-conflict'
   | 'restore-limit-reached'
   | 'restore-duplicate'
   | 'not-found'
@@ -38,6 +46,7 @@ export interface FilterPresetMutationResult {
   presets: FilterPreset[]
   preset?: FilterPreset
   deleted?: DeletedFilterPreset
+  updated?: UpdatedFilterPreset
   error?: FilterPresetError
 }
 
@@ -154,8 +163,26 @@ export function areSearchFiltersEqual(left: SearchFilters, right: SearchFilters)
   return aMode === bMode
 }
 
-function hasSamePreset(presets: readonly FilterPreset[], filter: SearchFilters): boolean {
-  return presets.some((preset) => areSearchFiltersEqual(preset.filter, filter))
+function hasSamePreset(presets: readonly FilterPreset[], filter: SearchFilters, exceptId?: string): boolean {
+  return presets.some((preset) => preset.id !== exceptId && areSearchFiltersEqual(preset.filter, filter))
+}
+
+function filterForSave(filter: SearchFilters): SearchFilters | 'invalid-range' | 'empty-filter' {
+  const normalized = normalizeSearchFilter(filter)
+  if (filter.customRange !== undefined && !normalized.customRange) return 'invalid-range'
+  return hasActiveFilters(normalized) ? normalized : 'empty-filter'
+}
+
+/** 预览和撤销保留原字段，包括填写中的日期和旧筛选省略的可选项。 */
+export function snapshotSearchFilter(filter: SearchFilters): SearchFilters {
+  const copy = { ...filter }
+  if (filter.tags) copy.tags = [...filter.tags]
+  if (filter.customRange) copy.customRange = { ...filter.customRange }
+  return copy
+}
+
+export function snapshotFilterPreset({ id, name, filter }: FilterPreset): FilterPreset {
+  return { id, name, filter: snapshotSearchFilter(filter) }
 }
 
 export function createFilterPreset(
@@ -166,9 +193,8 @@ export function createFilterPreset(
 ): FilterPresetMutationResult {
   const normalizedName = typeof name === 'string' ? truncateName(name.trim()) : ''
   if (!normalizedName) return failure(presets, 'empty-name')
-  const normalizedFilter = normalizeSearchFilter(filter)
-  if (filter.customRange !== undefined && !normalizedFilter.customRange) return failure(presets, 'invalid-range')
-  if (!hasActiveFilters(normalizedFilter)) return failure(presets, 'empty-filter')
+  const normalizedFilter = filterForSave(filter)
+  if (typeof normalizedFilter === 'string') return failure(presets, normalizedFilter)
   if (presets.length >= MAX_FILTER_PRESETS) return failure(presets, 'limit-reached')
   if (presets.some((preset) => truncateName(preset.name.trim()) === normalizedName)) {
     return failure(presets, 'duplicate-name')
@@ -181,6 +207,51 @@ export function createFilterPreset(
     filter: normalizedFilter,
   }
   return { ok: true, presets: [...presets, preset], preset }
+}
+
+function replacePresetFilter(
+  presets: readonly FilterPreset[],
+  expected: FilterPreset,
+  filter: SearchFilters,
+  action: 'update' | 'undo',
+): FilterPresetMutationResult {
+  const index = presets.findIndex((item) => item.id === expected.id)
+  const current = presets[index]
+  if (!current) return failure(presets, 'not-found')
+  // 比较单项完整的存储版本，包含标签顺序，但与它在列表中的位置无关。
+  if (serializeFilterPresets([current]) !== serializeFilterPresets([expected])) {
+    return failure(presets, action === 'update' ? 'update-conflict' : 'undo-update-conflict')
+  }
+
+  const normalized = filterForSave(filter)
+  if (typeof normalized === 'string') return failure(presets, normalized)
+  if (areSearchFiltersEqual(current.filter, normalized)) return failure(presets, 'unchanged-filter')
+  if (hasSamePreset(presets, normalized, current.id)) {
+    return failure(presets, action === 'update' ? 'duplicate-filter' : 'restore-duplicate')
+  }
+
+  const preset = { ...current, filter: action === 'undo' ? snapshotSearchFilter(filter) : normalized }
+  const next = [...presets]
+  next[index] = preset
+  if (action === 'undo') return { ok: true, presets: next, preset }
+  const updated = { before: snapshotFilterPreset(current), after: snapshotFilterPreset(preset) }
+  return { ok: true, presets: next, preset, updated }
+}
+
+export function updateFilterPreset(
+  presets: readonly FilterPreset[],
+  original: FilterPreset,
+  filter: SearchFilters,
+): FilterPresetMutationResult {
+  return replacePresetFilter(presets, original, filter, 'update')
+}
+
+export function undoFilterPresetUpdate(
+  presets: readonly FilterPreset[],
+  { before, after }: UpdatedFilterPreset,
+): FilterPresetMutationResult {
+  if (before.id !== after.id || before.name !== after.name) return failure(presets, 'undo-update-conflict')
+  return replacePresetFilter(presets, after, before.filter, 'undo')
 }
 
 export function renameFilterPreset(
