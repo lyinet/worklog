@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { handlePresetNameKeyDown, presetErrorMessage } from './SearchBar'
 import type {
   DeletedFilterPreset,
@@ -8,7 +8,7 @@ import type {
   UpdatedFilterPreset,
 } from '../domain/filterPresets'
 import {
-  filterFilterPresets, normalizeFilterPresetQuery, snapshotFilterPreset, snapshotSearchFilter,
+  filterFilterPresets, matchesFilterPresetSnapshot, normalizeFilterPresetQuery, snapshotFilterPreset, snapshotSearchFilter,
 } from '../domain/filterPresets'
 import type { SearchFilters } from '../domain/search'
 import { describeSearchConditions } from '../domain/summary'
@@ -17,7 +17,7 @@ export interface FilterPresetManagerSheetProps {
   presets: readonly FilterPreset[]
   filters?: SearchFilters
   onClose: () => void
-  onRename: (id: string, name: string) => FilterPresetMutationResult
+  onRename: (id: string, name: string, original: FilterPreset) => FilterPresetMutationResult
   onUpdate?: (original: FilterPreset, filter: SearchFilters) => FilterPresetMutationResult
   onUndoUpdate?: (updated: UpdatedFilterPreset) => FilterPresetMutationResult
   onDelete: (id: string) => FilterPresetMutationResult
@@ -27,8 +27,9 @@ export interface FilterPresetManagerSheetProps {
 }
 
 type RenameState = {
-  id: string
+  original: FilterPreset
   name: string
+  conflicted?: boolean
   preview?: { original: FilterPreset; filter: SearchFilters }
 }
 
@@ -36,9 +37,14 @@ type UndoAction =
   | { kind: 'delete'; deleted: DeletedFilterPreset }
   | { kind: 'update'; updated: UpdatedFilterPreset }
 
-const primary = 'min-h-11 rounded-xl bg-[#7ee2a8] py-3 text-[15px] font-medium text-[#0b0b0c]'
+const primary = 'min-h-11 rounded-xl bg-[#7ee2a8] py-3 text-[15px] font-medium text-[#0b0b0c] disabled:opacity-40'
 const secondary = 'min-h-11 rounded-xl bg-[#1b1b1f] py-3 text-[15px] text-[#c9c9ce] disabled:opacity-40'
 const rowAction = 'min-h-11 rounded-lg bg-[#1b1b1f] active:bg-[#232326] disabled:opacity-40'
+const alertStyle = 'rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4] [overflow-wrap:anywhere]'
+
+function renameDraft(preset: FilterPreset): RenameState {
+  return { original: snapshotFilterPreset(preset), name: preset.name }
+}
 
 export function FilterPresetManagerSheet({
   presets,
@@ -54,10 +60,12 @@ export function FilterPresetManagerSheet({
 }: FilterPresetManagerSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const queryInput = useRef<HTMLInputElement>(null)
-  const initialRename = presets.find((item) => item.id === initialRenamingId)
-  const initialRenameState = initialRename ? { id: initialRename.id, name: initialRename.name } : null
-  const renamingRef = useRef<RenameState | null>(initialRenameState)
-  const [renaming, setRenaming] = useState<RenameState | null>(initialRenameState)
+  const editPanel = useRef<HTMLDivElement>(null)
+  const [renaming, setRenaming] = useState<RenameState | null>(() => {
+    const initial = presets.find((item) => item.id === initialRenamingId)
+    return initial ? renameDraft(initial) : null
+  })
+  const renamingRef = useRef(renaming)
   const pendingUndo = useRef<UndoAction | null>(null)
   const [undoAction, setUndoAction] = useState<UndoAction | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -65,8 +73,13 @@ export function FilterPresetManagerSheet({
   const normalizedQuery = normalizeFilterPresetQuery(query)
   const visiblePresets = filterFilterPresets(presets, query)
   const hasQuery = presets.length > 0 && normalizedQuery !== ''
-  const editingPreset = renaming && presets.find((item) => item.id === renaming.id)
-  const preview = renaming?.preview
+  const original = renaming?.original
+  const editingPreset = original && presets.find((item) => item.id === original.id)
+  const missingTarget = !!original && !editingPreset
+  const conflicted = !!renaming && (
+    renaming.conflicted || !matchesFilterPresetSnapshot(editingPreset, renaming.original)
+  )
+  const preview = editingPreset && renaming?.preview
 
   useEffect(() => {
     const panel = dialog.current
@@ -78,12 +91,16 @@ export function FilterPresetManagerSheet({
     }
   }, [])
 
-  useEffect(() => {
-    if (!renaming || editingPreset) return
-    renamingRef.current = null
-    setRenaming(null)
-    setError(presetErrorMessage('not-found'))
-  }, [renaming, editingPreset])
+  // 跨页同步也可能先于保存发现冲突。即使目标后来恢复，仍需取消后重新编辑。
+  useLayoutEffect(() => {
+    const current = renamingRef.current
+    if (!conflicted || !current || current.original !== original) return
+    if (!current.conflicted || (missingTarget && current.preview)) {
+      // 只锁定当前草稿，保留最新输入和其他行的操作错误。目标消失时退出预览。
+      syncDraft({ ...current, conflicted: true, preview: missingTarget ? undefined : current.preview })
+    }
+    editPanel.current?.scrollIntoView?.({ block: 'center' })
+  }, [conflicted, original, missingTarget])
 
   function rememberUndo(next: UndoAction | null) {
     // 同步失效旧回调，避免下一次渲染前重复撤销。
@@ -93,18 +110,22 @@ export function FilterPresetManagerSheet({
 
   function close() {
     rememberUndo(null)
-    cancelRename()
+    edit(null)
     onClose()
   }
 
-  function edit(next: RenameState | null) {
+  function syncDraft(next: RenameState | null) {
     renamingRef.current = next
     setRenaming(next)
+  }
+
+  function edit(next: RenameState | null) {
+    syncDraft(next)
     setError(null)
   }
 
   function cancelRename() {
-    edit(null)
+    if (currentDraft()) edit(null)
   }
 
   function clearQuery() {
@@ -113,12 +134,23 @@ export function FilterPresetManagerSheet({
   }
 
   function beginRename(preset: FilterPreset) {
-    edit({ id: preset.id, name: preset.name })
+    if (!conflicted && !renamingRef.current?.conflicted) edit(renameDraft(preset))
+  }
+
+  // 每次进入编辑都会新建快照，即使重新编辑同一项，也能识别已失效的回调。
+  function currentDraft() {
+    const current = renamingRef.current
+    return current && current.original === original && !current.preview ? current : null
+  }
+
+  function changeName(name: string) {
+    const current = currentDraft()
+    if (current) edit({ ...current, name })
   }
 
   function previewUpdate() {
-    const current = renamingRef.current
-    if (!filters || !editingPreset || !current || current.id !== editingPreset.id || current.preview) return
+    const current = currentDraft()
+    if (!filters || !editingPreset || !current || current.conflicted || conflicted) return
     edit({
       ...current,
       preview: { original: snapshotFilterPreset(editingPreset), filter: snapshotSearchFilter(filters) },
@@ -127,35 +159,41 @@ export function FilterPresetManagerSheet({
 
   function cancelPreview() {
     const current = renamingRef.current
-    if (!current?.preview) return
+    if (!current?.preview || current.preview !== preview) return
     const name = editingPreset && current.name === current.preview.original.name ? editingPreset.name : current.name
-    edit({ id: current.id, name })
+    edit({ ...current, name, preview: undefined })
   }
 
   function showResult(result: FilterPresetMutationResult) {
-    // 重新读取存储后，另一页移除的行不能再保留编辑状态或拦截 Escape。
-    const editing = renamingRef.current
-    if (editing && !result.presets.some((item) => item.id === editing.id)) cancelRename()
     setError(result.ok ? null : presetErrorMessage(result.error))
   }
 
+  function showEditFailure(current: RenameState, result: FilterPresetMutationResult) {
+    if (result.error === 'update-conflict' || result.error === 'not-found') {
+      edit({ ...current, conflicted: true, preview: result.error === 'not-found' ? undefined : current.preview })
+    } else {
+      showResult(result)
+    }
+  }
+
   function saveRename() {
-    const current = renamingRef.current
-    if (!current || current.preview) return
-    const result = onRename(current.id, current.name)
+    const current = currentDraft()
+    if (!current || current.conflicted || conflicted) return
+    const result = onRename(current.original.id, current.name, current.original)
     if (result.ok) cancelRename()
-    else showResult(result)
+    else showEditFailure(current, result)
   }
 
   function saveUpdate() {
-    if (!onUpdate || !preview || renamingRef.current?.preview !== preview) return
+    const current = renamingRef.current
+    if (!onUpdate || !preview || !current || current.preview !== preview || current.conflicted || conflicted) return
     const result = onUpdate(preview.original, preview.filter)
     if (!result.ok) {
-      showResult(result)
+      showEditFailure(current, result)
       return
     }
     if (result.updated) rememberUndo({ kind: 'update', updated: result.updated })
-    cancelRename()
+    edit(null)
   }
 
   function remove(id: string) {
@@ -177,8 +215,8 @@ export function FilterPresetManagerSheet({
     showResult(onMove(id, direction))
   }
 
-  const editor = renaming && editingPreset && (preview ? (
-    <div className="min-w-0 text-[15px] [overflow-wrap:anywhere]">
+  const editor = renaming && (preview && editingPreset ? (
+    <div ref={editPanel} className="min-w-0 text-[15px] [overflow-wrap:anywhere]">
       <p className="text-[#7ee2a8]">{preview.original.name}</p>
       {editingPreset.name !== preview.original.name && (
         <p className="text-[13px] text-[#a1a1a8]">现名：{editingPreset.name}</p>
@@ -191,18 +229,21 @@ export function FilterPresetManagerSheet({
       </dl>
       <div className="mt-2 grid grid-cols-2 gap-2">
         <button type="button" autoFocus onClick={cancelPreview} className={`${secondary} border border-[#52525b]`}>取消</button>
-        <button type="button" onClick={saveUpdate} className={primary}>更新</button>
+        <button type="button" disabled={conflicted} onClick={saveUpdate} className={primary}>更新</button>
       </div>
     </div>
   ) : (
-    <div>
+    <div ref={editPanel} className="min-w-0 [overflow-wrap:anywhere]">
+      {editingPreset && editingPreset.name !== renaming.original.name && (
+        <p className="mb-2 text-[13px] text-[#a1a1a8]">现名：{editingPreset.name}</p>
+      )}
       <input
         type="text"
-        aria-label={`重命名常用筛选：${editingPreset.name}`}
+        aria-label={`重命名常用筛选：${editingPreset?.name ?? renaming.original.name}`}
         value={renaming.name}
         autoComplete="off"
         autoFocus
-        onChange={(event) => edit({ id: editingPreset.id, name: event.target.value })}
+        onChange={(event) => changeName(event.target.value)}
         onKeyDown={(event) => {
           handlePresetNameKeyDown(event, cancelRename)
           if (event.key === 'Enter') {
@@ -214,8 +255,8 @@ export function FilterPresetManagerSheet({
       />
       <div className="mt-2 grid grid-cols-2 gap-2">
         <button type="button" onClick={cancelRename} className={secondary}>取消</button>
-        <button type="button" onClick={saveRename} className={primary}>保存</button>
-        {filters && onUpdate && (
+        <button type="button" disabled={conflicted} onClick={saveRename} className={primary}>保存</button>
+        {filters && onUpdate && !conflicted && (
           <button type="button" onClick={previewUpdate} className={`col-span-2 ${secondary}`}>
             用当前搜索更新
           </button>
@@ -264,7 +305,7 @@ export function FilterPresetManagerSheet({
           </button>
         </div>
 
-        {(undoAction || error) && (
+        {(undoAction || conflicted || error) && (
           <div className="sticky top-0 z-10 -mx-4 -mt-3 space-y-2 bg-[#131315] px-4 py-3">
             {undoAction && (
               <div className="flex items-center gap-2 rounded-xl bg-[#14201a] px-3 py-1 text-[#7ee2a8]">
@@ -283,7 +324,8 @@ export function FilterPresetManagerSheet({
                 </button>
               </div>
             )}
-            {error && <p role="alert" className="rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">{error}</p>}
+            {conflicted && <p role="alert" className={alertStyle}>{presetErrorMessage('update-conflict')}</p>}
+            {error && <p role="alert" className={alertStyle}>{error}</p>}
           </div>
         )}
 
@@ -317,9 +359,9 @@ export function FilterPresetManagerSheet({
           <p className="mt-2 px-1 text-[13px] text-[#a1a1a8]">查找时不能调整顺序，清除查找后可上移或下移</p>
         )}
 
-        {/* 其他页面改名后可能不再匹配查找，仍可取消预览或继续编辑。 */}
-        {editingPreset && !visiblePresets.some((item) => item.id === editingPreset.id) && (
-          <div className="mt-3 rounded-xl border border-[#232326] p-3">{editor}</div>
+        {/* 目标被删除或不再匹配查找时，单独保留草稿，不计入匹配数。 */}
+        {renaming && !visiblePresets.some((item) => item.id === renaming.original.id) && (
+          <div className="mt-3 min-w-0 rounded-xl border border-[#232326] p-3">{editor}</div>
         )}
 
         {presets.length === 0 ? (
@@ -344,7 +386,7 @@ export function FilterPresetManagerSheet({
               const presetIndex = presets.findIndex((item) => item.id === preset.id)
               return (
                 <li key={preset.id} role="group" aria-label={`常用筛选：${preset.name}`} className="min-w-0 p-3">
-                  {renaming?.id === preset.id ? editor : (
+                  {renaming?.original.id === preset.id ? editor : (
                     <div className="min-w-0">
                       <p className="text-[15px] text-[#7ee2a8] [overflow-wrap:anywhere]">{preset.name}</p>
                       <div className="mt-2 grid grid-cols-4 gap-2 text-[13px] text-[#c9c9ce]">
@@ -368,6 +410,7 @@ export function FilterPresetManagerSheet({
                         </button>
                         <button
                           type="button"
+                          disabled={conflicted}
                           aria-label={`重命名常用筛选：${preset.name}`}
                           onClick={() => beginRename(preset)}
                           className={`${rowAction} text-[#7ee2a8]`}

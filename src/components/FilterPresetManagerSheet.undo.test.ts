@@ -320,7 +320,7 @@ describe('常用筛选管理器撤销删除', () => {
     expect(app.saved()).toEqual([a, b])
   })
 
-  it('删除时正在重命名的另一行已被其他页面移除，Escape 仍能关闭并清除撤销', () => {
+  it('删除时另一页移除了重命名目标，Escape 先取消草稿，关闭后撤销失效', () => {
     const app = session([a, b, c])
     app.open(
       click('重命名常用筛选：计划'),
@@ -330,6 +330,13 @@ describe('常用筛选管理器撤销删除', () => {
       },
       view => {
         expect(view.rows).toEqual(['常用筛选：清单'])
+        expect(view.alerts).toEqual(['这个筛选已变化，请取消后重新编辑'])
+        expect(view.hasUndo).toBe(true)
+        view.escape()
+      },
+      view => {
+        expect(app.onClose).not.toHaveBeenCalled()
+        expect(view.alerts).toEqual([])
         expect(view.hasUndo).toBe(true)
         view.escape()
         undo(view)

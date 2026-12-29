@@ -418,17 +418,25 @@ describe('预览期间的列表变化与关闭', () => {
     expect(app.stored()).toStrictEqual([other, renamed])
   })
 
-  it('跨页删除目标后清掉失效预览和编辑，Escape 一次就能关闭', () => {
+  it('跨页删除目标后退出失效预览，Escape 先取消重命名草稿再关闭', () => {
     const app = session()
     app.open(
-      search, edit, preview,
+      search, edit, view => view.change(renameLabel, '改名草稿'), preview,
       view => {
         app.otherTab([other])
         confirm(view)
       },
       view => {
-        expect(view.alerts).toEqual(['常用筛选不存在'])
+        expect(view.alerts).toEqual(['这个筛选已变化，请取消后重新编辑'])
         expect(view.conditions).toEqual([])
+        expect(view.value(renameLabel)).toBe('改名草稿')
+        expect(view.has('取消')).toBe(true)
+        expect(view.query).toBe(query)
+        view.escape()
+      },
+      view => {
+        expect(app.onClose).not.toHaveBeenCalled()
+        expect(view.alerts).toEqual([])
         expect(view.has('取消')).toBe(false)
         expect(view.query).toBe(query)
         view.escape()

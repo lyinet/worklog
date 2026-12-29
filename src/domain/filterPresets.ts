@@ -185,6 +185,11 @@ export function snapshotFilterPreset({ id, name, filter }: FilterPreset): Filter
   return { id, name, filter: snapshotSearchFilter(filter) }
 }
 
+/** 比较单项完整的存储版本，包含标签顺序，但与它在列表中的位置无关。 */
+export function matchesFilterPresetSnapshot(current: FilterPreset | undefined, original: FilterPreset): boolean {
+  return !!current && serializeFilterPresets([current]) === serializeFilterPresets([original])
+}
+
 export function createFilterPreset(
   presets: readonly FilterPreset[],
   name: string,
@@ -218,8 +223,7 @@ function replacePresetFilter(
   const index = presets.findIndex((item) => item.id === expected.id)
   const current = presets[index]
   if (!current) return failure(presets, 'not-found')
-  // 比较单项完整的存储版本，包含标签顺序，但与它在列表中的位置无关。
-  if (serializeFilterPresets([current]) !== serializeFilterPresets([expected])) {
+  if (!matchesFilterPresetSnapshot(current, expected)) {
     return failure(presets, action === 'update' ? 'update-conflict' : 'undo-update-conflict')
   }
 
@@ -258,16 +262,17 @@ export function renameFilterPreset(
   presets: readonly FilterPreset[],
   id: string,
   name: string,
+  original?: FilterPreset,
 ): FilterPresetMutationResult {
   const index = presets.findIndex((preset) => preset.id === id)
-  if (index < 0) return failure(presets, 'not-found')
+  const current = presets[index]
+  if (original && !matchesFilterPresetSnapshot(current, original)) return failure(presets, 'update-conflict')
+  if (!current) return failure(presets, 'not-found')
   const normalizedName = typeof name === 'string' ? truncateName(name.trim()) : ''
   if (!normalizedName) return failure(presets, 'empty-name')
-  if (presets.some((preset, current) => current !== index && truncateName(preset.name.trim()) === normalizedName)) {
+  if (presets.some((preset, i) => i !== index && truncateName(preset.name.trim()) === normalizedName)) {
     return failure(presets, 'duplicate-name')
   }
-  const current = presets[index]
-  if (!current) return failure(presets, 'not-found')
   if (current.name === normalizedName) return { ok: true, presets: [...presets], preset: current }
   const preset = { ...current, name: normalizedName }
   const next = [...presets]

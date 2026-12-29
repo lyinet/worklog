@@ -30,7 +30,7 @@ export interface UseFilterPresets {
   reload: () => void
   create: (name: string, filter: SearchFilters) => FilterPresetMutationResult
   save: (name: string, filter: SearchFilters) => FilterPresetMutationResult
-  rename: (id: string, name: string) => FilterPresetMutationResult
+  rename: (id: string, name: string, original?: FilterPreset) => FilterPresetMutationResult
   update: (original: FilterPreset, filter: SearchFilters) => FilterPresetMutationResult
   undoUpdate: (updated: UpdatedFilterPreset) => FilterPresetMutationResult
   remove: (id: string) => FilterPresetMutationResult
@@ -58,7 +58,7 @@ export function useFilterPresets(storage?: FilterPresetStorage): UseFilterPreset
     if (current) sync(current)
   }, [sync])
 
-  // 及时移除其他页面已删除的编辑目标。事件可能延迟，写入前仍需重读。
+  // 同步其他页面的修改。事件可能延迟，写入前仍需重读。
   useEffect(() => {
     if (storageRef.current || typeof window === 'undefined') return
     function onStorage(event: StorageEvent) {
@@ -105,11 +105,12 @@ export function useFilterPresets(storage?: FilterPresetStorage): UseFilterPreset
   }, [publish, sync])
 
   const create = useCallback(
-    (name: string, filter: SearchFilters) => publish(createFilterPreset(state.current, name, filter)),
-    [publish],
+    (name: string, filter: SearchFilters) => mutateLatest((current) => createFilterPreset(current, name, filter)),
+    [mutateLatest],
   )
   const rename = useCallback(
-    (id: string, name: string) => mutateLatest((current) => renameFilterPreset(current, id, name)),
+    (id: string, name: string, original?: FilterPreset) =>
+      mutateLatest((current) => renameFilterPreset(current, id, name, original)),
     [mutateLatest],
   )
   const update = useCallback(
