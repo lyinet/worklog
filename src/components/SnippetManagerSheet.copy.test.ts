@@ -20,8 +20,8 @@ const other = { id: 'b', label: '计划', body: '列出步骤', createdAt: 3, up
 const latest = { ...source, label: '新清单', body: '新增项目\n重新排序 🌱', updatedAt: 5 }
 const question = '替换新增片段中的内容？'
 const readError = '读取常用片段失败，请检查本地数据'
-const editLabel = '编辑片段名称：清单'
-const editBody = '编辑片段内容：清单'
+const editLabel = '编辑片段名称：清单（检查 材料 整理）'
+const editBody = '编辑片段内容：清单（检查 材料 整理）'
 
 function controls(dialog: JSX.Element) {
   const buttons = new Map<string, JSX.Element>()
@@ -134,7 +134,7 @@ describe('复制已保存的片段', () => {
         edit(view)
       },
       view => {
-        expect(view.rows.get('片段：清单')).toContain('复制为新片段')
+        expect(view.rows.get('片段：清单（检查 材料 整理）')).toContain('复制为新片段')
         copy(view)
       },
       view => {
@@ -376,7 +376,7 @@ it('复制后保留查找和待撤销的删除，撤销时副本也不丢失', (
     click('删除片段：计划（列出步骤）'), change('查找片段', ' 清单 '), edit, copy,
     view => {
       expect(view.field('查找片段').value).toBe(' 清单 ')
-      expect(view.notices).toContain('已删除片段：计划')
+      expect(view.notices).toContain('已删除片段：计划（列出步骤）')
       expect(app.setItem).toHaveBeenCalledOnce()
       view.click('撤销')
     },

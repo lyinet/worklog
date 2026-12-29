@@ -61,7 +61,7 @@ describe('SnippetManagerSheet', () => {
     expect(html).toContain('placeholder="查找片段"')
     expect(html).toContain('>站会<')
     expect(html).toContain('>今天完成了什么？<')
-    expect(html).toContain('role="group" aria-label="片段：站会"')
+    expect(html).toContain('role="group" aria-label="片段：站会（今天完成了什么？）"')
     expect(html).toContain('aria-labelledby="snippet-manager-title"')
     expect(html).toContain('aria-label="编辑片段：站会（今天完成了什么？）"')
     expect(html).toContain('aria-label="删除片段：站会（今天完成了什么？）"')
@@ -87,14 +87,14 @@ describe('SnippetManagerSheet', () => {
 
   it('按名称查找只显示命中项，并提供清除按钮', () => {
     const html = renderManager([review, snippet, plan], ' 站 ')
-    expect(rowLabels(html)).toEqual(['站会'])
+    expect(rowLabels(html)).toEqual(['站会（今天完成了什么？）'])
     expect(html).toContain('匹配 1 / 3 个片段')
     expect(html).toMatch(/<button [^>]*aria-label="清除查找"[^>]*>清除<\/button>/)
   })
 
   it('按正文查找时隐藏不匹配的中间项，禁用所有移动按钮', () => {
     const html = renderManager([snippet, review, plan], ' 什么 ')
-    expect(rowLabels(html)).toEqual(['站会', '计划'])
+    expect(rowLabels(html)).toEqual(['站会（今天完成了什么？）', '计划（明天做什么？）'])
     expect(html).toContain('匹配 2 / 3 个片段')
     expect(html).toContain('查找时不能调整顺序')
     expect(html).not.toContain('片段：复盘')
@@ -138,14 +138,14 @@ describe('SnippetManagerSheet', () => {
   it('关闭后重新挂载从空查询开始，恢复完整手动顺序和首尾移动规则', () => {
     const snippets = [review, snippet, plan]
     const original = renderManager(snippets)
-    expect(rowLabels(renderManager(snippets, '复盘'))).toEqual(['复盘'])
+    expect(rowLabels(renderManager(snippets, '复盘'))).toEqual(['复盘（遇到哪些问题？）'])
 
     const reopened = renderManager(snippets)
     expect(reopened).toMatch(/<input[^>]*aria-label="查找片段"[^>]*value=""/)
     expect(reopened).toContain('共 3 个')
     expect(reopened).not.toContain('清除')
     expect(reopened).not.toContain('匹配')
-    expect(rowLabels(reopened)).toEqual(['复盘', '站会', '计划'])
+    expect(rowLabels(reopened)).toEqual(['复盘（遇到哪些问题？）', '站会（今天完成了什么？）', '计划（明天做什么？）'])
     expect(moveButtons(reopened)).toEqual(moveButtons(original))
   })
 

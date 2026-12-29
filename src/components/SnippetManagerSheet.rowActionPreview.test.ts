@@ -115,7 +115,7 @@ describe('常用片段管理器行操作按钮的正文预览', () => {
 
 describe('行操作名称随片段变化', () => {
   const editFirst = click('编辑片段：清单（整理画笔）')
-  const changeBody: Step = view => view.change('编辑片段内容：清单', '清洗画笔\n  晾干')
+  const changeBody: Step = view => view.change('编辑片段内容：清单（整理画笔）', '清洗画笔\n  晾干')
   const save = click('保存')
 
   it('保存正文后只更新被编辑的同名片段的四个操作', () => {
@@ -130,7 +130,7 @@ describe('行操作名称随片段变化', () => {
 
   it('重命名后四个操作使用新名称并保留原正文预览', () => {
     const app = session([first, second])
-    const html = app.open(editFirst, view => view.change('编辑片段名称：清单', '画具'), save)
+    const html = app.open(editFirst, view => view.change('编辑片段名称：清单（整理画笔）', '画具'), save)
     expect(actionLabels(html)).toEqual([
       ...expectedLabels('整理画笔', '画具'),
       ...expectedLabels('收好画纸'),
@@ -144,7 +144,7 @@ describe('行操作名称随片段变化', () => {
       editFirst, changeBody, save, click('撤销修改'),
       editFirst,
       view => {
-        expect(view.value('编辑片段内容：清单')).toBe(first.body)
+        expect(view.value('编辑片段内容：清单（整理画笔）')).toBe(first.body)
         view.click('取消')
       },
     )

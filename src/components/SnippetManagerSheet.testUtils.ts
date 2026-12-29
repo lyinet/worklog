@@ -5,7 +5,7 @@ import type { Snippet } from '../domain/snippets'
 import { useSnippets, type UseSnippets } from '../state/useSnippets'
 import { SnippetManagerSheet } from './SnippetManagerSheet'
 
-function controls(dialog: JSX.Element) {
+export function controls(dialog: JSX.Element) {
   const buttons = new Map<string, JSX.Element>()
   const fields = new Map<string, JSX.Element>()
   const statuses: string[] = []

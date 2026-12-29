@@ -6,9 +6,8 @@ const a = { id: 'a', label: '计划', body: '列出步骤', createdAt: 1, update
 const b = { id: 'b', label: '检查', body: '校对\n复查', createdAt: 3, updatedAt: 4 }
 const c = { id: 'c', label: '总结', body: '记录结果', createdAt: 5, updatedAt: 6 }
 
-const remove = (snippet: Snippet) => click(
-  `删除片段：${snippetPreviewText(snippet.label, snippetBodyPreview(snippet.body))}`,
-)
+const target = (snippet: Snippet) => snippetPreviewText(snippet.label, snippetBodyPreview(snippet.body))
+const remove = (snippet: Snippet) => click(`删除片段：${target(snippet)}`)
 const undo = click('撤销')
 
 describe('常用片段管理器撤销删除', () => {
@@ -18,19 +17,20 @@ describe('常用片段管理器撤销删除', () => {
     app.open(
       view => view.change('查找片段', ' 检查 '),
       view => {
-        expect(view.rows).toEqual(['片段：检查'])
+        expect(view.rows).toEqual(['片段：检查（校对 复查）'])
         app.otherTab([c, a, latest])
         remove(b)(view)
       },
       view => {
-        expect(view.statuses).toEqual(['已删除片段：检查清单'])
+        expect(view.statuses).toEqual(['已删除片段：检查清单（新内容 第二行）'])
         expect(view.text).toContain('没有匹配的片段')
         expect(view.query).toBe(' 检查 ')
         undo(view)
       },
       view => {
         expect(view.query).toBe(' 检查 ')
-        expect(view.rows).toEqual(['片段：检查清单'])
+        expect(view.rows).toEqual(['片段：检查清单（新内容 第二行）'])
+        expect(view.statuses).toEqual(['已恢复片段：检查清单（新内容 第二行）'])
         expect(view.hasUndo).toBe(false)
       },
     )
@@ -45,14 +45,14 @@ describe('常用片段管理器撤销删除', () => {
       remove(long),
       view => {
         expect(view.text).toContain('还没有常用片段')
-        expect(view.statuses).toEqual(['已删除片段：' + long.label])
+        expect(view.statuses).toEqual(['已删除片段：' + target(long)])
         expect(view.query).toBe('xx')
         expect(app.saved()).toEqual([])
         undo(view)
       },
       view => {
         expect(view.query).toBe('xx')
-        expect(view.rows).toEqual(['片段：' + long.label])
+        expect(view.rows).toEqual(['片段：' + target(long)])
         expect(view.hasUndo).toBe(false)
       },
     )
@@ -65,12 +65,12 @@ describe('常用片段管理器撤销删除', () => {
     app.open(
       remove(a),
       view => {
-        expect(view.statuses).toEqual(['已删除片段：计划'])
+        expect(view.statuses).toEqual(['已删除片段：计划（列出步骤）'])
         oldUndo = () => undo(view)
         remove(b)(view)
       },
       view => {
-        expect(view.statuses).toEqual(['已删除片段：检查'])
+        expect(view.statuses).toEqual(['已删除片段：检查（校对 复查）'])
         oldUndo()
         expect(app.onRestore).not.toHaveBeenCalled()
         undo(view)
@@ -88,7 +88,7 @@ describe('常用片段管理器撤销删除', () => {
     app.open(
       remove(b),
       click('编辑片段：计划（列出步骤）'),
-      view => view.change('编辑片段内容：计划', '调整步骤'),
+      view => view.change('编辑片段内容：计划（列出步骤）', '调整步骤'),
       click('保存'),
       view => {
         expect(view.hasUndo).toBe(false)
@@ -118,7 +118,7 @@ describe('常用片段管理器撤销删除', () => {
     app.open(view => {
       expect(view.hasUndo).toBe(false)
       expect(view.statuses).toEqual([])
-      expect(view.rows).toEqual(['片段：检查'])
+      expect(view.rows).toEqual(['片段：检查（校对 复查）'])
       oldUndo()
       expect(app.onRestore).not.toHaveBeenCalled()
     })
@@ -141,8 +141,8 @@ describe('常用片段管理器撤销删除', () => {
       },
       view => {
         expect(view.alerts).toEqual([error])
-        expect(view.rows).toEqual(latest.map(item => '片段：' + item.label))
-        expect(view.statuses).toEqual(['已删除片段：检查'])
+        expect(view.rows).toEqual(latest.map(item => '片段：' + target(item)))
+        expect(view.statuses).toEqual(['已删除片段：检查（校对 复查）'])
         expect(app.saved()).toEqual(latest)
         expect(app.setItem).toHaveBeenCalledOnce()
         app.otherTab([c])
@@ -163,10 +163,10 @@ describe('常用片段管理器撤销删除', () => {
       expect(view.alerts).toEqual(['保存失败，请检查设备存储'])
       expect(view.statuses).toEqual([])
       expect(view.hasUndo).toBe(false)
-      expect(view.rows).toEqual(['片段：计划'])
+      expect(view.rows).toEqual(['片段：计划（列出步骤）'])
       remove(a)(view)
     })
-    expect(html).toContain('已删除片段：计划')
+    expect(html).toContain('已删除片段：计划（列出步骤）')
     expect(html).not.toContain('role="alert"')
     const sticky = html.match(/class="(sticky [^"]*)"/)?.[1]?.split(' ')
     expect(sticky).toEqual(expect.arrayContaining(['top-0', '-mx-4', 'px-4', 'py-3', 'bg-[#131315]']))
@@ -186,8 +186,8 @@ describe('常用片段管理器撤销删除', () => {
         },
         view => {
           expect(view.alerts).toEqual([error])
-          expect(view.statuses).toEqual(['已删除片段：计划'])
-          expect(view.rows).toEqual(['片段：检查'])
+          expect(view.statuses).toEqual(['已删除片段：计划（列出步骤）'])
+          expect(view.rows).toEqual(['片段：检查（校对 复查）'])
           undo(view)
         },
       )
@@ -204,15 +204,15 @@ describe('常用片段管理器撤销删除', () => {
         },
         view => {
           expect(view.alerts).toEqual([error])
-          expect(view.statuses).toEqual(['已删除片段：检查'])
-          expect(view.rows).toEqual(['片段：计划'])
+          expect(view.statuses).toEqual(['已删除片段：检查（校对 复查）'])
+          expect(view.rows).toEqual(['片段：计划（列出步骤）'])
           expect(app.saved()).toEqual([a])
           undo(view)
         },
         view => {
           expect(view.alerts).toEqual([])
           expect(view.hasUndo).toBe(false)
-          expect(view.rows).toEqual(['片段：计划', '片段：检查'])
+          expect(view.rows).toEqual(['片段：计划（列出步骤）', '片段：检查（校对 复查）'])
         },
       )
       expect(app.saved()).toEqual([a, b])

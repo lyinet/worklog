@@ -224,12 +224,19 @@ export function SnippetManagerSheet({
     }
   }
 
+  function snippetTarget({ label, body }: { label: string; body: string }) {
+    return snippetPreviewText(label, snippetBodyPreview(body))
+  }
+
   function undo() {
     if (busy || !undoAction || pendingUndo.current !== undoAction) return
     cancelReplace()
     try {
       const result = undoAction.kind === 'edit' ? onUndoEdit?.(undoAction.edited) : onRestore(undoAction.deleted)
-      if (result && showResult(result, undoAction.kind === 'edit' ? '已撤销修改' : '已恢复片段')) {
+      const successMessage = undoAction.kind === 'edit'
+        ? '已撤销修改'
+        : `已恢复片段：${snippetTarget(undoAction.deleted.snippet)}`
+      if (result && showResult(result, successMessage)) {
         rememberUndo(null)
       }
     } catch {
@@ -249,17 +256,18 @@ export function SnippetManagerSheet({
     }
   }
 
+  const editTarget = editing && snippetTarget(editing.original)
   const editForm = editing && (
     <div ref={editPanel}>
       <input
-        aria-label={`编辑片段名称：${editing.original.label}`}
+        aria-label={`编辑片段名称：${editTarget}`}
         value={editing.draft.label ?? ''}
         autoComplete="off"
         onChange={(event) => changeEditDraft('label', event.target.value)}
         className="mb-2 w-full rounded-xl border border-[#2f2f34] bg-[#1b1b1f] px-3 py-2.5 text-[15px] text-[#f2f2f4] outline-none focus:border-[#7ee2a8]"
       />
       <textarea
-        aria-label={`编辑片段内容：${editing.original.label}`}
+        aria-label={`编辑片段内容：${editTarget}`}
         rows={2}
         value={editing.draft.body}
         onChange={(event) => changeEditDraft('body', event.target.value)}
@@ -333,7 +341,7 @@ export function SnippetManagerSheet({
                 <p role="status" className="min-w-0 flex-1 py-1 text-[13px] [overflow-wrap:anywhere]">
                   {undoAction.kind === 'edit'
                     ? `已修改片段：${undoAction.edited.after.label}`
-                    : `已删除片段：${undoAction.deleted.snippet.label}`}
+                    : `已删除片段：${snippetTarget(undoAction.deleted.snippet)}`}
                 </p>
                 <button
                   type="button"
@@ -351,7 +359,7 @@ export function SnippetManagerSheet({
         {/* 保留状态区域，让读屏软件能监听后续的成功提示。 */}
         <p
           role="status"
-          className={message ? 'mb-3 rounded-xl bg-[#14201a] px-3 py-2 text-[13px] text-[#7ee2a8]' : 'sr-only'}
+          className={message ? 'mb-3 rounded-xl bg-[#14201a] px-3 py-2 text-[13px] text-[#7ee2a8] [overflow-wrap:anywhere]' : 'sr-only'}
         >{message}</p>
 
         <form aria-label="新增常用片段" onSubmit={add} className="rounded-xl border border-[#232326] p-3">
@@ -435,7 +443,7 @@ export function SnippetManagerSheet({
               const preview = snippetBodyPreview(snippet.body)
               const actionTarget = snippetPreviewText(snippet.label, preview)
               return (
-                <li key={snippet.id} role="group" aria-label={`片段：${snippet.label}`} className="p-3">
+                <li key={snippet.id} role="group" aria-label={`片段：${actionTarget}`} className="p-3">
                   {isEditing ? editForm : (
                     <div>
                       <p className="truncate text-[15px] text-[#7ee2a8]">{snippet.label}</p>

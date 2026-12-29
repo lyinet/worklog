@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
+import { snippetBodyPreview, snippetPreviewText } from '../domain/snippets'
 import { click, session, type Step } from './SnippetManagerSheet.testUtils'
 
 const a = { id: 'a', label: '计划', body: '列步骤\n  确认', createdAt: 1, updatedAt: 2 }
 const b = { id: 'b', label: '清单', body: '检查材料', createdAt: 3, updatedAt: 4 }
-const label = '编辑片段名称：计划'
-const body = '编辑片段内容：计划'
+const label = '编辑片段名称：计划（列步骤 确认）'
+const body = '编辑片段内容：计划（列步骤 确认）'
+const updatedLabelField = '编辑片段名称：计划（第一步 第二步）'
+const updatedBodyField = '编辑片段内容：计划（第一步 第二步）'
 const query = ' 计划 '
 const conflict = '这个片段已变化，请取消后重新编辑'
 const changedBody = '第一步\n\n  第二步'
@@ -33,7 +36,7 @@ describe('管理器保存和撤销修改', () => {
       },
       view => {
         expect(view.query).toBe(query)
-        expect(view.rows).toEqual(['片段：计划'])
+        expect(view.rows).toEqual(['片段：计划（列步骤 确认）'])
         expect(view.statuses).toEqual(['已撤销修改'])
         expect(view.hasEditUndo).toBe(false)
         expect(view.hasUndo).toBe(false)
@@ -49,9 +52,9 @@ describe('管理器保存和撤销修改', () => {
   ])('已有修改撤销时，$action 后不写入、不替换撤销', ({ action, content }) => {
     const app = session([a])
     app.open(
-      ...modify, editChanged, change(label, ' 计划 '), change(body, content), click(action),
+      ...modify, editChanged, change(updatedLabelField, ' 计划 '), change(updatedBodyField, content), click(action),
       view => {
-        expect(view.value(body)).toBeUndefined()
+        expect(view.value(updatedBodyField)).toBeUndefined()
         expect(view.statuses).toEqual(['已修改片段：计划'])
         expect(app.setItem).toHaveBeenCalledOnce()
         undo(view)
@@ -64,16 +67,16 @@ describe('管理器保存和撤销修改', () => {
   it('复制保存版本为新片段时保留未保存编辑和修改撤销，撤销后两份草稿仍在', () => {
     const app = session([a, b])
     app.open(
-      ...modify, editChanged, change(body, '未保存的改动'), click('复制为新片段'),
+      ...modify, editChanged, change(updatedBodyField, '未保存的改动'), click('复制为新片段'),
       view => {
         expect(view.statuses).toEqual(['已修改片段：计划'])
-        expect(view.value(body)).toBe('未保存的改动')
+        expect(view.value(updatedBodyField)).toBe('未保存的改动')
         expect(view.value('片段内容')).toBe(changedBody)
         expect(app.setItem).toHaveBeenCalledOnce()
         undo(view)
       },
       view => {
-        expect(view.value(body)).toBe('未保存的改动')
+        expect(view.value(updatedBodyField)).toBe('未保存的改动')
         expect(view.value('片段名称')).toBe('计划（副本）')
         expect(view.value('片段内容')).toBe(changedBody)
         expect(view.hasEditUndo).toBe(false)
@@ -103,7 +106,11 @@ describe('保存冲突', () => {
         expect(view.alerts).toEqual([conflict])
         expect(view.statuses).toEqual([])
         expect(view.query).toBe(query)
-        expect(view.rows).toEqual(hidden ? [] : ['片段：计划'])
+        const visible = hidden ? [] : latest.filter(item => item.id === a.id)
+        expect(view.rows).toHaveLength(hidden ? 0 : 1)
+        expect(view.rows).toEqual(visible.map(item =>
+          `片段：${snippetPreviewText(item.label, snippetBodyPreview(item.body))}`,
+        ))
         expect(view.value(label)).toBe('待保存')
         expect(view.value(body)).toBe(changedBody)
         expect(view.disabled('保存')).toBe(true)
@@ -130,15 +137,15 @@ describe('保存冲突', () => {
       },
       view => {
         expect(view.alerts).toEqual([conflict])
-        expect(view.statuses).toEqual(['已删除片段：清单'])
+        expect(view.statuses).toEqual(['已删除片段：清单（检查材料）'])
         expect(view.value(body)).toBe(a.body)
         expect(app.setItem).toHaveBeenCalledOnce()
         cancel(view)
       },
       click('编辑片段：新计划（另一页已改）'),
       view => {
-        expect(view.value('编辑片段内容：新计划')).toBe(latest.body)
-        view.change('编辑片段名称：新计划', '再改计划')
+        expect(view.value('编辑片段内容：新计划（另一页已改）')).toBe(latest.body)
+        view.change('编辑片段名称：新计划（另一页已改）', '再改计划')
       },
       save,
       view => {
@@ -161,7 +168,7 @@ describe('只撤销最近一次成功的修改或删除', () => {
         oldUndo = () => undo(view)
         editChanged(view)
       },
-      change(label, '新计划'), save,
+      change(updatedLabelField, '新计划'), save,
       view => {
         expect(view.statuses).toEqual(['已修改片段：新计划'])
         oldUndo()
@@ -190,12 +197,12 @@ describe('只撤销最近一次成功的修改或删除', () => {
         expect(app.onUndoEdit).not.toHaveBeenCalled()
       },
       view => {
-        expect(view.statuses).toEqual(['已删除片段：清单'])
+        expect(view.statuses).toEqual(['已删除片段：清单（检查材料）'])
         expect(view.hasEditUndo).toBe(false)
         restore = () => view.click('撤销')
         editChanged(view)
       },
-      change(body, '下一次修改'),
+      change(updatedBodyField, '下一次修改'),
       view => {
         save(view)
         restore()
@@ -223,10 +230,10 @@ describe('只撤销最近一次成功的修改或删除', () => {
         expect(view.statuses).toEqual(['已修改片段：计划'])
         editChanged(view)
       },
-      change(body, b.body), save,
+      change(updatedBodyField, b.body), save,
       view => {
         expect(view.alerts).toEqual(['已有相同内容的片段'])
-        expect(view.value(body)).toBe(b.body)
+        expect(view.value(updatedBodyField)).toBe(b.body)
         expect(view.statuses).toEqual(['已修改片段：计划'])
         cancel(view)
       },
@@ -310,7 +317,7 @@ describe.each(['保存', '撤销'])('管理器%s失败和重试', action => {
   ])('$reason 失败后保留原撤销和草稿，修复后可以重试', ({ reason, error }) => {
     const app = session([a, b])
     const submit = saving ? save : undo
-    const prepare = saving ? [editChanged, change(label, '新的计划')] : []
+    const prepare = saving ? [editChanged, change(updatedLabelField, '新的计划')] : []
     let valid!: string
     app.open(
       search, ...modify, ...prepare,
@@ -329,8 +336,8 @@ describe.each(['保存', '撤销'])('管理器%s失败和重试', action => {
         expect(view.statuses).toEqual(['已修改片段：计划'])
         expect(app.setItem).toHaveBeenCalledTimes(reason === '写入' ? 2 : 1)
         if (saving) {
-          expect(view.value(label)).toBe('新的计划')
-          expect(view.value(body)).toBe(changedBody)
+          expect(view.value(updatedLabelField)).toBe('新的计划')
+          expect(view.value(updatedBodyField)).toBe(changedBody)
         }
         app.raw = valid
         submit(view)
@@ -340,7 +347,7 @@ describe.each(['保存', '撤销'])('管理器%s失败和重试', action => {
         expect(view.query).toBe(query)
         expect(view.statuses).toEqual([saving ? '已修改片段：新的计划' : '已撤销修改'])
         expect(view.hasEditUndo).toBe(saving)
-        expect(view.value(label)).toBeUndefined()
+        expect(view.value(updatedLabelField)).toBeUndefined()
       },
     )
     const expected = saving ? { ...a, label: '新的计划', body: changedBody } : a
