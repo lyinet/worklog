@@ -275,14 +275,14 @@ describe('冲突时的片段标识', () => {
         view.click('撤销修改')
       },
       view => {
-        expect(view.alerts).toEqual(['这个片段已变化，无法撤销'])
+        expect(view.alerts).toEqual(['这个片段已变化，无法撤销：画具（擦干笔杆）'])
         expect(view.statuses).toEqual(['已修改片段：画具（擦干笔杆）'])
         expectList(view, '画笔（平放晾干）', easel)
         app.otherTab([first])
         view.click('撤销修改')
       },
       view => {
-        expect(view.alerts).toEqual(['这个片段已变化，无法撤销'])
+        expect(view.alerts).toEqual(['这个片段已变化，无法撤销：画具（擦干笔杆）'])
         expect(view.statuses).toEqual(['已修改片段：画具（擦干笔杆）'])
         expectList(view, easel)
       },
@@ -299,14 +299,14 @@ describe('冲突时的片段标识', () => {
         view.click('撤销')
       },
       view => {
-        expect(view.alerts).toEqual(['已有相同片段，无法恢复'])
+        expect(view.alerts).toEqual(['已有相同片段，无法恢复：' + paper])
         expect(view.statuses).toEqual(['已删除片段：' + paper])
         expectList(view, '画具（裁剪画纸）')
         app.otherTab([{ ...second, label: '纸张', body: third.body }])
         view.click('撤销')
       },
       view => {
-        expect(view.alerts).toEqual(['已有相同片段，无法恢复'])
+        expect(view.alerts).toEqual(['已有相同片段，无法恢复：' + paper])
         expect(view.statuses).toEqual(['已删除片段：' + paper])
         expectList(view, '纸张（铺平画纸）')
         app.otherTab([first])

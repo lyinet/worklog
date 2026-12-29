@@ -140,7 +140,7 @@ describe('常用片段管理器撤销删除', () => {
         undo(view)
       },
       view => {
-        expect(view.alerts).toEqual([error])
+        expect(view.alerts).toEqual([error + '：检查（校对 复查）'])
         expect(view.rows).toEqual(latest.map(item => '片段：' + target(item)))
         expect(view.statuses).toEqual(['已删除片段：检查（校对 复查）'])
         expect(app.saved()).toEqual(latest)
@@ -160,7 +160,7 @@ describe('常用片段管理器撤销删除', () => {
     const app = session([a])
     app.failOnce('写入')
     const html = app.open(remove(a), view => {
-      expect(view.alerts).toEqual(['保存失败，请检查设备存储'])
+      expect(view.alerts).toEqual(['保存失败，请检查设备存储：计划（列出步骤）'])
       expect(view.statuses).toEqual([])
       expect(view.hasUndo).toBe(false)
       expect(view.rows).toEqual(['片段：计划（列出步骤）'])
@@ -185,7 +185,7 @@ describe('常用片段管理器撤销删除', () => {
           remove(b)(view)
         },
         view => {
-          expect(view.alerts).toEqual([error])
+          expect(view.alerts).toEqual([error + '：检查（校对 复查）'])
           expect(view.statuses).toEqual(['已删除片段：计划（列出步骤）'])
           expect(view.rows).toEqual(['片段：检查（校对 复查）'])
           undo(view)
@@ -203,7 +203,7 @@ describe('常用片段管理器撤销删除', () => {
           undo(view)
         },
         view => {
-          expect(view.alerts).toEqual([error])
+          expect(view.alerts).toEqual([error + '：检查（校对 复查）'])
           expect(view.statuses).toEqual(['已删除片段：检查（校对 复查）'])
           expect(view.rows).toEqual(['片段：计划（列出步骤）'])
           expect(app.saved()).toEqual([a])

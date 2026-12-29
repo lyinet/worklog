@@ -226,7 +226,7 @@ describe('只撤销最近一次成功的修改或删除', () => {
         view.click('删除片段：清单（检查材料）')
       },
       view => {
-        expect(view.alerts).toEqual(['保存失败，请检查设备存储'])
+        expect(view.alerts).toEqual(['保存失败，请检查设备存储：清单（检查材料）'])
         expect(view.statuses).toEqual(['已修改片段：计划（第一步 第二步）'])
         editChanged(view)
       },
@@ -272,7 +272,7 @@ describe('撤销冲突', () => {
         undo(view)
       },
       view => {
-        expect(view.alerts).toEqual(['这个片段已变化，无法撤销'])
+        expect(view.alerts).toEqual(['这个片段已变化，无法撤销：计划（第一步 第二步）'])
         expect(view.query).toBe(query)
         expect(view.rows).toEqual([])
         expect(view.statuses).toEqual(['已修改片段：计划（第一步 第二步）'])
@@ -291,7 +291,7 @@ describe('撤销冲突', () => {
         undo(view)
       },
       view => {
-        expect(view.alerts).toEqual(['已有相同片段，无法恢复'])
+        expect(view.alerts).toEqual(['已有相同片段，无法恢复：计划（第一步 第二步）'])
         expect(view.statuses).toEqual(['已修改片段：计划（第一步 第二步）'])
         expect(app.setItem).toHaveBeenCalledOnce()
         app.otherTab([b, app.saved()[1]!])
@@ -332,7 +332,7 @@ describe.each(['保存', '撤销'])('管理器%s失败和重试', action => {
       },
       view => {
         expect(view.query).toBe(query)
-        expect(view.alerts).toEqual([error])
+        expect(view.alerts).toEqual([saving ? error : error + '：计划（第一步 第二步）'])
         expect(view.statuses).toEqual(['已修改片段：计划（第一步 第二步）'])
         expect(app.setItem).toHaveBeenCalledTimes(reason === '写入' ? 2 : 1)
         if (saving) {

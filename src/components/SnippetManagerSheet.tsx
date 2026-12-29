@@ -148,10 +148,14 @@ export function SnippetManagerSheet({
     else cancelReplace()
   }
 
-  function showResult(result: SnippetMutationResult, successMessage: string | null): boolean {
+  function showFailure(reason: string, target?: string) {
+    setError(target === undefined ? reason : `${reason}：${target}`)
+    setMessage(null)
+  }
+
+  function showResult(result: SnippetMutationResult, successMessage: string | null, failureTarget?: string): boolean {
     if (!result.ok) {
-      setError(snippetErrorMessage(result.error))
-      setMessage(null)
+      showFailure(snippetErrorMessage(result.error), failureTarget)
       return false
     }
     setError(null)
@@ -212,21 +216,24 @@ export function SnippetManagerSheet({
     onClose()
   }
 
-  function remove(id: string) {
+  function remove(id: string, target: string) {
     if (busy) return
     cancelReplace()
     try {
       const result = onDelete(id)
-      if (showResult(result, null) && result.deleted) rememberUndo({ kind: 'delete', deleted: result.deleted })
+      if (showResult(result, null, target) && result.deleted) rememberUndo({ kind: 'delete', deleted: result.deleted })
     } catch {
-      setError('删除失败，请重试')
-      setMessage(null)
+      showFailure('删除失败，请重试', target)
     }
   }
 
   function snippetTarget({ label, body }: { label: string; body: string }) {
     return snippetPreviewText(label, snippetBodyPreview(body))
   }
+
+  const undoTarget = undoAction
+    ? snippetTarget(undoAction.kind === 'edit' ? undoAction.edited.after : undoAction.deleted.snippet)
+    : undefined
 
   function undo() {
     if (busy || !undoAction || pendingUndo.current !== undoAction) return
@@ -236,23 +243,21 @@ export function SnippetManagerSheet({
       const successMessage = undoAction.kind === 'edit'
         ? `已撤销修改：${snippetTarget(undoAction.edited.before)}`
         : `已恢复片段：${snippetTarget(undoAction.deleted.snippet)}`
-      if (result && showResult(result, successMessage)) {
+      if (result && showResult(result, successMessage, undoTarget)) {
         rememberUndo(null)
       }
     } catch {
-      setError('恢复失败，请重试')
-      setMessage(null)
+      showFailure('恢复失败，请重试', undoTarget)
     }
   }
 
-  function move(id: string, direction: SnippetMoveDirection) {
+  function move(id: string, direction: SnippetMoveDirection, target: string) {
     if (busy || hasQuery) return
     cancelReplace()
     try {
-      showResult(onMove(id, direction), '已调整顺序')
+      showResult(onMove(id, direction), '已调整顺序', target)
     } catch {
-      setError('调整顺序失败，请重试')
-      setMessage(null)
+      showFailure('调整顺序失败，请重试', target)
     }
   }
 
@@ -339,9 +344,7 @@ export function SnippetManagerSheet({
             {undoAction && (
               <div className="flex items-center gap-2 rounded-xl bg-[#14201a] px-3 py-1 text-[#7ee2a8]">
                 <p role="status" className="min-w-0 flex-1 py-1 text-[13px] [overflow-wrap:anywhere]">
-                  {undoAction.kind === 'edit'
-                    ? `已修改片段：${snippetTarget(undoAction.edited.after)}`
-                    : `已删除片段：${snippetTarget(undoAction.deleted.snippet)}`}
+                  {`${undoAction.kind === 'edit' ? '已修改片段' : '已删除片段'}：${undoTarget}`}
                 </p>
                 <button
                   type="button"
@@ -353,7 +356,7 @@ export function SnippetManagerSheet({
                 </button>
               </div>
             )}
-            {alert && <p role="alert" className="rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4]">{alert}</p>}
+            {alert && <p role="alert" className="min-w-0 rounded-xl bg-[#1d1414] px-3 py-2 text-[13px] text-[#e8b4b4] [overflow-wrap:anywhere]">{alert}</p>}
           </div>
         )}
         {/* 保留状态区域，让读屏软件能监听后续的成功提示。 */}
@@ -440,8 +443,7 @@ export function SnippetManagerSheet({
           <ul className="mt-3 divide-y divide-[#232326] rounded-xl border border-[#232326]">
             {visibleSnippets.map((snippet, index) => {
               const isEditing = editing?.original.id === snippet.id
-              const preview = snippetBodyPreview(snippet.body)
-              const actionTarget = snippetPreviewText(snippet.label, preview)
+              const actionTarget = snippetTarget(snippet)
               return (
                 <li key={snippet.id} role="group" aria-label={`片段：${actionTarget}`} className="p-3">
                   {isEditing ? editForm : (
@@ -453,7 +455,7 @@ export function SnippetManagerSheet({
                           type="button"
                           disabled={busy || hasQuery || index === 0}
                           aria-label={`上移片段：${actionTarget}`}
-                          onClick={() => move(snippet.id, 'up')}
+                          onClick={() => move(snippet.id, 'up', actionTarget)}
                           className={rowAction}
                         >
                           上移
@@ -462,7 +464,7 @@ export function SnippetManagerSheet({
                           type="button"
                           disabled={busy || hasQuery || index === snippets.length - 1}
                           aria-label={`下移片段：${actionTarget}`}
-                          onClick={() => move(snippet.id, 'down')}
+                          onClick={() => move(snippet.id, 'down', actionTarget)}
                           className={rowAction}
                         >
                           下移
@@ -483,7 +485,7 @@ export function SnippetManagerSheet({
                           type="button"
                           disabled={busy}
                           aria-label={`删除片段：${actionTarget}`}
-                          onClick={() => remove(snippet.id)}
+                          onClick={() => remove(snippet.id, actionTarget)}
                           className={`${rowAction} text-[#c98b8b]`}
                         >
                           删除
